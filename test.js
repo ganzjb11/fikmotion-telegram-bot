@@ -543,6 +543,52 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot._setTgForTest(null);
   }
 
+
+  // --- Concurrency: 2 user generate bersamaan + user ketiga buka menu ---
+  {
+    const concCalls = [];
+    bot._setTgForTest(async (method, body) => { concCalls.push([method, body]); return { message_id: 700 }; });
+    bot.cfg.serviceKey = "KEY_UJI";
+    const realFetch2 = global.fetch;
+    let upstreamStarted = 0, upstreamDone = 0;
+    global.fetch = async () => {
+      upstreamStarted++;
+      await new Promise((r) => setTimeout(r, 300));
+      upstreamDone++;
+      return { status: 200, json: async () => ({ success: true, successCount: 1,
+        batch: [{ email: `uji${upstreamDone}@akunlama.com`, provider: "akunlama", premium: true }] }) };
+    };
+    const mkUser = (id) => { bot.db.users[String(id)] = { id, name: "Uji " + id, username: "",
+      role: "user", banned: false, bonus: 0, usedToday: 0, quotaDate: bot.db.users["111"]?.quotaDate || "",
+      totalUsed: 0, lastGenerateAt: 0, history: [], createdAt: Date.now(), lastSeen: Date.now() };
+      return bot.db.users[String(id)]; };
+    const uA = mkUser(1001), uB = mkUser(1002);
+    const t0 = Date.now();
+    // Dispatch seperti polling: tanpa await satu-satu.
+    const pA = bot.dispatchUpdate({ update_id: 1, callback_query: { id: "ca", from: { id: 1001, first_name: "A" },
+      message: { chat: { id: 1001 }, message_id: 11 }, data: "gen:akunlama:1" } });
+    const pB = bot.dispatchUpdate({ update_id: 2, callback_query: { id: "cb", from: { id: 1002, first_name: "B" },
+      message: { chat: { id: 1002 }, message_id: 12 }, data: "gen:akunlama:1" } });
+    // User ketiga buka menu saat generate masih jalan: harus respon cepat.
+    const pC = bot.dispatchUpdate({ update_id: 3, callback_query: { id: "cc", from: { id: 1003, first_name: "C" },
+      message: { chat: { id: 1003 }, message_id: 13 }, data: "menu" } });
+    await pC;
+    const menuMs = Date.now() - t0;
+    assert.ok(menuMs < 250, `menu user ketiga tidak boleh menunggu generate (${menuMs}ms)`);
+    assert.strictEqual(upstreamDone, 0, "menu respon sebelum generate selesai");
+    // User sama dobel generate ditolak lock per-user.
+    const dup = await bot.doGenerate(1001, 11, uA, "akunlama", 1);
+    assert.ok(JSON.stringify(concCalls).includes("Masih Diproses"), "dobel generate user sama ditolak");
+    await Promise.all([pA, pB]);
+    const totalMs = Date.now() - t0;
+    assert.strictEqual(upstreamStarted, 2, "dua generate upstream jalan");
+    assert.ok(totalMs < 550, `dua generate paralel, bukan berurutan (${totalMs}ms)`);
+    assert.strictEqual(bot.activeOps.size, 0, "lock selalu dilepas");
+    assert.strictEqual(uA.history.length, 1); assert.strictEqual(uB.history.length, 1);
+    global.fetch = realFetch2; bot.cfg.serviceKey = ""; bot._setTgForTest(null);
+    delete bot.db.users["1001"]; delete bot.db.users["1002"]; delete bot.db.users["1003"];
+  }
+
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");

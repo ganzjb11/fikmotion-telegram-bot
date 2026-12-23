@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.6.0-start-animation";
+const BOT_VERSION = "1.7.0-concurrency";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -339,11 +339,15 @@ const sendRich = (chatId, richHtml, fallbackText, rows) =>
 const editRich = (chatId, msgId, richHtml, fallbackText, rows) =>
   editRichUsing(tg, edit, chatId, msgId, richHtml, fallbackText, rows, send);
 async function notifyAdmins(text, rows) {
-  for (const id of cfg.adminIds) { try { await send(id, text, rows); } catch {} }
+  await Promise.allSettled(cfg.adminIds.map((id) => send(id, text, rows)));
 }
 async function notifyAdminsRich(richHtml, fallbackText, rows) {
-  for (const id of cfg.adminIds) { try { await sendRich(id, richHtml, fallbackText, rows); } catch {} }
+  await Promise.allSettled(cfg.adminIds.map((id) => sendRich(id, richHtml, fallbackText, rows)));
 }
+// Notifikasi admin tidak boleh menahan handler pengguna: jalan di latar.
+const notifyAdminsBg = (richHtml, fallbackText, rows) => {
+  notifyAdminsRich(richHtml, fallbackText, rows).catch(() => {});
+};
 
 // ---------- layanan upstream (internal, tidak ditampilkan ke pengguna) ----------
 // Generate/verifikasi tidak pernah di-retry otomatis: request pertama bisa
@@ -1056,7 +1060,28 @@ Ikuti ketentuan Alight Motion. Simpan email dan inbox kamu baik-baik.`;
 const pending = new Map(); // userId -> {type, ...}
 
 // ---------- aksi user ----------
+// Concurrency: lock hanya per-user (user sama tidak dobel proses upstream),
+// user berbeda jalan paralel. Batas global wajar anti-spam supaya upstream
+// tidak dibanjiri; handler menu/callback user lain tidak pernah menunggu.
+const MAX_CONCURRENT_OPS = 8;
+const activeOps = new Map(); // userId -> {type, startedAt}
+function tryAcquireOp(userId, type) {
+  if (activeOps.has(userId)) return "self";
+  if (activeOps.size >= MAX_CONCURRENT_OPS) return "full";
+  activeOps.set(userId, { type, startedAt: Date.now() });
+  return "ok";
+}
+const releaseOp = (userId) => { activeOps.delete(userId); };
 async function doGenerate(chatId, msgId, u, provider, total) {
+  const acq = tryAcquireOp(u.id, "generate");
+  if (acq === "self")
+    return edit(chatId, msgId, `<b>Masih Diproses</b>\nGenerate kamu sebelumnya masih berjalan. Tunggu sampai selesai ya.`, [backRow()]);
+  if (acq === "full")
+    return edit(chatId, msgId, `<b>Server Sibuk</b>\nBanyak pengguna sedang generate. Coba lagi sebentar lagi.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]);
+  try { return await doGenerateInner(chatId, msgId, u, provider, total); }
+  finally { releaseOp(u.id); }
+}
+async function doGenerateInner(chatId, msgId, u, provider, total) {
   if (db.settings.maintenance && !isAdmin(u.id)) return edit(chatId, msgId, `<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Coba lagi nanti.")}`, [backRow()]);
   if (db.settings.providers[provider] === false) return edit(chatId, msgId, `Provider <b>${esc(provider)}</b> sedang dinonaktifkan admin. Pilih provider lain.`, [[btn("Pilih Provider Lain", "gen")], backRow()]);
   const wait = db.settings.cooldownSec - Math.floor((Date.now() - u.lastGenerateAt) / 1000);
@@ -1086,7 +1111,7 @@ async function doGenerate(chatId, msgId, u, provider, total) {
   const accounts = parsed.accounts;
   if (!parsed.ok) {
     logAct(u, "generate", `${actualProvider} x${total} gagal: ${parsed.error}`, false, { provider: actualProvider });
-    if (!isAdmin(u.id)) notifyAdminsRich(
+    if (!isAdmin(u.id)) notifyAdminsBg(
       richDoc(richTitle("Generate Gagal"), richKv([["Pengguna", `${u.name} (${u.id})`], ["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]])),
       `<b>Generate gagal</b>\n${esc(u.name)} (${u.id})\n${esc(actualProvider)} x${total}: ${esc(parsed.error)}`);
     return editRich(chatId, msgId,
@@ -1211,7 +1236,11 @@ async function handleText(msg) {
   if (p.type === "adm_broadcast") {
     const targets = Object.values(db.users).filter((x) => !x.banned);
     let ok = 0, fail = 0;
-    for (const t of targets) { try { await send(t.id, `<b>Pengumuman FIKMOTION</b>\n\n${esc(text)}`, [backRow()]); ok++; } catch { fail++; } }
+    for (let i = 0; i < targets.length; i += 20) {
+      const batch = await Promise.allSettled(targets.slice(i, i + 20)
+        .map((t) => send(t.id, `<b>Pengumuman FIKMOTION</b>\n\n${esc(text)}`, [backRow()])));
+      for (const r of batch) r.status === "fulfilled" ? ok++ : fail++;
+    }
     logAct(u, "admin:broadcast", `${ok} terkirim, ${fail} gagal`);
     return replyRich(richDoc(richTitle("Broadcast Selesai"), richKv([["Terkirim", String(ok)], ["Gagal", String(fail)]])), `<b>Broadcast Selesai</b>\nTerkirim: <b>${ok}</b>\nGagal: <b>${fail}</b>`, [backRow("adm")]);
   }
@@ -1679,6 +1708,16 @@ async function sendDocument(chatId, filename, content, caption) {
 }
 
 // ---------- polling ----------
+const inflight = new Set();
+function dispatchUpdate(up) {
+  const run = (async () => {
+    if (up.message?.text) await handleText(up.message);
+    else if (up.callback_query) await handleCallback(up.callback_query);
+  })().catch((e) => console.error("update error:", e.message));
+  inflight.add(run);
+  run.finally(() => inflight.delete(run));
+  return run;
+}
 async function main() {
   const upd = await checkForUpdate().catch((e) => { console.error("[auto-update] " + e.message); return { status: "failed" }; });
   if (upd.status === "updated") { console.log("[auto-update] Restart bot dengan versi baru..."); restartSelf(); return; }
@@ -1699,10 +1738,10 @@ async function main() {
       const updates = await tg("getUpdates", { offset, timeout: 50, allowed_updates: ["message", "callback_query"] });
       for (const up of updates) {
         offset = up.update_id + 1;
-        try {
-          if (up.message?.text) await handleText(up.message);
-          else if (up.callback_query) await handleCallback(up.callback_query);
-        } catch (e) { console.error("update error:", e.message); }
+        // Jangan await handler: generate satu user (bisa 30-60 dtk/akun)
+        // tidak boleh menahan update user lain. Tiap update jalan sendiri;
+        // lock per-user mencegah dobel proses untuk user yang sama.
+        dispatchUpdate(up);
       }
     } catch (e) {
       console.error("polling error:", e.message);
@@ -1717,5 +1756,6 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
+  dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };
