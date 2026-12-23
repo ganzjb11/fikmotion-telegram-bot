@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.9.0-menu-fitur-log-channel";
+const BOT_VERSION = "1.10.0-channel-log-update-confirm";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -25,6 +25,12 @@ const cfg = {
   // Channel log (opsional): isi ID channel (contoh -1001234567890) di
   // config.js panel dan jadikan bot admin channel. Kosong = log mati.
   logChannelId: String(fileCfg.LOG_CHANNEL_ID ?? "").trim(),
+  // Link publik channel log untuk button Channel Log di menu utama dan
+  // hasil generate. Kosong = button tidak tampil.
+  logChannelUrl: String(fileCfg.LOG_CHANNEL_URL || "").trim(),
+  // Opsional: username bot tanpa @. Kosong = diambil otomatis dari getMe
+  // saat bot start. Dipakai button "Generate Sekarang" di log channel.
+  botUsername: String(fileCfg.BOT_USERNAME || "").trim().replace(/^@/, ""),
   serviceKey: cleanSecret(fileCfg.DSMOTION_API_KEY || fileCfg.dsmotionApiKey),
   serviceBaseUrl: String(fileCfg.DSMOTION_BASE_URL || "https://am.dapjisync.my.id").replace(/\/$/, ""),
   webUrl: fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id",
@@ -150,6 +156,12 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
         return { status: "invalid", commit, file: name, reason: problem };
       }
     }
+    if (opts.checkOnly) {
+      // Cek manual admin: hanya lapor ada update, TIDAK memasang file.
+      // Pemasangan baru jalan setelah admin klik button Update Sekarang.
+      log(`[auto-update] Ada update tersedia (commit ${commit.slice(0, 7)}), menunggu konfirmasi admin.`);
+      return { status: "update-available", commit };
+    }
     const backups = {};
     for (const name of ["index.js", "test.js"]) {
       const file = path.join(dir, name);
@@ -175,7 +187,7 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
     return { status: "failed", reason: safeMsg(e) };
   }
 }
-const checkForUpdate = (opts = {}) => checkForUpdateUsing(fetch, opts);
+const checkForUpdate = (opts = {}) => checkForUpdateUsing(fetch, { dir: updateDir(), ...opts });
 function restartSelf(opts = {}) {
   const spawnImpl = opts.spawnImpl || require("child_process").spawn;
   const child = spawnImpl(process.execPath, [path.join(__dirname, "index.js")],
@@ -184,6 +196,60 @@ function restartSelf(opts = {}) {
   (opts.exitImpl || (() => setTimeout(() => process.exit(0), 300)))();
   return child;
 }
+
+// Penanda notifikasi update manual: ditulis sebelum update dipasang,
+// selamat dari restart bot, lalu pesan sukses/gagal dikirim sekali ke
+// admin yang klik button Update Sekarang dan penanda dihapus.
+let updateDirForTest = null;
+let restartImplForTest = null;
+const _setUpdateDirForTest = (dir) => { updateDirForTest = dir || null; };
+const _setRestartForTest = (fn) => { restartImplForTest = fn || null; };
+const updateDir = () => updateDirForTest || __dirname;
+const updateNotifyFile = (dir) => path.join(dir || updateDir(), ".update-notify.json");
+function writeUpdateNotify(data, dir) {
+  writeFileAtomic(updateNotifyFile(dir), JSON.stringify({ ...data, ts: Date.now() }, null, 1));
+}
+function readUpdateNotify(dir) { return readJsonSafe(updateNotifyFile(dir)); }
+function clearUpdateNotify(dir) { try { fs.unlinkSync(updateNotifyFile(dir)); } catch {} }
+// Dipanggil sekali setelah bot versi baru start (getMe berhasil). Kirim
+// pesan sukses update ke admin yang klik; bila commit target tidak
+// terpasang, kirim pesan gagal. Penanda selalu dihapus setelah terkirim.
+async function notifyPendingUpdateUsing(apiFn, dir) {
+  const pending = readUpdateNotify(dir);
+  if (!pending || !pending.adminId) return null;
+  const version = readJsonSafe(path.join(dir || updateDir(), ".bot-version.json")) || versionInfo;
+  const ok = pending.targetCommit
+    ? String(version.commit || "") === String(pending.targetCommit)
+    : BOT_VERSION !== pending.fromVersion;
+  const rich = richDoc(
+    richTitle(ok ? "Update Berhasil" : "Update Gagal"),
+    richQuote(ok
+      ? "Bot sudah restart dengan versi baru dan siap dipakai."
+      : "Update tidak terpasang. Bot tetap jalan memakai versi sebelumnya."),
+    richKv([["Versi bot", BOT_VERSION],
+      ["Commit", version.commit ? String(version.commit).slice(0, 7) : "-"],
+      ["Status", ok ? "Sukses update" : "Gagal update"]]),
+    richFooter(nowWIB(Date.now())));
+  const text = ok
+    ? `<b>Update Berhasil</b>\nBot sudah restart dengan versi baru <b>${esc(BOT_VERSION)}</b> dan siap dipakai.`
+    : `<b>Update Gagal</b>\nUpdate tidak terpasang. Bot tetap jalan memakai versi sebelumnya.`;
+  const rows = [[btn("Menu Utama", "menu", "success")], [btn("Menu Admin", "adm", "danger")]];
+  let sent;
+  try {
+    sent = await apiFn("sendRichMessage", {
+      chat_id: pending.chatId || pending.adminId,
+      rich_message: richMessage(cleanDisplay(rich)), reply_markup: kb(rows),
+    });
+  } catch {
+    sent = await apiFn("sendMessage", {
+      chat_id: pending.chatId || pending.adminId, text: cleanDisplay(text),
+      parse_mode: "HTML", disable_web_page_preview: true, reply_markup: kb(rows),
+    });
+  }
+  clearUpdateNotify(dir);
+  return { ok, sent };
+}
+const notifyPendingUpdate = () => notifyPendingUpdateUsing(tg);
 
 // ---------- Rich Messages (InputRichMessage html) ----------
 // Semua data dinamis di-escape di builder ini. Sel tabel hanya inline formatting.
@@ -215,14 +281,45 @@ const maskEmail = (email) => {
   const [local, domain] = String(email || "").split("@");
   return domain ? `${(local || "").slice(0, 1)}***@${domain}` : "***";
 };
-// Log channel: WAJIB rich message. Kosong di config = mati. Gagal kirim
-// hanya dicatat di console, tidak pernah memblokir/menggagalkan pengguna.
+// Username bot untuk button "Generate Sekarang" di log channel: dari
+// config BOT_USERNAME bila diisi, selain itu dari getMe saat bot start
+// (atau diambil sekali secara malas bila log pertama datang lebih dulu).
+let botUsername = cfg.botUsername || "";
+let botUsernamePromise = null;
+const setBotUsername = (name) => {
+  const clean = String(name || "").trim().replace(/^@/, "");
+  if (/^[A-Za-z0-9_]{5,}$/.test(clean)) botUsername = clean;
+  return botUsername;
+};
+async function ensureBotUsername() {
+  if (botUsername) return botUsername;
+  if (!botUsernamePromise) {
+    botUsernamePromise = tg("getMe")
+      .then((me) => setBotUsername(me?.username))
+      .catch(() => "")
+      .finally(() => { botUsernamePromise = null; });
+  }
+  return botUsernamePromise;
+}
+const generateNowRows = () => botUsername
+  ? [[urlBtn("Generate Sekarang", `https://t.me/${botUsername}`, "success")]]
+  : undefined;
+// Button ke channel log (menu utama + hasil generate). Hanya tampil bila
+// LOG_CHANNEL_URL diisi link https://t.me/... yang valid di config.
+const validLogChannelUrl = (url) => /^https:\/\/t\.me\/[A-Za-z0-9_+\/-]+$/.test(String(url || "").trim());
+const channelLogRow = () => validLogChannelUrl(cfg.logChannelUrl)
+  ? [urlBtn("Channel Log", String(cfg.logChannelUrl).trim())]
+  : null;
+// Log channel: WAJIB rich message + button Generate Sekarang ke bot.
+// Kosong di config = mati. Gagal kirim hanya dicatat di console, tidak
+// pernah memblokir/menggagalkan pengguna.
 async function sendLogChannelRich(richHtml, rows) {
   if (!cfg.logChannelId) return null;
   try {
+    if (!rows && !botUsername) await ensureBotUsername();
     return await tg("sendRichMessage", {
       chat_id: cfg.logChannelId, rich_message: richMessage(cleanDisplay(richHtml)),
-      reply_markup: rows ? kb(rows) : undefined,
+      reply_markup: (rows || generateNowRows()) ? kb(rows || generateNowRows()) : undefined,
     });
   } catch (e) {
     console.error("[log-channel] gagal kirim log:", e.message);
@@ -230,10 +327,11 @@ async function sendLogChannelRich(richHtml, rows) {
   }
 }
 const logChannelBg = (richHtml, rows) => { sendLogChannelRich(richHtml, rows).catch(() => {}); };
-// Log event pengguna: mention bisa diklik + tabel detail + footer WIB.
+// Log event pengguna: cukup NAMA saja (tanpa username), nama bisa diklik
+// ke akun pengguna itu (tg://user?id=...), + tabel detail + footer WIB.
 const userEventLog = (title, u, pairs = []) => richDoc(
   richTitle(title),
-  `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
+  `<p>Pengguna: ${mentionLink(u.id, u.name)}</p>`,
   richKv([["ID Telegram", String(u.id)], ["Role", ROLE_LABEL[u.role] || u.role], ...pairs]),
   richFooter(nowWIB(Date.now())));
 
@@ -882,13 +980,16 @@ function header(u) {
     (db.settings.maintenance && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}` : "");
 }
 function userMenuRows(u) {
-  // Menu utama bersih: hanya 3 button. Fitur lain ada di submenu Fitur.
-  // Admin dapat button tambahan Menu Admin; user biasa tetap hanya 3.
+  // Menu utama bersih: Generate, Magic Link, Fitur, plus Channel Log bila
+  // LOG_CHANNEL_URL diisi. Fitur lain ada di submenu Fitur. Admin dapat
+  // button tambahan Menu Admin.
   const rows = [
     [btn("Generate", "gen", "success")],
     [btn("Magic Link", "act")],
     [btn("Fitur", "features")],
   ];
+  const logRow = channelLogRow();
+  if (logRow) rows.push(logRow);
   if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm", "danger"), btn("Monitoring Lengkap", "adm:monitor")]);
   return rows;
 }
@@ -1181,16 +1282,15 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
     richDoc(richTitle("Memproses Generate"), richKv([["Provider", actualProvider], ["Jumlah", String(total)], ["Status", "Memproses..."], ["Estimasi", "30-60 detik per akun"]])),
     `<b>Memproses Generate</b>\n<blockquote>${steps.join("\n")}</blockquote>`);
   u.lastGenerateAt = Date.now(); save();
-  logChannelBg(userEventLog("Generate Dimulai", u, [["Provider", actualProvider], ["Jumlah", String(total)]]));
+  // Log channel generate hanya saat BERHASIL; proses/gagal tidak masuk log.
   let res;
   try { res = await upstreamCall("POST", "/api/bulk", { total, provider: actualProvider }, 330000); }
   catch { logAct(u, "generate", `${actualProvider} x${total} timeout`, false, { provider: actualProvider });
-    logChannelBg(userEventLog("Generate Gagal", u, [["Provider", actualProvider], ["Jumlah", String(total)], ["Error", "Koneksi timeout"]])); return editRich(chatId, msgId, richDoc(richTitle("Generate Gagal"), richQuote("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])), `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
+    return editRich(chatId, msgId, richDoc(richTitle("Generate Gagal"), richQuote("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])), `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
   const parsed = parseBulk(res.status, res.data, actualProvider);
   const accounts = parsed.accounts;
   if (!parsed.ok) {
     logAct(u, "generate", `${actualProvider} x${total} gagal: ${parsed.error}`, false, { provider: actualProvider });
-    logChannelBg(userEventLog("Generate Gagal", u, [["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]]));
     if (!isAdmin(u.id)) notifyAdminsBg(
       richDoc(richTitle("Generate Gagal"), richKv([["Pengguna", `${u.name} (${u.id})`], ["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]])),
       `<b>Generate gagal</b>\n${esc(u.name)} (${u.id})\n${esc(actualProvider)} x${total}: ${esc(parsed.error)}`);
@@ -1212,6 +1312,8 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
     if (a.inbox_link) rows.push([urlBtn(`Buka di Provider ${i + 1}`, a.inbox_link), copyBtn(`Salin Link Inbox ${i + 1}`, a.inbox_link)]);
   });
   text += `\n\nSisa limit hari ini: <b>${q2.unlimited ? "Tanpa batas" : q2.remaining}</b>`;
+  const logRow = channelLogRow();
+  if (logRow) rows.push(logRow);
   rows.push([btn("Generate Lagi", "gen"), btn("Riwayat Saya", "history")], backRow());
   const rich = richDoc(
     richTitle(`Selesai: ${accounts.length} Akun Premium Aktif`),
@@ -1602,21 +1704,71 @@ async function handleCallbackInner(cb, answer) {
   // ---------- admin callbacks (sudah dipastikan admin di atas) ----------
   if (data === "adm") { await answer(); return showAdmin(chatId, msgId, u); }
   if (data === "adm:update") {
+    // Cek saja, TIDAK langsung update. Update baru dipasang setelah admin
+    // klik button Update Sekarang.
     await answer("Memeriksa update...");
-    const res = await checkForUpdate({ force: true });
-    const label = { "updated": "Update terpasang, bot restart sekali sekarang.",
-      "no-update": "Sudah versi terbaru.", "skipped": "Repo GitHub belum diisi di config.js atau auto-update mati.",
-      "invalid": "File dari GitHub tidak valid, update dibatalkan dan versi lama tetap jalan.",
+    const res = await checkForUpdate({ force: true, checkOnly: true });
+    const label = { "update-available": "Ada update tersedia. Klik Update Sekarang untuk memasangnya.",
+      "no-update": "Sudah versi terbaru.",
+      "skipped": "Repo GitHub belum diisi di config.js atau auto-update mati.",
+      "invalid": "File dari GitHub tidak valid, update tidak bisa dipasang dan versi lama tetap jalan.",
       "failed": "Cek update gagal, bot tetap jalan versi sekarang." }[res.status] || res.status;
-    const rows = [[btn("Cek Lagi", "adm:update")], backRow("adm")];
+    const rows = [];
+    if (res.status === "update-available")
+      rows.push([btn("Update Sekarang", "adm:update:apply", "success")]);
+    rows.push([btn("Cek Lagi", "adm:update")], backRow("adm"));
     const rich = richDoc(richTitle("Update Bot"), richQuote(label),
       richKv([["Versi bot", BOT_VERSION], ["Repo", cfg.githubRepo || "-"], ["Branch", cfg.githubBranch],
-        ["Commit", res.commit ? String(res.commit).slice(0, 7) : (versionInfo.commit ? String(versionInfo.commit).slice(0, 7) : "-")],
+        ["Commit sekarang", versionInfo.commit ? String(versionInfo.commit).slice(0, 7) : "-"],
+        ["Commit terbaru", res.commit ? String(res.commit).slice(0, 7) : "-"],
         ["Terakhir update", versionInfo.updatedAt ? nowWIB(versionInfo.updatedAt) : "-"],
         ["Status", label]]), richFooter(nowWIB(Date.now())));
-    const out = await editRich(chatId, msgId, rich, `<b>Update Bot</b>\n${esc(label)}`, rows);
-    if (res.status === "updated") setTimeout(() => restartSelf(), 1500);
-    return out;
+    return editRich(chatId, msgId, rich, `<b>Update Bot</b>\n${esc(label)}`, rows);
+  }
+  if (data === "adm:update:apply") {
+    await answer("Memasang update...");
+    // Penanda ditulis sebelum update dipasang supaya setelah bot restart
+    // versi baru, pesan sukses update terkirim sekali ke admin ini.
+    const check = await checkForUpdate({ force: true, checkOnly: true });
+    if (check.status === "no-update") {
+      clearUpdateNotify();
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Update Bot"), richQuote("Sudah versi terbaru, tidak ada yang perlu dipasang."),
+          richKv([["Versi bot", BOT_VERSION], ["Status", "Sudah versi terbaru"]])),
+        `<b>Update Bot</b>\nSudah versi terbaru.`, [[btn("Cek Lagi", "adm:update")], backRow("adm")]);
+    }
+    if (check.status !== "update-available") {
+      clearUpdateNotify();
+      const label = check.status === "invalid"
+        ? "File dari GitHub tidak valid, update dibatalkan dan versi lama tetap jalan."
+        : check.status === "skipped"
+          ? "Repo GitHub belum diisi di config.js atau auto-update mati."
+          : "Update gagal. Bot tetap jalan memakai versi sekarang.";
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Update Gagal"), richQuote(label),
+          richKv([["Versi bot", BOT_VERSION], ["Status", "Gagal update"]])),
+        `<b>Update Gagal</b>\n${esc(label)}`, [[btn("Cek Lagi", "adm:update")], backRow("adm")]);
+    }
+    writeUpdateNotify({ adminId: u.id, chatId, fromVersion: BOT_VERSION, targetCommit: check.commit });
+    const res = await checkForUpdate({ force: true });
+    if (res.status === "updated") {
+      const out = await editRich(chatId, msgId,
+        richDoc(richTitle("Memasang Update"), richQuote("Update terpasang. Bot restart sekarang, pesan sukses update akan dikirim setelah bot versi baru jalan."),
+          richKv([["Versi bot", BOT_VERSION], ["Commit baru", String(res.commit || check.commit).slice(0, 7)], ["Status", "Restart"] ])),
+        `<b>Memasang Update</b>\nUpdate terpasang, bot restart sekarang. Pesan sukses update akan dikirim setelah bot versi baru jalan.`,
+        [backRow("adm")]);
+      setTimeout(() => (restartImplForTest || restartSelf)(), restartImplForTest ? 0 : 1500);
+      return out;
+    }
+    // Gagal memasang: penanda dihapus, admin langsung diberi tahu.
+    clearUpdateNotify();
+    const label = res.status === "invalid"
+      ? "File dari GitHub tidak valid, update dibatalkan dan versi lama tetap jalan."
+      : "Update gagal. Bot tetap jalan memakai versi sekarang.";
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Update Gagal"), richQuote(label),
+        richKv([["Versi bot", BOT_VERSION], ["Status", "Gagal update"]])),
+      `<b>Update Gagal</b>\n${esc(label)}`, [[btn("Coba Lagi", "adm:update")], backRow("adm")]);
   }
   if (data === "adm:monitor") {
     await answer("Memuat...");
@@ -1831,7 +1983,11 @@ async function main() {
   if (!cfg.adminIds.length) console.error("Peringatan: ADMIN_IDS kosong, tidak ada admin.");
   if (!cfg.serviceKey) console.error("Peringatan: kunci layanan kosong, generate/aktivasi tidak jalan.");
   const me = await tg("getMe");
+  setBotUsername(me.username);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
+  // Update manual dari admin: kirim pesan sukses/gagal sekali setelah
+  // bot versi baru jalan, lalu penanda dihapus.
+  await notifyPendingUpdate().catch((e) => console.error("[auto-update] gagal kirim notifikasi update:", e.message));
   await tg("setMyCommands", { commands: [
     { command: "start", description: "Buka menu utama" },
     { command: "menu", description: "Menu utama" },
@@ -1864,5 +2020,8 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
+  channelLogRow, validLogChannelUrl, generateNowRows, setBotUsername, ensureBotUsername,
+  writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
+  _setUpdateDirForTest, _setRestartForTest,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

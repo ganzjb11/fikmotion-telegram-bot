@@ -3,7 +3,7 @@
 const configPath = require.resolve("./config.js");
 require.cache[configPath] = {
   id: configPath, filename: configPath, loaded: true,
-  exports: { BOT_TOKEN: "", ADMIN_IDS: [111], DSMOTION_API_KEY: "", DSMOTION_BASE_URL: "https://am.dapjisync.my.id", WEB_URL: "https://fikmotion.my.id", GITHUB_REPO: "", GITHUB_BRANCH: "main", GITHUB_TOKEN: "", AUTO_UPDATE: true },
+  exports: { BOT_TOKEN: "", ADMIN_IDS: [111], DSMOTION_API_KEY: "", DSMOTION_BASE_URL: "https://am.dapjisync.my.id", WEB_URL: "https://fikmotion.my.id", GITHUB_REPO: "", GITHUB_BRANCH: "main", GITHUB_TOKEN: "", AUTO_UPDATE: true, LOG_CHANNEL_ID: "", LOG_CHANNEL_URL: "", BOT_USERNAME: "fikmotionbot" },
 };
 const assert = require("assert");
 const fs = require("fs");
@@ -367,6 +367,14 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual((await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir, repo: "" })).status, "skipped");
     assert.strictEqual((await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir, autoUpdate: false })).status, "skipped");
   }
+  { // checkOnly: ada update tapi file TIDAK dipasang sebelum konfirmasi
+    const dir = mkDir(); const before = fs.readFileSync(pathMod.join(dir, "index.js"), "utf8");
+    const res = await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir, checkOnly: true });
+    assert.strictEqual(res.status, "update-available");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "index.js"), "utf8"), before,
+      "cek update tidak boleh memasang file");
+    assert.ok(!fs.existsSync(pathMod.join(dir, ".autoupdate-marker.json")), "cek saja tanpa marker");
+  }
   assert.strictEqual(bot.validGithubRepo("rofikk/fikmotion-telegram-bot"), true);
   assert.strictEqual(bot.validGithubRepo("bukan-repo"), false);
   assert.ok(bot.validateBotFile("index.js", newIndex) === "");
@@ -678,7 +686,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(calls[0][0], "sendRichMessage", "log channel wajib rich");
     assert.strictEqual(calls[0][1].chat_id, "-100999888");
     assert.ok(calls[0][1].rich_message.html.includes("tg://user?id=777001"), "log mention bisa diklik");
-    assert.ok(calls[0][1].rich_message.html.includes("@baruuji"), "log ada username");
+    assert.ok(calls[0][1].rich_message.html.includes(">Baru Uji</a>"), "log cukup nama bisa diklik");
+    assert.ok(!calls[0][1].rich_message.html.includes("@baruuji"), "log channel tanpa username");
+    const logBtns = calls[0][1].reply_markup.inline_keyboard.flat();
+    assert.ok(logBtns.some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
+      "log channel ada button Generate Sekarang ke bot");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(calls[0][1].rich_message.html), "log bersih");
     // User baru join otomatis log ke channel (bg, tidak memblokir).
     calls.length = 0;
@@ -688,7 +700,20 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
       b.rich_message.html.includes("Pengguna Baru") && b.rich_message.html.includes("tg://user?id=777002")),
       "user baru join log rich ke channel");
-    // Generate mulai + berhasil log ke channel.
+    // Button Channel Log di menu utama bila LOG_CHANNEL_URL diisi.
+    bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
+    const menuBtns = bot.userMenuRows(uLog).flat();
+    assert.deepStrictEqual(menuBtns.map((b) => b.text),
+      ["Generate", "Magic Link", "Fitur", "Channel Log"], "menu utama + Channel Log");
+    assert.ok(menuBtns.some((b) => b.text === "Channel Log" && b.url === "https://t.me/fikmotionlog"));
+    const adminMenuBtns = bot.userMenuRows({ id: 111, role: "admin" }).flat();
+    assert.ok(adminMenuBtns.some((b) => b.text === "Channel Log"), "admin menu user ada Channel Log");
+    assert.ok(adminMenuBtns.some((b) => b.text === "Menu Admin"), "admin tetap ada Menu Admin");
+    bot.cfg.logChannelUrl = "bukan-url";
+    assert.ok(!bot.userMenuRows(uLog).flat().some((b) => b.text === "Channel Log"),
+      "URL channel tidak valid = button tidak tampil");
+    bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
+    // Generate: log channel HANYA saat berhasil, hasil ada button Channel Log.
     bot.cfg.serviceKey = "KEY_UJI";
     const realFetch3 = global.fetch;
     global.fetch = async () => ({ status: 200, json: async () => ({ success: true, successCount: 1,
@@ -699,12 +724,94 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await new Promise((r) => setTimeout(r, 30));
     const logHtml = calls.filter(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888")
       .map(([, b]) => b.rich_message.html).join("\n");
-    assert.ok(logHtml.includes("Generate Dimulai"), "log generate mulai");
+    assert.ok(!logHtml.includes("Generate Dimulai"), "log generate proses tidak boleh masuk channel");
+    assert.ok(!logHtml.includes("Generate Gagal"), "log generate gagal tidak boleh masuk channel");
     assert.ok(logHtml.includes("Generate Berhasil"), "log generate berhasil");
+    assert.ok(logHtml.includes("tg://user?id=777001") && !logHtml.includes("@baruuji"),
+      "log generate nama klik tanpa username");
+    const genLogCall = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+      b.rich_message.html.includes("Generate Berhasil"));
+    assert.ok(genLogCall[1].reply_markup.inline_keyboard.flat()
+      .some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
+      "log generate berhasil ada button Generate Sekarang");
+    const resultBtns = calls.filter(([m, b]) => b.chat_id === 777001).at(-1)[1].reply_markup.inline_keyboard.flat();
+    assert.ok(resultBtns.some((b) => b.text === "Channel Log" && b.url === "https://t.me/fikmotionlog"),
+      "hasil generate berhasil ada button Channel Log");
     assert.ok(!logHtml.includes("loguji@akunlama.com"), "log tidak membocorkan email akun");
-    global.fetch = realFetch3; bot.cfg.serviceKey = ""; bot.cfg.logChannelId = "";
+    global.fetch = realFetch3; bot.cfg.serviceKey = ""; bot.cfg.logChannelId = ""; bot.cfg.logChannelUrl = "";
     bot._setTgForTest(null);
     delete bot.db.users["777001"]; delete bot.db.users["777002"];
+  }
+
+  // --- Admin Cek Update: cek tidak langsung update, klik Update Sekarang
+  // baru memasang, pesan sukses terkirim sekali setelah bot start lagi ---
+  {
+    const dir = mkDir();
+    const before = fs.readFileSync(pathMod.join(dir, "index.js"), "utf8");
+    const calls = [];
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 900 }; });
+    bot._setUpdateDirForTest(dir);
+    let restarts = 0;
+    bot._setRestartForTest(() => { restarts++; });
+    bot.cfg.githubRepo = "owner/repo";
+    const realFetch4 = global.fetch;
+    global.fetch = ghFetch(newIndex, newTest);
+    const clickAdmin = (data) => bot.handleCallback({ id: "cbu-" + data,
+      from: { id: 111, first_name: "Admin" }, message: { chat: { id: 111 }, message_id: 900 }, data });
+    // 1) Cek: ada update + button, file belum berubah, belum restart.
+    await clickAdmin("adm:update");
+    let html = JSON.stringify(calls);
+    assert.ok(html.includes("Ada update tersedia"), "cek update lapor ada update");
+    assert.ok(html.includes("Update Sekarang") && html.includes("adm:update:apply"),
+      "cek update menampilkan button Update Sekarang");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "index.js"), "utf8"), before,
+      "klik Cek Update tidak boleh langsung update");
+    assert.strictEqual(restarts, 0, "cek saja tidak restart");
+    assert.ok(!bot.readUpdateNotify(dir), "cek saja tanpa penanda notifikasi");
+    // 2) Klik Update Sekarang: file terpasang, penanda ada, restart dipanggil.
+    calls.length = 0;
+    await clickAdmin("adm:update:apply");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "index.js"), "utf8"), newIndex,
+      "klik Update Sekarang baru memasang update");
+    assert.strictEqual(restarts, 1, "update terpasang lalu restart");
+    const pendingNotify = bot.readUpdateNotify(dir);
+    assert.ok(pendingNotify && pendingNotify.adminId === 111 &&
+      pendingNotify.targetCommit === "abc1234def5678", "penanda sukses update tersimpan");
+    assert.ok(!JSON.stringify(calls).includes("Update Berhasil"),
+      "pesan sukses belum dikirim sebelum bot restart");
+    // 3) Bot versi baru start: pesan sukses sekali ke admin, penanda hapus.
+    const notifyCalls = [];
+    const notifyApi = async (method, body) => { notifyCalls.push([method, body]); return { message_id: 901 }; };
+    const notified = await bot.notifyPendingUpdateUsing(notifyApi, dir);
+    assert.strictEqual(notified.ok, true);
+    assert.strictEqual(notifyCalls.length, 1);
+    assert.strictEqual(notifyCalls[0][0], "sendRichMessage");
+    assert.strictEqual(notifyCalls[0][1].chat_id, 111, "sukses update ke admin yang klik");
+    assert.ok(notifyCalls[0][1].rich_message.html.includes("Update Berhasil"), "pesan sukses update");
+    assert.ok(!bot.readUpdateNotify(dir), "penanda dihapus setelah terkirim");
+    assert.strictEqual(await bot.notifyPendingUpdateUsing(notifyApi, dir), null, "sukses hanya sekali");
+    assert.strictEqual(notifyCalls.length, 1);
+    // 4) Sudah terbaru: cek tampil terbaru tanpa button update.
+    calls.length = 0;
+    await clickAdmin("adm:update");
+    html = JSON.stringify(calls);
+    assert.ok(html.includes("Sudah versi terbaru"), "cek saat terbaru");
+    assert.ok(!html.includes("adm:update:apply"), "sudah terbaru tanpa button Update Sekarang");
+    // 5) Update gagal (file rusak): pesan gagal ke admin, penanda bersih.
+    const dir2 = mkDir();
+    bot._setUpdateDirForTest(dir2);
+    const rusak = '"use strict";\n/* FIKMOTION Telegram Bot */\n' + pad + "const x = ;\n";
+    global.fetch = ghFetch(rusak, newTest);
+    calls.length = 0;
+    await clickAdmin("adm:update:apply");
+    html = JSON.stringify(calls);
+    assert.ok(html.includes("Update Gagal"), "update gagal admin diberi tahu");
+    assert.ok(!bot.readUpdateNotify(dir2), "penanda gagal dibersihkan");
+    assert.strictEqual(restarts, 1, "update gagal tidak restart");
+    global.fetch = realFetch4;
+    bot.cfg.githubRepo = "";
+    bot._setUpdateDirForTest(null); bot._setRestartForTest(null); bot._setTgForTest(null);
   }
 
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
@@ -721,10 +828,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(src.includes("DSMOTION_API_KEY"), "config DSMOTION_API_KEY wajib");
   assert.ok(!src.includes("FIKMOTION_API_KEY") && !src.includes("/api/v1/generate") && !src.includes("/api/v1/activate"), "tidak boleh lewat perantara lagi");
   assert.ok(src.includes("FIKMOTION PREMIUM"), "template 2 dark premium wajib");
-  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update"])
+  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update", "adm:update:apply", "Update Sekarang", "Generate Sekarang", "Channel Log", "LOG_CHANNEL_URL"])
     assert.ok(src.includes(label), `auto-update ${label} wajib`);
   const cfgBody = fs.readFileSync(__dirname + "/config.js", "utf8");
-  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "LOG_CHANNEL_ID"])
+  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "LOG_CHANNEL_ID", "LOG_CHANNEL_URL", "BOT_USERNAME"])
     assert.ok(cfgBody.includes(label), `config ${label} wajib`);
   for (const label of ["Buka Inbox di Bot", "Buka di Provider", "Salin Link Inbox", "Refresh Inbox",
       "Salin Kode", "Salin Link Aktivasi", "Kembali ke Inbox", "Kembali ke Hasil", "Kembali ke Riwayat"])
