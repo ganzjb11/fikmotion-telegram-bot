@@ -373,27 +373,28 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
 
 
-  // --- /start ala referensi: bubble Menu Ready -> jeda -> hapus -> foto dashboard ---
+  // --- /start: bubble Menu Ready -> jeda -> hapus -> RICH dashboard ---
   {
     assert.strictEqual(bot.START_MENU_READY_TEXT, "✦ Menu Ready");
     assert.strictEqual(bot.START_MENU_READY_DELAY_MS, 2500, "jeda bubble sekitar 2,5 detik");
     assert.strictEqual(bot.DASHBOARD_BANNER_URL, "https://fikmotion.my.id/og.jpg");
     const user = { id: 555001, name: "Pengguna Uji", username: "uji", role: "user", banned: false,
       bonus: 0, usedToday: 1, quotaDate: "2099-01-01", totalUsed: 3, history: [{ email: "a@b.c" }] };
-    const caption = bot.dashboardCaption(user);
-    for (const label of ["FIKMOTION PREMIUM", "Premium Dashboard", "Halo,", "Pengguna Uji", "WIB",
-      "Status:", "Role:", "Limit hari ini", "Terpakai hari ini", "Total generate",
-      "Riwayat tersimpan", "Reset limit", "Pilih menu di bawah"])
-      assert.ok(caption.includes(label), `caption dashboard wajib ada ${label}`);
-    assert.ok(caption.length <= 1024, "caption foto tidak boleh lewat 1024 karakter");
-    assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(caption), "tanpa progress bar/persen");
-    assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(caption), "caption harus bersih");
+    const dash = bot.dashboardRich(user, true);
+    for (const label of ["FIKMOTION", "Premium Dashboard", "Halo, Pengguna Uji", "WIB",
+      "Layanan normal", "Limit hari ini", "Terpakai hari ini", "Total generate",
+      "Riwayat tersimpan", "Reset limit", "Pilih menu di bawah", "<table", "<img"])
+      assert.ok(dash.rich.includes(label), `rich dashboard wajib ada ${label}`);
+    assert.ok(dash.rich.includes(bot.DASHBOARD_BANNER_URL), "banner gambar disematkan di rich");
+    assert.ok(!bot.dashboardRich(user, false).rich.includes("<img"), "varian tanpa gambar untuk retry");
+    assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
+    assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
     const rowLens = bot.userMenuRows(user).map((r) => r.length);
     assert.deepStrictEqual(rowLens.slice(0, 4), [1, 2, 1, 2], "pola button 1-2-1-2");
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
     assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
-    // Urutan persis: kirim bubble -> jeda 2500 -> hapus bubble -> dashboard foto.
+    // Urutan persis: kirim bubble -> jeda 2500 -> hapus bubble -> dashboard rich.
     const events = [];
     await bot.showStartAnimation(777, user, {
       sleepFn: async (ms) => { events.push(["sleep", ms]); },
@@ -405,38 +406,57 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       ["send", 777, "✦ Menu Ready"], ["sleep", 2500], ["delete", 777, 42], ["dashboard", 777, user.id],
     ], "urutan kirim bubble, jeda, hapus, dashboard wajib persis");
 
-    // Dashboard final = sendPhoto banner + caption + button berwarna.
-    const photoCalls = [];
+    // Dashboard final = sendRichMessage banner+rich+button, BUKAN sendPhoto.
+    const richCalls = [];
     await bot.sendDashboard(777, user, {
-      apiFn: async (method, body) => { photoCalls.push([method, body]); return { message_id: 50 }; },
+      apiFn: async (method, body) => { richCalls.push([method, body]); return { message_id: 50 }; },
     });
-    assert.strictEqual(photoCalls[0][0], "sendPhoto");
-    assert.strictEqual(photoCalls[0][1].photo, "https://fikmotion.my.id/og.jpg");
-    assert.ok(photoCalls[0][1].caption.includes("Premium Dashboard"), "caption dashboard di foto");
+    assert.strictEqual(richCalls.length, 1);
+    assert.strictEqual(richCalls[0][0], "sendRichMessage", "dashboard final wajib rich, bukan foto");
+    assert.ok(richCalls[0][1].rich_message.html.includes("<img"), "banner di rich dashboard");
+    assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
     assert.deepStrictEqual(
-      photoCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length).slice(0, 4), [1, 2, 1, 2]);
+      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length).slice(0, 4), [1, 2, 1, 2]);
 
-    // Admin: dashboard + menu admin, ada button merah.
+    // Gambar di rich ditolak: retry rich tanpa gambar (rich tidak hilang).
+    const retryCalls = [];
+    await bot.sendDashboard(777, user, {
+      apiFn: async (method, body) => {
+        retryCalls.push([method, body]);
+        if (retryCalls.length === 1) throw new Error("Bad Request: rich image ditolak");
+        return { message_id: 51 };
+      },
+    });
+    assert.strictEqual(retryCalls.length, 2);
+    assert.strictEqual(retryCalls[1][0], "sendRichMessage", "retry tetap rich");
+    assert.ok(!retryCalls[1][1].rich_message.html.includes("<img"), "retry tanpa gambar");
+    assert.ok(retryCalls[1][1].rich_message.html.includes("Premium Dashboard"), "retry rich lengkap");
+
+    // Rich benar-benar ditolak: plain HTML terakhir, button tetap ada.
+    const plainCalls = [];
+    await bot.sendDashboard(777, user, {
+      apiFn: async (method, body) => {
+        plainCalls.push([method, body]);
+        if (method === "sendRichMessage") throw new Error("rich ditolak");
+        return { message_id: 52 };
+      },
+    });
+    assert.strictEqual(plainCalls[plainCalls.length - 1][0], "sendMessage");
+    assert.ok(plainCalls[plainCalls.length - 1][1].reply_markup.inline_keyboard.length > 0, "button tetap ada");
+
+    // Admin: rich dashboard + menu admin, ada button merah.
     const admin = { ...user, id: bot.cfg.adminIds[0], name: "Admin Uji", role: "admin" };
-    assert.ok(bot.dashboardCaption(admin).includes("Menu Admin"), "caption admin");
+    assert.ok(bot.dashboardRich(admin).rich.includes("Menu Admin"), "rich dashboard admin");
     const adminCalls = [];
     await bot.sendDashboard(777, admin, {
-      apiFn: async (method, body) => { adminCalls.push([method, body]); return { message_id: 51 }; },
+      apiFn: async (method, body) => { adminCalls.push([method, body]); return { message_id: 53 }; },
     });
+    assert.strictEqual(adminCalls[0][0], "sendRichMessage");
     const adminBtns = adminCalls[0][1].reply_markup.inline_keyboard.flat();
     assert.ok(adminBtns.some((b) => b.callback_data === "adm:monitor"), "menu admin di dashboard");
     const adminStyles = adminBtns.map((b) => b.style);
     assert.ok(adminStyles.includes("primary") && adminStyles.includes("success") && adminStyles.includes("danger"),
       "button admin biru/hijau/merah");
-
-    // Foto gagal: fallback dashboard teks rich, button tetap ada.
-    let fallback = null;
-    await bot.sendDashboard(777, user, {
-      apiFn: async () => { throw new Error("photo failed"); },
-      sendRichFn: async (chatId, rich, text, rows) => { fallback = [chatId, rich, text, rows]; return { message_id: 52 }; },
-    });
-    assert.ok(fallback && fallback[1].includes("Premium Dashboard") && fallback[3].length > 0,
-      "foto gagal harus fallback dashboard teks rich");
 
     // Bubble gagal kirim / gagal hapus: dashboard tetap tampil.
     let dashShown = 0;
@@ -453,6 +473,70 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       dashboardFn: async () => { dashShown++; return { message_id: 62 }; },
     });
     assert.strictEqual(dashShown, 2, "dashboard tetap tampil walau bubble gagal");
+  }
+
+  // --- Klik button dari pesan FOTO lama: wajib respon, ganti rich baru ---
+  {
+    // Error persis Telegram saat editMessageText pada pesan foto.
+    const photoErr = async () => { throw new Error("editMessageText: Bad Request: there is no text in the message to edit"); };
+    assert.strictEqual(bot.isNotEditable(new Error("there is no text in the message to edit")), true,
+      "error pesan foto wajib dikenali tidak bisa diedit");
+    let sentPlain = 0;
+    const editPhotoApi = async (method) => {
+      if (method === "editMessageText") return photoErr();
+      return true; // deleteMessage
+    };
+    const replaced = await bot.editUsing(editPhotoApi, async () => { sentPlain++; return { message_id: 70 }; }, 1, 42, "halo", null);
+    assert.strictEqual(replaced.message_id, 70); assert.strictEqual(sentPlain, 1, "edit foto gagal wajib kirim baru");
+
+    // editRich pada foto: hapus lama + sendRichMessage baru, bukan diam.
+    const richPhotoCalls = [];
+    const richPhotoApi = async (method, body) => {
+      richPhotoCalls.push([method, body]);
+      if (method === "editMessageText") return photoErr();
+      return { message_id: 71 };
+    };
+    let htmlFallback = 0;
+    const richReplaced = await bot.editRichUsing(richPhotoApi,
+      async () => { htmlFallback++; return null; }, 1, 42, rich, "fb", [[{ text: "Kembali", callback_data: "menu" }]]);
+    assert.strictEqual(richReplaced.message_id, 71);
+    assert.deepStrictEqual(richPhotoCalls.map(([m]) => m), ["editMessageText", "deleteMessage", "sendRichMessage"],
+      "klik dari foto lama: edit gagal -> hapus -> rich baru");
+
+    // Semua button utama user+admin diklik dari dashboard foto lama (msg 42):
+    // tiap klik dijawab, pesan lama dihapus, layar baru terkirim (rich/plain).
+    const photoCalls = [];
+    bot._setTgForTest(async (method, body) => {
+      photoCalls.push([method, body]);
+      if (method === "editMessageText") throw new Error("editMessageText: Bad Request: there is no text in the message to edit");
+      return { message_id: 900 };
+    });
+    const clickPhoto = (data, from) => bot.handleCallback({ id: "cbp-" + data + "-" + from.id,
+      from, message: { chat: { id: from.id }, message_id: 42 }, data });
+    const userFrom = { id: 333, first_name: "Pengguna Foto" };
+    const adminFrom = { id: 111, first_name: "Admin" };
+    const mainButtons = ["menu", "gen", "act", "check", "profile", "history", "status", "guide", "faq", "upgrade"];
+    for (const d of mainButtons) {
+      photoCalls.length = 0;
+      await clickPhoto(d, userFrom);
+      const ms = photoCalls.map(([m]) => m);
+      assert.ok(ms.includes("answerCallbackQuery"), `klik ${d} dari foto wajib dijawab`);
+      assert.ok(ms.includes("deleteMessage"), `klik ${d} dari foto wajib hapus pesan lama: ${ms}`);
+      assert.ok(ms.includes("sendRichMessage") || ms.includes("sendMessage"),
+        `klik ${d} dari foto wajib kirim layar baru: ${ms}`);
+    }
+    const adminButtons = ["adm", "adm:monitor", "adm:users", "adm:reqs", "adm:logs",
+      "adm:providers", "adm:settings", "adm:broadcast", "adm:export", "menu"];
+    for (const d of adminButtons) {
+      photoCalls.length = 0;
+      await clickPhoto(d, adminFrom);
+      const ms = photoCalls.map(([m]) => m);
+      assert.ok(ms.includes("answerCallbackQuery"), `klik admin ${d} dari foto wajib dijawab`);
+      assert.ok(ms.includes("deleteMessage"), `klik admin ${d} dari foto wajib hapus pesan lama: ${ms}`);
+      assert.ok(ms.includes("sendRichMessage") || ms.includes("sendMessage"),
+        `klik admin ${d} dari foto wajib kirim layar baru: ${ms}`);
+    }
+    bot._setTgForTest(null);
   }
 
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");

@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.4.0-menu-ready-start";
+const BOT_VERSION = "1.5.0-rich-dashboard-fix";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -271,17 +271,25 @@ async function send(chatId, text, rows) {
   return tg("sendMessage", { chat_id: chatId, text: cleanDisplay(text), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
 }
 const isNotModified = (e) => /message is not modified/i.test(String(e?.message || e || ""));
-const isNotEditable = (e) => /message (to edit )?not found|message_id_invalid|message can't be edited|message can not be edited/i
+// Pesan yang tidak bisa diedit teksnya: pesan foto lama (dashboard versi
+// foto caption), pesan sudah hilang, atau terlalu lama. Error foto dari
+// Telegram: "there is no text in the message to edit" — dulu tidak
+// dikenali, edit gagal diam-diam dan tombol terasa tidak respon.
+const isNotEditable = (e) => /message (to edit )?not found|message_id_invalid|message can't be edited|message can not be edited|no text in the message|there is no caption|message is not a text|message is too old/i
   .test(String(e?.message || e || ""));
-// Navigasi satu pesan: edit pesan yang sama. Pesan baru hanya bila pesan
-// lama memang tidak bisa diedit lagi. "message is not modified" diam saja.
+// Navigasi satu pesan: edit pesan yang sama. Bila pesan lama tidak bisa
+// diedit (mis. foto lama), hapus pesan lama lalu kirim pesan baru —
+// jangan pernah diam. "message is not modified" diam saja.
 async function editUsing(apiFn, sendFn, chatId, msgId, text, rows) {
   if (!msgId) return sendFn(chatId, text, rows);
   try {
     return await apiFn("editMessageText", { chat_id: chatId, message_id: msgId, text: cleanDisplay(text), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
   } catch (e) {
     if (isNotModified(e)) return { message_id: msgId, not_modified: true };
-    if (isNotEditable(e)) return sendFn(chatId, text, rows);
+    if (isNotEditable(e)) {
+      try { await apiFn("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {}
+      return sendFn(chatId, text, rows);
+    }
     return null;
   }
 }
@@ -296,8 +304,18 @@ async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, 
     });
   } catch { return fallbackFn(chatId, fallbackText, rows); }
 }
-async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbackText, rows) {
-  if (!msgId) return fallbackFn(chatId, msgId, fallbackText, rows);
+async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbackText, rows, sendFn) {
+  const sendPlain = sendFn || ((c, t, r) => apiFn("sendMessage", {
+    chat_id: c, text: cleanDisplay(t), parse_mode: "HTML",
+    disable_web_page_preview: true, reply_markup: r ? kb(r) : undefined,
+  }));
+  // Pesan lama tidak bisa diedit (foto lama/hilang): hapus, lalu kirim
+  // rich baru. Tombol dari pesan lama pun tetap respon.
+  const replaceWithRich = async () => {
+    try { await apiFn("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {}
+    return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows);
+  };
+  if (!msgId) return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows);
   try {
     return await apiFn("editMessageText", {
       chat_id: chatId, message_id: msgId, rich_message: richMessage(cleanDisplay(richHtml)),
@@ -305,13 +323,20 @@ async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbac
     });
   } catch (e) {
     if (isNotModified(e)) return { message_id: msgId, not_modified: true };
-    return fallbackFn(chatId, msgId, fallbackText, rows);
+    if (isNotEditable(e)) return replaceWithRich();
+    // Rich ditolak: coba edit HTML lama di pesan yang sama. Bila itu pun
+    // gagal, jangan diam — ganti dengan rich baru.
+    try {
+      const out = await fallbackFn(chatId, msgId, fallbackText, rows);
+      if (out) return out;
+    } catch {}
+    return replaceWithRich();
   }
 }
 const sendRich = (chatId, richHtml, fallbackText, rows) =>
   sendRichUsing(tg, send, chatId, richHtml, fallbackText, rows);
 const editRich = (chatId, msgId, richHtml, fallbackText, rows) =>
-  editRichUsing(tg, edit, chatId, msgId, richHtml, fallbackText, rows);
+  editRichUsing(tg, edit, chatId, msgId, richHtml, fallbackText, rows, send);
 async function notifyAdmins(text, rows) {
   for (const id of cfg.adminIds) { try { await send(id, text, rows); } catch {} }
 }
@@ -904,60 +929,50 @@ async function showMenu(chatId, msgId, u) {
   return sendRich(chatId, rich, text, userMenuRows(u));
 }
 
-// Dashboard final /start ala @artapediaubot: pesan foto banner dengan
-// caption template 2 dark premium + button pola 1-2-1-2. Caption dibatasi
-// 1024 karakter oleh Telegram, jadi ringkas tapi lengkap.
+// Dashboard final /start dan /menu: RICH MESSAGE besar (efek membuka
+// ruang setelah bubble Menu Ready hilang), bukan foto caption — pesan
+// foto tidak bisa diedit teksnya sehingga tombol dashboard dulu tidak
+// respon dan rich message hilang. Banner gambar disematkan di rich
+// message; bila Telegram menolak gambar di rich, kirim ulang rich yang
+// sama tanpa gambar (heading banner rich besar tetap ada). Plain HTML
+// hanya fallback terakhir bila rich benar-benar ditolak.
 const DASHBOARD_BANNER_URL = "https://fikmotion.my.id/og.jpg";
-function dashboardCaption(u) {
-  const q = quotaOf(u);
-  const admin = isAdmin(u.id);
-  const status = db.settings.maintenance && !admin ? "Maintenance" : "Layanan normal";
-  const lines = [
-    `<b>FIKMOTION PREMIUM</b>`,
-    `<b>Premium Dashboard</b>`,
-    `<blockquote>Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.</blockquote>`,
-    `Halo, <b>${esc(u.name)}</b>`,
-    `${esc(dateLabelWIB())}`,
-    `Status: <b>${esc(status)}</b> | Role: <b>${ROLE_LABEL[u.role]}</b>`,
-    ``,
-    `<b>Info Akun</b>`,
-    `Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>`,
-    `Terpakai hari ini: <b>${q.unlimited ? "Tanpa batas" : q.used}</b>`,
-    `Total generate: <b>${u.totalUsed || 0}</b>`,
-    `Riwayat tersimpan: <b>${(u.history || []).length} akun</b>`,
-    `Reset limit: <b>00.00 WIB</b>`,
-    ``,
-    admin
-      ? `<b>Menu Admin</b>\nMonitoring, kelola pengguna, permintaan role, provider, pengaturan, broadcast, dan export.`
-      : `<b>Fitur</b>\nGenerate akun Premium, aktivasi email sendiri, inbox langsung di bot, riwayat, dan status Premium.`,
-  ];
-  if (db.settings.announcement) lines.push(``, `<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
-  if (db.settings.maintenance && !admin)
-    lines.push(``, `<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}`);
-  lines.push(``, `Pilih menu di bawah.`, `<i>${esc(nowWIB(Date.now()))}</i>`);
-  return cleanDisplay(lines.join("\n")).slice(0, 1024);
+const richBannerImg = () => `<img src="${DASHBOARD_BANNER_URL}" alt="FIKMOTION PREMIUM">`;
+function dashboardRich(u, withBanner = true) {
+  const view = dashboardFrame(4, u);
+  return {
+    rich: (withBanner ? richBannerImg() : "") + view.rich + richP("Pilih menu di bawah."),
+    text: view.text + `\n\nPilih menu di bawah.`,
+    rows: isAdmin(u.id) ? adminMenuRows() : userMenuRows(u),
+  };
 }
 async function sendDashboard(chatId, u, opts = {}) {
   const apiFn = opts.apiFn || tg;
-  const rows = isAdmin(u.id) ? adminMenuRows() : userMenuRows(u);
+  const sendPlain = (c, t, r) => apiFn("sendMessage", {
+    chat_id: c, text: cleanDisplay(t), parse_mode: "HTML",
+    disable_web_page_preview: true, reply_markup: r ? kb(r) : undefined,
+  });
+  const withBanner = dashboardRich(u, true);
+  const noBanner = dashboardRich(u, false);
+  if (opts.sendRichFn) {
+    try { return await opts.sendRichFn(chatId, withBanner.rich, withBanner.text, withBanner.rows); }
+    catch { return opts.sendRichFn(chatId, noBanner.rich, noBanner.text, noBanner.rows); }
+  }
   try {
-    return await apiFn("sendPhoto", {
-      chat_id: chatId, photo: DASHBOARD_BANNER_URL,
-      caption: dashboardCaption(u), parse_mode: "HTML",
-      reply_markup: kb(rows),
+    return await apiFn("sendRichMessage", {
+      chat_id: chatId, rich_message: richMessage(cleanDisplay(withBanner.rich)),
+      reply_markup: kb(withBanner.rows),
     });
   } catch {
-    // Foto gagal: dashboard teks rich, button tetap sama.
-    const view = dashboardFrame(4, u);
-    const rich = view.rich + richP("Pilih menu di bawah.");
-    const text = view.text + `\n\nPilih menu di bawah.`;
-    return (opts.sendRichFn || sendRich)(chatId, rich, text, rows);
+    // Gambar di rich ditolak: rich yang sama tanpa gambar, heading
+    // banner rich besar tetap tampil. Plain HTML hanya bila rich gagal.
+    return sendRichUsing(apiFn, sendPlain, chatId, noBanner.rich, noBanner.text, noBanner.rows);
   }
 }
 
 // Pola /start persis referensi: bubble kecil satu baris "Menu Ready"
 // muncul, jeda sekitar 2,5 detik, bubble dihapus, lalu dashboard final
-// dikirim sebagai pesan foto banner. Tanpa progress bar, tanpa edit
+// dikirim sebagai rich dashboard besar. Tanpa progress bar, tanpa edit
 // bertahap. /menu langsung dashboard tanpa bubble.
 const START_MENU_READY_TEXT = "✦ Menu Ready";
 const START_MENU_READY_DELAY_MS = 2500;
@@ -1250,11 +1265,17 @@ async function showAdminUser(chatId, msgId, t) {
 
 async function showAdminProviders(chatId, msgId) {
   const rows = PROVIDERS.map((x) => [btn(`${x}: ${db.settings.providers[x] === false ? "OFF" : "ON"}`, `adm:prov:${x}`)]);
-  return edit(chatId, msgId, `<b>Provider On/Off</b>\nTekan untuk mengubah. Provider OFF tidak bisa dipilih user.`, [...rows, backRow("adm")]);
+  return editRich(chatId, msgId,
+    richDoc(richTitle("Provider On/Off"), richP("Tekan untuk mengubah. Provider OFF tidak bisa dipilih user."),
+      richTable(["Provider", "Status"], PROVIDERS.map((x) => [x, db.settings.providers[x] === false ? "OFF" : "ON"]))),
+    `<b>Provider On/Off</b>\nTekan untuk mengubah. Provider OFF tidak bisa dipilih user.`, [...rows, backRow("adm")]);
 }
 async function showAdminSettings(chatId, msgId) {
   const st = db.settings;
-  return edit(chatId, msgId,
+  return editRich(chatId, msgId,
+    richDoc(richTitle("Pengaturan Bot"), richKv([["Maintenance", st.maintenance ? "AKTIF" : "Mati"],
+      ["Pesan maintenance", st.maintenanceMsg || "-"], ["Pendaftaran baru", st.registrationOpen ? "Terbuka" : "Ditutup"],
+      ["Jeda generate", `${st.cooldownSec} detik`], ["Pengumuman menu", st.announcement || "-"]])),
     `<b>Pengaturan Bot</b>\nMaintenance: <b>${st.maintenance ? "AKTIF" : "Mati"}</b>\nPesan maintenance: ${esc(st.maintenanceMsg || "-")}\nPendaftaran baru: <b>${st.registrationOpen ? "Terbuka" : "Ditutup"}</b>\nJeda generate: <b>${st.cooldownSec} detik</b>\nPengumuman menu: ${esc(st.announcement || "-")}`,
     [
       [btn(st.maintenance ? "Matikan Maintenance" : "Aktifkan Maintenance", "adm:set:maint")],
@@ -1298,8 +1319,14 @@ async function handleCallbackInner(cb, answer) {
     await answer("Memproses...");
     return doGenerate(chatId, msgId, u, p, Math.min(MAX_BULK, Math.max(1, parseInt(n) || 1)));
   }
-  if (data === "act") { await answer(); pending.set(u.id, { type: "act_email", msgId }); return edit(chatId, msgId, `<b>Aktivasi Email Sendiri</b>\nKirim alamat email kamu ke chat ini. Magic link akan dikirim ke email tersebut.`, [[btn("Batal", "menu")]]); }
-  if (data === "check") { await answer(); pending.set(u.id, { type: "check_email", msgId }); return edit(chatId, msgId, `<b>Cek Status Premium</b>\nKirim alamat email yang mau diperiksa.`, [[btn("Batal", "menu")]]); }
+  if (data === "act") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Aktivasi Email Sendiri"), richP("Kirim alamat email kamu ke chat ini. Magic link akan dikirim ke email tersebut."), richFooter(nowWIB(Date.now()))),
+    `<b>Aktivasi Email Sendiri</b>\nKirim alamat email kamu ke chat ini. Magic link akan dikirim ke email tersebut.`, [[btn("Batal", "menu")]]);
+    pending.set(u.id, { type: "act_email", msgId: m?.message_id || msgId }); return m; }
+  if (data === "check") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Cek Status Premium"), richP("Kirim alamat email yang mau diperiksa."), richFooter(nowWIB(Date.now()))),
+    `<b>Cek Status Premium</b>\nKirim alamat email yang mau diperiksa.`, [[btn("Batal", "menu")]]);
+    pending.set(u.id, { type: "check_email", msgId: m?.message_id || msgId }); return m; }
   if (data === "profile") {
     await answer(); const q = quotaOf(u);
     return editRich(chatId, msgId,
@@ -1480,14 +1507,20 @@ async function handleCallbackInner(cb, answer) {
     rows.push([btn("Cari Pengguna", "adm:search")], backRow("adm"));
     return edit(chatId, msgId, `<b>Kelola Pengguna</b> (${all.length} total, halaman ${page + 1})\nTekan nama untuk kontrol lengkap.`, rows);
   }
-  if (data === "adm:search") { await answer(); pending.set(u.id, { type: "adm_search", msgId }); return edit(chatId, msgId, `Kirim ID Telegram, username, atau nama pengguna yang dicari.`, [[btn("Batal", "adm:users")]]); }
+  if (data === "adm:search") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Cari Pengguna"), richP("Kirim ID Telegram, username, atau nama pengguna yang dicari.")),
+    `Kirim ID Telegram, username, atau nama pengguna yang dicari.`, [[btn("Batal", "adm:users")]]);
+    pending.set(u.id, { type: "adm_search", msgId: m?.message_id || msgId }); return m; }
   if (data.startsWith("adm:user:")) { await answer(); const t = db.users[data.slice(9)]; return t ? showAdminUser(chatId, msgId, t) : edit(chatId, msgId, "Tidak ditemukan.", [backRow("adm:users")]); }
   if (data.startsWith("adm:role:")) {
     const [, , id, role] = data.split(":"); const t = db.users[id];
     if (t && !isAdmin(t.id)) { t.role = role; save(); logAct(u, "admin:role", `${id} menjadi ${role}`); send(t.id, `Role kamu sekarang <b>${ROLE_LABEL[role]}</b>. Limit harian: <b>${ROLE_QUOTA[role] < 0 ? "tanpa batas" : ROLE_QUOTA[role]}</b>.`, [backRow()]).catch(() => {}); }
     await answer("Role diubah."); return showAdminUser(chatId, msgId, t);
   }
-  if (data.startsWith("adm:bonus:")) { await answer(); pending.set(u.id, { type: "adm_bonus", target: data.slice(10), msgId }); return edit(chatId, msgId, `Kirim angka bonus limit harian untuk pengguna ini. Contoh: 50. Kirim 0 untuk menghapus bonus.`, [[btn("Batal", "adm:users")]]); }
+  if (data.startsWith("adm:bonus:")) { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Bonus Limit"), richP("Kirim angka bonus limit harian untuk pengguna ini. Contoh: 50. Kirim 0 untuk menghapus bonus.")),
+    `Kirim angka bonus limit harian untuk pengguna ini. Contoh: 50. Kirim 0 untuk menghapus bonus.`, [[btn("Batal", "adm:users")]]);
+    pending.set(u.id, { type: "adm_bonus", target: data.slice(10), msgId: m?.message_id || msgId }); return m; }
   if (data.startsWith("adm:reset:")) { const t = db.users[data.slice(10)]; if (t) { t.usedToday = 0; t.quotaDate = todayWIB(); save(); logAct(u, "admin:reset-limit", String(t.id)); } await answer("Limit direset."); return showAdminUser(chatId, msgId, t); }
   if (data.startsWith("adm:ban:")) { const t = db.users[data.slice(8)]; if (t && !isAdmin(t.id)) { t.banned = !t.banned; save(); logAct(u, t.banned ? "admin:ban" : "admin:unban", String(t.id)); } await answer(); return showAdminUser(chatId, msgId, t); }
   if (data.startsWith("adm:hist:")) {
@@ -1560,15 +1593,24 @@ async function handleCallbackInner(cb, answer) {
   if (data === "adm:settings") { await answer(); return showAdminSettings(chatId, msgId); }
   if (data === "adm:set:maint") { db.settings.maintenance = !db.settings.maintenance; save(); logAct(u, "admin:maintenance", String(db.settings.maintenance)); await answer(); return showAdminSettings(chatId, msgId); }
   if (data === "adm:set:reg") { db.settings.registrationOpen = !db.settings.registrationOpen; save(); await answer(); return showAdminSettings(chatId, msgId); }
-  if (data === "adm:set:maintmsg") { await answer(); pending.set(u.id, { type: "adm_maintmsg", msgId }); return edit(chatId, msgId, `Kirim pesan maintenance untuk user.`, [[btn("Batal", "adm:settings")]]); }
-  if (data === "adm:set:cooldown") { await answer(); pending.set(u.id, { type: "adm_cooldown", msgId }); return edit(chatId, msgId, `Kirim angka jeda generate dalam detik. Contoh: 30. Kirim 0 untuk tanpa jeda.`, [[btn("Batal", "adm:settings")]]); }
-  if (data === "adm:set:announce") { await answer(); pending.set(u.id, { type: "adm_announce", msgId }); return edit(chatId, msgId, `Kirim teks pengumuman yang tampil di menu user. Kirim tanda - untuk menghapus.`, [[btn("Batal", "adm:settings")]]); }
+  if (data === "adm:set:maintmsg") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Pesan Maintenance"), richP("Kirim pesan maintenance untuk user.")), `Kirim pesan maintenance untuk user.`, [[btn("Batal", "adm:settings")]]);
+    pending.set(u.id, { type: "adm_maintmsg", msgId: m?.message_id || msgId }); return m; }
+  if (data === "adm:set:cooldown") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Jeda Generate"), richP("Kirim angka jeda generate dalam detik. Contoh: 30. Kirim 0 untuk tanpa jeda.")), `Kirim angka jeda generate dalam detik. Contoh: 30. Kirim 0 untuk tanpa jeda.`, [[btn("Batal", "adm:settings")]]);
+    pending.set(u.id, { type: "adm_cooldown", msgId: m?.message_id || msgId }); return m; }
+  if (data === "adm:set:announce") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Pengumuman Menu"), richP("Kirim teks pengumuman yang tampil di menu user. Kirim tanda - untuk menghapus.")), `Kirim teks pengumuman yang tampil di menu user. Kirim tanda - untuk menghapus.`, [[btn("Batal", "adm:settings")]]);
+    pending.set(u.id, { type: "adm_announce", msgId: m?.message_id || msgId }); return m; }
   if (data === "adm:set:resetall") {
     for (const x of Object.values(db.users)) { x.usedToday = 0; x.quotaDate = todayWIB(); }
     save(); logAct(u, "admin:reset-all", ""); await answer("Semua limit direset.");
     return edit(chatId, msgId, `Limit harian semua pengguna sudah direset.`, [backRow("adm")]);
   }
-  if (data === "adm:broadcast") { await answer(); pending.set(u.id, { type: "adm_broadcast", msgId }); return edit(chatId, msgId, `<b>Broadcast</b>\nKirim teks pesan. Pesan dikirim ke semua pengguna bot yang tidak diblokir.`, [[btn("Batal", "adm")]]); }
+  if (data === "adm:broadcast") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Broadcast"), richP("Kirim teks pesan. Pesan dikirim ke semua pengguna bot yang tidak diblokir.")),
+    `<b>Broadcast</b>\nKirim teks pesan. Pesan dikirim ke semua pengguna bot yang tidak diblokir.`, [[btn("Batal", "adm")]]);
+    pending.set(u.id, { type: "adm_broadcast", msgId: m?.message_id || msgId }); return m; }
   if (data === "adm:export") {
     await answer();
     return edit(chatId, msgId, `<b>Export Data</b>`,
@@ -1597,7 +1639,11 @@ async function handleCallback(cb) {
     await tg("answerCallbackQuery", { callback_query_id: cb.id, text: t || undefined }).catch(() => {});
   };
   try { return await handleCallbackInner(cb, answer); }
-  finally { await answer(); }
+  catch (e) {
+    // Klik tombol tidak boleh diam: catat, lalu tampilkan menu rich baru.
+    console.error("callback error:", e.message);
+    try { await showMenu(cb.message.chat.id, null, getUser(cb.from)); } catch {}
+  } finally { await answer(); }
 }
 async function sendDocument(chatId, filename, content, caption) {
   const form = new FormData();
@@ -1647,7 +1693,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
-  START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, DASHBOARD_BANNER_URL, dashboardFrame, dashboardCaption, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
+  START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };
