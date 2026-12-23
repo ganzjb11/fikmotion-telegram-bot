@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.11.1-satpam-realtime";
+const BOT_VERSION = "1.12.0-banner-galaxy";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -31,6 +31,9 @@ const cfg = {
   // Opsional: username bot tanpa @. Kosong = diambil otomatis dari getMe
   // saat bot start. Dipakai button "Generate Sekarang" di log channel.
   botUsername: String(fileCfg.BOT_USERNAME || "").trim().replace(/^@/, ""),
+  // Banner dashboard rich (opsional): URL gambar https. Kosong = banner
+  // galaxy biru bawaan di web FIKMOTION.
+  bannerUrl: String(fileCfg.BANNER_URL || "").trim(),
   // Satpam join default dari config: array {id,url,title}. Admin juga
   // bisa tambah/hapus dari menu admin (tersimpan di data.json).
   forceJoin: normalizeForceJoin(fileCfg.FORCE_JOIN),
@@ -1321,7 +1324,7 @@ async function showMenu(chatId, msgId, u) {
 // message; bila Telegram menolak gambar di rich, kirim ulang rich yang
 // sama tanpa gambar (heading banner rich besar tetap ada). Plain HTML
 // hanya fallback terakhir bila rich benar-benar ditolak.
-const DASHBOARD_BANNER_URL = "https://fikmotion.my.id/og.jpg";
+const DASHBOARD_BANNER_URL = /^https:\/\//.test(cfg.bannerUrl) ? cfg.bannerUrl : "https://fikmotion.my.id/banner-bot.jpg";
 const richBannerImg = () => `<img src="${DASHBOARD_BANNER_URL}" alt="FIKMOTION PREMIUM">`;
 function dashboardRich(u, withBanner = true) {
   const view = dashboardFrame(4, u);

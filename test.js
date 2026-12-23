@@ -388,7 +388,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.START_MENU_READY_DELAY_MS, 500);
     assert.ok(bot.startLoadingRich("").includes("■ Menu Almost Ready..."));
     assert.ok(bot.startLoadingRich("123").includes('<tg-emoji emoji-id="123">'));
-    assert.strictEqual(bot.DASHBOARD_BANNER_URL, "https://fikmotion.my.id/og.jpg");
+    assert.strictEqual(bot.DASHBOARD_BANNER_URL, "https://fikmotion.my.id/banner-bot.jpg");
     const user = { id: 555001, name: "Pengguna Uji", username: "uji", role: "user", banned: false,
       bonus: 0, usedToday: 1, quotaDate: "2099-01-01", totalUsed: 3, history: [{ email: "a@b.c" }] };
     const dash = bot.dashboardRich(user, true);
