@@ -375,14 +375,19 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
 
   // --- Animasi /start: satu pesan di-edit bertahap lalu menu akhir ---
   {
-    assert.deepStrictEqual(bot.START_ANIMATION_FRAMES.map((f) => f.title),
-      ["Memuat Dashboard", "Memuat Dashboard", "Menu Almost Ready", "Menu Ready"]);
-    assert.deepStrictEqual(bot.START_ANIMATION_FRAMES.map((f) => f.percent), [20, 55, 85, 100]);
-    assert.ok(bot.START_ANIMATION_DELAY_MS >= 400 && bot.START_ANIMATION_DELAY_MS <= 600,
-      "jeda edit animasi harus aman dari rate limit");
-    assert.strictEqual(bot.progressBar(100), "██████████ 100%");
-    const frameText = bot.START_ANIMATION_FRAMES.map((f) => bot.startAnimationFrame(f).rich).join("");
-    assert.ok(frameText.includes("FIKMOTION PREMIUM") && frameText.includes("Menu Ready"));
+    assert.deepStrictEqual(bot.START_ANIMATION_FRAMES, [1, 2, 3, 4]);
+    assert.ok(bot.START_ANIMATION_DELAY_MS >= 500 && bot.START_ANIMATION_DELAY_MS <= 750,
+      "jeda edit dashboard harus aman dari rate limit");
+    const frameUser = { id: 555000, name: "Pengguna Uji", role: "user", usedToday: 0,
+      quotaDate: "2099-01-01", totalUsed: 0, history: [] };
+    const frames = bot.START_ANIMATION_FRAMES.map((stage) => bot.startAnimationFrame(stage, frameUser).rich);
+    const frameText = frames.join("");
+    assert.ok(frames[0].includes("<h1>FIKMOTION</h1>") && frames[0].includes("Premium Dashboard"), "frame awal banner/judul");
+    assert.ok(!frames[0].includes("Info akun") && frames[1].includes("Halo, Pengguna Uji") &&
+      frames[1].includes("WIB") && frames[1].includes("Status dashboard"), "frame kedua sapaan/tanggal/status");
+    assert.ok(frames[2].includes("Info akun") && frames[2].includes("Limit hari ini"), "frame ketiga tabel akun");
+    assert.ok(frames[3].includes("Fitur Terbaru") && frames[3].includes("Inbox langsung di bot"), "frame keempat info fitur");
+    assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready|Menu Ready/.test(frameText), "tanpa progress bar/persen");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(frameText), "animasi harus bersih");
 
     const finalCalls = [];
@@ -403,9 +408,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(userRun.events.filter(([kind]) => kind === "send").length, 1, "animasi hanya kirim satu pesan awal");
     assert.strictEqual(userRun.events.filter(([kind]) => kind === "edit").length, 3, "animasi edit frame berikutnya");
     assert.ok(userRun.events.filter(([kind]) => kind === "edit").every((e) => e[2] === 42), "semua frame edit message_id sama");
-    assert.deepStrictEqual(userRun.delays, [450, 450, 450, 450], "total animasi singkat dengan jeda aman");
-    assert.ok(userRun.events[1][3].includes("55%") && userRun.events[2][3].includes("Menu Almost Ready") &&
-      userRun.events[3][3].includes("Menu Ready"), "urutan frame animasi wajib");
+    assert.deepStrictEqual(userRun.delays, [550, 550, 550, 550], "total dashboard 2-3 detik dengan jeda aman");
+    assert.ok(userRun.events[0][2].includes("Premium Dashboard") &&
+      userRun.events[1][3].includes("Status dashboard") &&
+      userRun.events[2][3].includes("Info akun") &&
+      userRun.events[3][3].includes("Fitur Terbaru"), "urutan bagian dashboard wajib");
     let finalEdit = finalCalls.find(([m]) => m === "editMessageText");
     assert.strictEqual(finalEdit[1].message_id, 42, "menu user akhir edit pesan animasi yang sama");
     let finalStyles = finalEdit[1].reply_markup.inline_keyboard.flat().map((b) => b.style);

@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.2.0-start-animation";
+const BOT_VERSION = "1.3.0-dashboard-start";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -828,42 +828,74 @@ function userMenuRows(u) {
   if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm")]);
   return rows;
 }
-async function showMenu(chatId, msgId, u) {
+function dateLabelWIB(ts = Date.now()) {
+  const d = new Date(ts + 7 * 3600e3);
+  const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+    "Agustus", "September", "Oktober", "November", "Desember"];
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${days[d.getUTCDay()]}, ${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()} pukul ${hh}.${mm} WIB`;
+}
+function dashboardFrame(stage, u) {
   const q = quotaOf(u);
-  const text = header(u) + `\n\nPilih menu di bawah.`;
-  const rich = richDoc(richTitle("FIKMOTION Premium"),
+  const admin = isAdmin(u.id);
+  const status = db.settings.maintenance && !admin ? "Maintenance" : "Layanan normal";
+  const richParts = [
+    `<h1>FIKMOTION</h1><h2>Premium Dashboard</h2>`,
     richQuote("Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram."),
-    richKv([["Nama", u.name], ["Role", ROLE_LABEL[u.role]],
+  ];
+  const textParts = [
+    `<b>FIKMOTION</b>\n<b>Premium Dashboard</b>\n<blockquote>Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.</blockquote>`,
+  ];
+  if (stage >= 2) {
+    richParts.push(richSub(`Halo, ${u.name}`),
+      richKv([["Tanggal", dateLabelWIB()], ["Status", status], ["Role", ROLE_LABEL[u.role]]], "Status dashboard"));
+    textParts.push(`Halo, <b>${esc(u.name)}</b>\n${esc(dateLabelWIB())}\nStatus: <b>${esc(status)}</b> | Role: <b>${ROLE_LABEL[u.role]}</b>`);
+  }
+  if (stage >= 3) {
+    richParts.push(richTable(["Akun", "Nilai"], [
       ["Limit hari ini", q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`],
-      ["Reset limit", "00.00 WIB"]]),
-    db.settings.announcement ? richDetails("Pengumuman", richP(db.settings.announcement), true) : "",
-    db.settings.maintenance && !isAdmin(u.id)
-      ? richDetails("Maintenance", richP(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti."), true) : "",
-    richP("Pilih menu di bawah."), richFooter(nowWIB(Date.now())));
+      ["Terpakai hari ini", q.unlimited ? "Tanpa batas" : String(q.used)],
+      ["Total generate", String(u.totalUsed || 0)],
+      ["Riwayat tersimpan", `${(u.history || []).length} akun`],
+      ["Reset limit", "00.00 WIB"],
+    ], "Info akun"));
+    textParts.push(`Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>\nTotal generate: <b>${u.totalUsed || 0}</b> | Riwayat: <b>${(u.history || []).length} akun</b>`);
+  }
+  if (stage >= 4) {
+    const features = admin
+      ? ["Monitoring dan log aktivitas", "Kelola pengguna dan permintaan role", "Provider, pengaturan, broadcast, export"]
+      : ["Generate akun Premium", "Aktivasi email sendiri", "Inbox langsung di bot", "Riwayat dan status Premium"];
+    richParts.push(richSub(admin ? "Menu Admin Siap" : "Fitur Terbaru"), richList(features));
+    textParts.push(`<b>${admin ? "Menu Admin Siap" : "Fitur Terbaru"}</b>\n${features.map((x) => `- ${esc(x)}`).join("\n")}`);
+    if (db.settings.announcement) {
+      richParts.push(richDetails("Pengumuman", richP(db.settings.announcement), true));
+      textParts.push(`<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
+    }
+    if (db.settings.maintenance && !admin) {
+      richParts.push(richDetails("Maintenance", richP(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti."), true));
+      textParts.push(`<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}`);
+    }
+    richParts.push(richFooter(nowWIB(Date.now())));
+  }
+  return { rich: richDoc(...richParts), text: textParts.join("\n\n") };
+}
+async function showMenu(chatId, msgId, u) {
+  const view = dashboardFrame(4, u);
+  const rich = view.rich + richP("Pilih menu di bawah.");
+  const text = view.text + `\n\nPilih menu di bawah.`;
   if (msgId) return editRich(chatId, msgId, rich, text, userMenuRows(u));
   return sendRich(chatId, rich, text, userMenuRows(u));
 }
 
-// Animasi /start: satu pesan yang di-edit bertahap, bukan banyak pesan.
-// Jeda 450ms antar edit menjaga total sekitar 2 detik dan aman dari rate limit.
-const START_ANIMATION_DELAY_MS = 450;
-const progressBar = (percent) => {
-  const filled = Math.round((percent / 100) * 10);
-  return `${"█".repeat(filled)}${"░".repeat(10 - filled)} ${percent}%`;
-};
-const START_ANIMATION_FRAMES = [
-  { title: "Memuat Dashboard", percent: 20, note: "Menyiapkan tampilan premium untuk kamu." },
-  { title: "Memuat Dashboard", percent: 55, note: "Menghubungkan menu dan limit akun." },
-  { title: "Menu Almost Ready", percent: 85, note: "Sedikit lagi, dashboard hampir siap." },
-  { title: "Menu Ready", percent: 100, note: "Dashboard siap digunakan." },
-];
-function startAnimationFrame(frame) {
-  const bar = progressBar(frame.percent);
-  return {
-    rich: richDoc(richTitle(frame.title), richQuote(frame.note),
-      richKv([["Status", frame.title], ["Progress", bar]]), richFooter("FIKMOTION PREMIUM")),
-    text: `<b>FIKMOTION PREMIUM</b>\n<blockquote>${esc(frame.note)}</blockquote>\n<b>${esc(frame.title)}</b>\n<code>${esc(bar)}</code>`,
-  };
+// Animasi /start ala dashboard video referensi: satu pesan yang di-edit
+// bertahap, bagiannya muncul satu per satu (banner, sapaan/status, tabel
+// akun, info fitur), tanpa bar/persen. Jeda 550ms, total sekitar 2,2 detik.
+const START_ANIMATION_DELAY_MS = 550;
+const START_ANIMATION_FRAMES = [1, 2, 3, 4];
+function startAnimationFrame(stage, u) {
+  return dashboardFrame(stage, u);
 }
 async function showStartAnimation(chatId, u, opts = {}) {
   const sleepFn = opts.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -873,13 +905,13 @@ async function showStartAnimation(chatId, u, opts = {}) {
   const finalFn = opts.finalFn || (isAdmin(u.id) ? showAdmin : showMenu);
   let msgId = null;
   try {
-    const first = startAnimationFrame(START_ANIMATION_FRAMES[0]);
+    const first = startAnimationFrame(START_ANIMATION_FRAMES[0], u);
     const sent = await sendRichFn(chatId, first.rich, first.text);
     msgId = sent?.message_id || null;
     if (!msgId) throw new Error("start animation message missing");
-    for (const frame of START_ANIMATION_FRAMES.slice(1)) {
+    for (const stage of START_ANIMATION_FRAMES.slice(1)) {
       await sleepFn(delayMs);
-      const view = startAnimationFrame(frame);
+      const view = startAnimationFrame(stage, u);
       const edited = await editRichFn(chatId, msgId, view.rich, view.text);
       if (!edited) throw new Error("start animation edit failed");
     }
@@ -1566,7 +1598,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
-  START_ANIMATION_FRAMES, START_ANIMATION_DELAY_MS, progressBar, startAnimationFrame, showStartAnimation, GUIDE, FAQ, _setTgForTest,
+  START_ANIMATION_FRAMES, START_ANIMATION_DELAY_MS, dashboardFrame, dateLabelWIB, startAnimationFrame, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };
