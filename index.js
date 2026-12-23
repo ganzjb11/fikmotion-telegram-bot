@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.8.0-admin-user-menu";
+const BOT_VERSION = "1.9.0-menu-fitur-log-channel";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -22,6 +22,9 @@ const cfg = {
   adminIds: (Array.isArray(fileCfg.ADMIN_IDS) ? fileCfg.ADMIN_IDS : String(fileCfg.ADMIN_IDS || "").split(","))
     .map((s) => Number(String(s).trim())).filter(Boolean),
   loadingEmojiId: String(fileCfg.LOADING_EMOJI_ID || "").trim(),
+  // Channel log (opsional): isi ID channel (contoh -1001234567890) di
+  // config.js panel dan jadikan bot admin channel. Kosong = log mati.
+  logChannelId: String(fileCfg.LOG_CHANNEL_ID ?? "").trim(),
   serviceKey: cleanSecret(fileCfg.DSMOTION_API_KEY || fileCfg.dsmotionApiKey),
   serviceBaseUrl: String(fileCfg.DSMOTION_BASE_URL || "https://am.dapjisync.my.id").replace(/\/$/, ""),
   webUrl: fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id",
@@ -203,6 +206,36 @@ const richCode = (t) => `<pre><code>${esc(t)}</code></pre>`;
 const richFooter = (t) => `<footer>${esc(t)}</footer>`;
 const richDoc = (...parts) => parts.filter(Boolean).join("");
 const richMessage = (html) => ({ html, skip_entity_detection: true });
+// Nama/username pengguna yang bisa diklik (mention Telegram).
+const mentionLink = (id, name, username) => {
+  const label = username ? `${name || "Pengguna"} (@${username})` : (name || "Pengguna");
+  return `<a href="tg://user?id=${Number(id)}">${esc(label)}</a>`;
+};
+const maskEmail = (email) => {
+  const [local, domain] = String(email || "").split("@");
+  return domain ? `${(local || "").slice(0, 1)}***@${domain}` : "***";
+};
+// Log channel: WAJIB rich message. Kosong di config = mati. Gagal kirim
+// hanya dicatat di console, tidak pernah memblokir/menggagalkan pengguna.
+async function sendLogChannelRich(richHtml, rows) {
+  if (!cfg.logChannelId) return null;
+  try {
+    return await tg("sendRichMessage", {
+      chat_id: cfg.logChannelId, rich_message: richMessage(cleanDisplay(richHtml)),
+      reply_markup: rows ? kb(rows) : undefined,
+    });
+  } catch (e) {
+    console.error("[log-channel] gagal kirim log:", e.message);
+    return null;
+  }
+}
+const logChannelBg = (richHtml, rows) => { sendLogChannelRich(richHtml, rows).catch(() => {}); };
+// Log event pengguna: mention bisa diklik + tabel detail + footer WIB.
+const userEventLog = (title, u, pairs = []) => richDoc(
+  richTitle(title),
+  `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
+  richKv([["ID Telegram", String(u.id)], ["Role", ROLE_LABEL[u.role] || u.role], ...pairs]),
+  richFooter(nowWIB(Date.now())));
 
 function getUser(from) {
   const id = String(from.id);
@@ -215,8 +248,9 @@ function getUser(from) {
     };
     save();
     notifyAdminsRich(
-      richDoc(richTitle("Pengguna Baru"), richKv([["Nama", db.users[id].name], ["Username", from.username ? "@" + from.username : "-"], ["ID Telegram", String(from.id)]])),
-      `<b>Pengguna baru</b>\n${esc(db.users[id].name)}${from.username ? " (@" + esc(from.username) + ")" : ""}\nID: <code>${from.id}</code>`);
+      userEventLog("Pengguna Baru", db.users[id]),
+      `<b>Pengguna baru</b>\n${mentionLink(from.id, db.users[id].name, from.username)}\nID: <code>${from.id}</code>`);
+    logChannelBg(userEventLog("Pengguna Baru", db.users[id]));
   }
   const u = db.users[id];
   u.name = [from.first_name, from.last_name].filter(Boolean).join(" ") || u.name;
@@ -848,18 +882,61 @@ function header(u) {
     (db.settings.maintenance && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}` : "");
 }
 function userMenuRows(u) {
-  // Pola baris 1-2-1-2 seperti dashboard referensi.
+  // Menu utama bersih: hanya 3 button. Fitur lain ada di submenu Fitur.
+  // Admin dapat button tambahan Menu Admin; user biasa tetap hanya 3.
   const rows = [
-    [btn("Generate Akun Premium", "gen", "success")],
-    [btn("Aktivasi Email Sendiri", "act"), btn("Cek Status Premium", "check")],
-    [btn("Limit dan Profil", "profile")],
-    [btn("Riwayat Saya", "history"), btn("Status Server", "status")],
-    [btn("Cara Penggunaan", "guide")],
-    [btn("Tanya Jawab", "faq"), btn("Minta Naik Role", "upgrade", "success")],
-    [urlBtn("Buka Web FIKMOTION", cfg.webUrl)],
+    [btn("Generate", "gen", "success")],
+    [btn("Magic Link", "act")],
+    [btn("Fitur", "features")],
   ];
   if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm", "danger"), btn("Monitoring Lengkap", "adm:monitor")]);
   return rows;
+}
+function featureMenuRows(u) {
+  return [
+    [btn("Cek Status Premium", "check"), btn("Profil & Limit", "profile")],
+    [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
+    [btn("Status Server", "status"), btn("Cek ID Saya", "myid")],
+    [btn("Panduan", "guide"), btn("FAQ", "faq")],
+    [btn("Naik Role", "upgrade", "success"), urlBtn("Web FIKMOTION", cfg.webUrl)],
+    [btn("Menu Utama", "menu")],
+  ];
+}
+async function showFeatures(chatId, msgId, u) {
+  const rich = richDoc(richTitle("Fitur FIKMOTION"),
+    richQuote("Semua fitur lain ada di sini, menu utama tetap bersih."),
+    richTable(["Fitur", "Keterangan"], [
+      ["Cek Status Premium", "Periksa email di riwayat bot"],
+      ["Profil & Limit", "Role, sisa limit, total generate"],
+      ["Riwayat", "Akun tersimpan + export"],
+      ["Inbox", "Baca inbox akun terakhir langsung di bot"],
+      ["Status Server", "Server normal + up time"],
+      ["Cek ID Saya", "ID bisa diketuk untuk menyalin"],
+      ["Panduan", "Cara pakai lengkap"],
+      ["FAQ", "Pertanyaan yang sering ditanya"],
+      ["Naik Role", "Minta limit lebih besar"],
+      ["Web FIKMOTION", "Buka versi web"],
+    ], "Daftar fitur"),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Fitur FIKMOTION</b>\n<blockquote>Semua fitur lain ada di sini, menu utama tetap bersih.</blockquote>\nPilih fitur di bawah.`;
+  return msgId ? editRich(chatId, msgId, rich, text, featureMenuRows(u))
+    : sendRich(chatId, rich, text, featureMenuRows(u));
+}
+// Cek ID: ID dalam <code> (ketuk = salin) + button copy_text Telegram.
+async function showId(chatId, msgId, u) {
+  const rows = [[copyBtn("Salin ID", String(u.id))]];
+  if (u.username) rows[0].push(copyBtn("Salin Username", "@" + u.username));
+  rows.push(backRow("features"));
+  const rich = richDoc(richTitle("ID Telegram Kamu"),
+    `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
+    `<p>ID Telegram: <code>${u.id}</code></p>`,
+    u.username ? `<p>Username: <code>@${esc(u.username)}</code></p>` : "",
+    richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>ID Telegram Kamu</b>\nPengguna: ${mentionLink(u.id, u.name, u.username)}\nID Telegram: <code>${u.id}</code>` +
+    (u.username ? `\nUsername: <code>@${esc(u.username)}</code>` : "") +
+    `\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 function adminMenuRows() {
   const s = stats();
@@ -1104,13 +1181,16 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
     richDoc(richTitle("Memproses Generate"), richKv([["Provider", actualProvider], ["Jumlah", String(total)], ["Status", "Memproses..."], ["Estimasi", "30-60 detik per akun"]])),
     `<b>Memproses Generate</b>\n<blockquote>${steps.join("\n")}</blockquote>`);
   u.lastGenerateAt = Date.now(); save();
+  logChannelBg(userEventLog("Generate Dimulai", u, [["Provider", actualProvider], ["Jumlah", String(total)]]));
   let res;
   try { res = await upstreamCall("POST", "/api/bulk", { total, provider: actualProvider }, 330000); }
-  catch { logAct(u, "generate", `${actualProvider} x${total} timeout`, false, { provider: actualProvider }); return editRich(chatId, msgId, richDoc(richTitle("Generate Gagal"), richQuote("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])), `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
+  catch { logAct(u, "generate", `${actualProvider} x${total} timeout`, false, { provider: actualProvider });
+    logChannelBg(userEventLog("Generate Gagal", u, [["Provider", actualProvider], ["Jumlah", String(total)], ["Error", "Koneksi timeout"]])); return editRich(chatId, msgId, richDoc(richTitle("Generate Gagal"), richQuote("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])), `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
   const parsed = parseBulk(res.status, res.data, actualProvider);
   const accounts = parsed.accounts;
   if (!parsed.ok) {
     logAct(u, "generate", `${actualProvider} x${total} gagal: ${parsed.error}`, false, { provider: actualProvider });
+    logChannelBg(userEventLog("Generate Gagal", u, [["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]]));
     if (!isAdmin(u.id)) notifyAdminsBg(
       richDoc(richTitle("Generate Gagal"), richKv([["Pengguna", `${u.name} (${u.id})`], ["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]])),
       `<b>Generate gagal</b>\n${esc(u.name)} (${u.id})\n${esc(actualProvider)} x${total}: ${esc(parsed.error)}`);
@@ -1122,6 +1202,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   u.usedToday += charged; u.totalUsed += charged;
   u.history = [...accounts.map((a) => ({ ts: Date.now(), email: a.email, inbox: a.inbox_link || null, provider: a.provider || actualProvider, premium: a.premium !== false })), ...u.history].slice(0, 200); save();
   logAct(u, "generate", `${actualProvider} ${accounts.length}/${total} berhasil`, true, { provider: actualProvider, count: charged });
+  logChannelBg(userEventLog("Generate Berhasil", u, [["Provider", actualProvider], ["Berhasil", `${accounts.length} dari ${total}`]]));
   const q2 = quotaOf(u);
   let text = `<b>Selesai: ${accounts.length} Akun Premium Aktif</b>\n<blockquote>Provider ${esc(actualProvider)}. Simpan email di bawah, jangan dibagikan.</blockquote>\n`;
   const rows = [];
@@ -1161,7 +1242,7 @@ async function handleText(msg) {
       if (!isAdmin(u.id)) return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
       return showAdmin(chatId, null, u);
     }
-    if (cmd === "/id") return send(chatId, `ID Telegram kamu: <code>${u.id}</code>`, [backRow()]);
+    if (cmd === "/id") return showId(chatId, null, u);
     if (cmd === "/bantuan" || cmd === "/help") return send(chatId, GUIDE, [backRow()]);
     return showMenu(chatId, null, u);
   }
@@ -1185,15 +1266,18 @@ async function handleText(msg) {
     if (!cfg.serviceKey) return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]);
     try {
       const res = await upstreamCall("POST", "/api/send", { gmail: text });
-      if (!res.ok) { logAct(u, "activate/send", text, false); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", text]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Coba Lagi", "act")], backRow()]); }
+      if (!res.ok) { logAct(u, "activate/send", text, false);
+        logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", text]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Coba Lagi", "act")], backRow()]); }
       logAct(u, "activate/send", text, true);
+      logChannelBg(userEventLog("Magic Link Terkirim", u, [["Email", maskEmail(text)]]));
       pending.set(u.id, { type: "act_link", email: text, msgId: m.message_id });
       return editRich(chatId, m.message_id,
         richDoc(richTitle("Magic Link Terkirim"), richKv([["Email", text], ["Status", "Menunggu link aktivasi"]]),
           richSub("Langkah Berikutnya"), richList(["Buka inbox atau spam email tersebut.", "Salin link aktivasi dari Alight Motion.", "Kirim link-nya ke chat ini."], true)),
         `<b>Magic Link Terkirim</b>\nKe <b>${esc(text)}</b>.\n\nBuka inbox atau spam email itu, salin link aktivasi dari Alight Motion, lalu <b>kirim link-nya ke chat ini</b>.`,
         [[btn("Batal", "menu")]]);
-    } catch { return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis.`, [[btn("Coba Lagi", "act")], backRow()]); }
+    } catch { logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", "Koneksi timeout"]]));
+      return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "act_link") {
     if (!/^https?:\/\//.test(text)) { pending.set(u.id, p); return replyEdit(`Itu bukan link. Salin link aktivasi dari email kamu lalu kirim ke sini.`, [[btn("Batal", "menu")]]); }
@@ -1204,17 +1288,20 @@ async function handleText(msg) {
     try {
       const res = await upstreamCall("POST", "/api/verif", { gmail: p.email, link: text });
       const d = res.data || {};
-      if (!res.ok) { logAct(u, "activate/verify", p.email, false); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", p.email]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Minta Link Baru", "act")], backRow()]); }
+      if (!res.ok) { logAct(u, "activate/verify", p.email, false);
+        logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", p.email]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Minta Link Baru", "act")], backRow()]); }
       const validUntil = d.userData?.validUntil || d.validUntil || null;
       u.usedToday += 1; u.totalUsed += 1;
       u.history.unshift({ ts: Date.now(), email: p.email, inbox: null, provider: "aktivasi", premium: true });
       save(); logAct(u, "activate/verify", p.email, true, { count: 1 });
+      logChannelBg(userEventLog("Magic Link Berhasil", u, [["Email", maskEmail(p.email)], ["Status", "Premium aktif"]]));
       return editRich(chatId, m.message_id,
         richDoc(richTitle("Premium Aktif"), richKv([["Email", p.email], ["Status", "Premium aktif"], ...(validUntil ? [["Berlaku sampai", String(validUntil)]] : [])]),
           richP("Masuk Alight Motion memakai email ini."), richFooter(nowWIB(Date.now()))),
         `<b>Premium Aktif</b>\nEmail: <b>${esc(p.email)}</b>${validUntil ? `\nBerlaku sampai: <b>${esc(validUntil)}</b>` : ""}\n\nMasuk Alight Motion memakai email ini.`,
         [[copyBtn("Salin Email", p.email)], backRow()]);
-    } catch { return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
+    } catch { logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
+      return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "check_email") {
     if (!emailOk) return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "check")], backRow()]);
@@ -1346,6 +1433,16 @@ async function handleCallbackInner(cb, answer) {
   if (data.startsWith("adm") && !isAdmin(u.id)) return answer(); // diam: user tidak tahu menu admin
 
   if (data === "menu") { await answer(); return showMenu(chatId, msgId, u); }
+  if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
+  if (data === "myid") { await answer(); return showId(chatId, msgId, u); }
+  if (data === "inboxmenu") {
+    await answer("Membuka inbox...");
+    if (!u.history.length) return editRich(chatId, msgId,
+      richDoc(richTitle("Inbox Premium"), richP("Belum ada akun di riwayat. Generate dulu, lalu inbox bisa dibuka dari sini, hasil generate, atau Riwayat.")),
+      `<b>Inbox Premium</b>\nBelum ada akun di riwayat. Generate dulu ya.`,
+      [[btn("Generate", "gen")], backRow("features")]);
+    return showInbox(chatId, msgId, u, u.history[0], "h");
+  }
   if (data === "gen") {
     await answer();
     const rows = [];
@@ -1376,20 +1473,22 @@ async function handleCallbackInner(cb, answer) {
     pending.set(u.id, { type: "act_email", msgId: m?.message_id || msgId }); return m; }
   if (data === "check") { await answer(); const m = await editRich(chatId, msgId,
     richDoc(richTitle("Cek Status Premium"), richP("Kirim alamat email yang mau diperiksa."), richFooter(nowWIB(Date.now()))),
-    `<b>Cek Status Premium</b>\nKirim alamat email yang mau diperiksa.`, [[btn("Batal", "menu")]]);
+    `<b>Cek Status Premium</b>\nKirim alamat email yang mau diperiksa.`, [[btn("Batal", "features")]]);
     pending.set(u.id, { type: "check_email", msgId: m?.message_id || msgId }); return m; }
   if (data === "profile") {
     await answer(); const q = quotaOf(u);
     return editRich(chatId, msgId,
-      richDoc(richTitle("Limit dan Profil"), richKv([["Nama", u.name], ["ID Telegram", String(u.id)], ["Role", ROLE_LABEL[u.role]],
+      richDoc(richTitle("Limit dan Profil"), `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p><p>ID Telegram: <code>${u.id}</code></p>`,
+        richKv([["Nama", u.name], ["Username", u.username ? "@" + u.username : "-"], ["ID Telegram", String(u.id)], ["Role", ROLE_LABEL[u.role]],
         ["Limit harian", q.unlimited ? "Tanpa batas" : String(q.daily)], ["Terpakai hari ini", String(q.used)],
         ["Sisa", q.unlimited ? "Tanpa batas" : String(q.remaining)], ["Total generate", String(u.totalUsed)], ["Bergabung", nowWIB(u.createdAt)]])),
       `<b>Limit dan Profil</b>\nNama: <b>${esc(u.name)}</b>\nID: <code>${u.id}</code>\nRole: <b>${ROLE_LABEL[u.role]}</b>\nLimit harian: <b>${q.unlimited ? "Tanpa batas" : q.daily}</b>\nTerpakai hari ini: <b>${q.used}</b>\nSisa: <b>${q.unlimited ? "Tanpa batas" : q.remaining}</b>\nTotal generate: <b>${u.totalUsed}</b>\nBergabung: ${nowWIB(u.createdAt)}`,
-      [[btn("Minta Naik Role", "upgrade")], backRow()]);
+      [[copyBtn("Salin ID", String(u.id)), ...(u.username ? [copyBtn("Salin Username", "@" + u.username)] : [])],
+       [btn("Minta Naik Role", "upgrade")], backRow("features")]);
   }
   if (data === "history") {
     await answer();
-    if (!u.history.length) return edit(chatId, msgId, `<b>Riwayat Saya</b>\nBelum ada akun. Generate dulu dari menu utama.`, [[btn("Generate", "gen")], backRow()]);
+    if (!u.history.length) return edit(chatId, msgId, `<b>Riwayat Saya</b>\nBelum ada akun. Generate dulu dari menu utama.`, [[btn("Generate", "gen")], backRow("features")]);
     const items = u.history.slice(0, 10);
     let text = `<b>Riwayat Saya</b> (10 terbaru dari ${u.history.length})\n`;
     const rows = [];
@@ -1398,7 +1497,7 @@ async function handleCallbackInner(cb, answer) {
       rows.push([copyBtn(`Salin Email ${i + 1}`, h.email), btn(`Buka Inbox di Bot ${i + 1}`, `inb:${i}:h`)]);
       if (h.inbox) rows.push([urlBtn(`Buka di Provider ${i + 1}`, h.inbox), copyBtn(`Salin Link Inbox ${i + 1}`, h.inbox)]);
     });
-    rows.push([btn("Export Riwayat (.txt)", "history:export")], backRow());
+    rows.push([btn("Export Riwayat (.txt)", "history:export")], backRow("features"));
     const rich = richDoc(richTitle("Riwayat Saya"), richP(`10 terbaru dari ${u.history.length} akun.`),
       richTable(["No", "Email", "Provider", "Waktu"], items.map((h, i) => [String(i + 1), h.email, h.provider, nowWIB(h.ts)]), "Riwayat akun"));
     return editRich(chatId, msgId, rich, text, rows);
@@ -1410,7 +1509,7 @@ async function handleCallbackInner(cb, answer) {
   }
   if (data === "status") {
     await answer("Memeriksa...");
-    const rows = [[btn("Periksa Lagi", "status")], backRow()];
+    const rows = [[btn("Periksa Lagi", "status")], backRow("features")];
     const gagal = () => editRich(chatId, msgId,
       richDoc(richTitle("Status Server"), richKv([["Server", "gangguan"]]), richP("Coba lagi nanti.")),
       `<b>Server gangguan</b>\nCoba lagi nanti.`, rows);
@@ -1439,7 +1538,7 @@ async function handleCallbackInner(cb, answer) {
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
-      GUIDE, [backRow()]);
+      GUIDE, [backRow("features")]);
   }
   if (data === "faq") {
     await answer();
@@ -1452,27 +1551,28 @@ async function handleCallbackInner(cb, answer) {
         richDetails("Magic link tidak masuk?", richP("Periksa folder spam atau promosi, tunggu 1 sampai 2 menit, lalu kirim ulang dari menu Aktivasi.")),
         richDetails("Mau limit lebih besar?", richP("Tekan Minta Naik Role. Admin memeriksa dan memutuskan.")),
         richFooter(nowWIB(Date.now()))),
-      FAQ, [backRow()]);
+      FAQ, [backRow("features")]);
   }
   if (data === "upgrade") {
     await answer();
-    if (u.role !== "user") return edit(chatId, msgId, `Role kamu sudah <b>${ROLE_LABEL[u.role]}</b>.`, [backRow()]);
+    if (u.role !== "user") return edit(chatId, msgId, `Role kamu sudah <b>${ROLE_LABEL[u.role]}</b>.`, [backRow("features")]);
     if (db.requests.some((r) => r.userId === u.id && r.status === "pending"))
-      return edit(chatId, msgId, `Permintaan kamu sedang menunggu keputusan admin.`, [backRow()]);
+      return edit(chatId, msgId, `Permintaan kamu sedang menunggu keputusan admin.`, [backRow("features")]);
     return edit(chatId, msgId,
       `<b>Minta Naik Role</b>\nUser: 10 per hari\nReseller: 500 per hari\nPartner: 1.500 per hari\n\nKirim permintaan ke admin?`,
-      [[btn("Minta Reseller", "upgrade:reseller"), btn("Minta Partner", "upgrade:partner")], backRow()]);
+      [[btn("Minta Reseller", "upgrade:reseller"), btn("Minta Partner", "upgrade:partner")], backRow("features")]);
   }
   if (data.startsWith("upgrade:")) {
     const to = data.slice(8);
     const req = { id: Date.now().toString(36), userId: u.id, name: u.name, username: u.username, from: u.role, to, status: "pending", ts: Date.now() };
     db.requests.push(req); save(); await answer("Permintaan terkirim.");
+    logChannelBg(userEventLog("Permintaan Naik Role", u, [["Role", `${ROLE_LABEL[req.from]} menjadi ${ROLE_LABEL[to]}`]]));
     await notifyAdminsRich(
       richDoc(richTitle("Permintaan Naik Role"), richKv([["Pengguna", u.name], ["Username", u.username ? "@" + u.username : "-"],
         ["ID Telegram", String(u.id)], ["Role", `${ROLE_LABEL[req.from]} menjadi ${ROLE_LABEL[to]}`], ["Total generate", String(u.totalUsed)]])),
       `<b>Permintaan Naik Role</b>\n${esc(u.name)}${u.username ? " (@" + esc(u.username) + ")" : ""}\nID: <code>${u.id}</code>\n${ROLE_LABEL[req.from]} menjadi <b>${ROLE_LABEL[to]}</b>\nTotal generate: ${u.totalUsed}`,
       [[btn("Setujui", `adm:req:${req.id}:ok`), btn("Tolak", `adm:req:${req.id}:no`)]]);
-    return edit(chatId, msgId, `Permintaan terkirim. Admin akan memeriksa. Kamu diberi tahu hasilnya di sini.`, [backRow()]);
+    return edit(chatId, msgId, `Permintaan terkirim. Admin akan memeriksa. Kamu diberi tahu hasilnya di sini.`, [backRow("features")]);
   }
 
   if (data.startsWith("inb:")) {
@@ -1565,7 +1665,8 @@ async function handleCallbackInner(cb, answer) {
   if (data.startsWith("adm:user:")) { await answer(); const t = db.users[data.slice(9)]; return t ? showAdminUser(chatId, msgId, t) : edit(chatId, msgId, "Tidak ditemukan.", [backRow("adm:users")]); }
   if (data.startsWith("adm:role:")) {
     const [, , id, role] = data.split(":"); const t = db.users[id];
-    if (t && !isAdmin(t.id)) { t.role = role; save(); logAct(u, "admin:role", `${id} menjadi ${role}`); send(t.id, `Role kamu sekarang <b>${ROLE_LABEL[role]}</b>. Limit harian: <b>${ROLE_QUOTA[role] < 0 ? "tanpa batas" : ROLE_QUOTA[role]}</b>.`, [backRow()]).catch(() => {}); }
+    if (t && !isAdmin(t.id)) { const dari = t.role; t.role = role; save(); logAct(u, "admin:role", `${id} menjadi ${role}`);
+      logChannelBg(userEventLog("Role Diubah Admin", t, [["Role", `${ROLE_LABEL[dari]} menjadi ${ROLE_LABEL[role]}`], ["Oleh admin", u.name]])); send(t.id, `Role kamu sekarang <b>${ROLE_LABEL[role]}</b>. Limit harian: <b>${ROLE_QUOTA[role] < 0 ? "tanpa batas" : ROLE_QUOTA[role]}</b>.`, [backRow()]).catch(() => {}); }
     await answer("Role diubah."); return showAdminUser(chatId, msgId, t);
   }
   if (data.startsWith("adm:bonus:")) { await answer(); const m = await editRich(chatId, msgId,
@@ -1573,7 +1674,10 @@ async function handleCallbackInner(cb, answer) {
     `Kirim angka bonus limit harian untuk pengguna ini. Contoh: 50. Kirim 0 untuk menghapus bonus.`, [[btn("Batal", "adm:users")]]);
     pending.set(u.id, { type: "adm_bonus", target: data.slice(10), msgId: m?.message_id || msgId }); return m; }
   if (data.startsWith("adm:reset:")) { const t = db.users[data.slice(10)]; if (t) { t.usedToday = 0; t.quotaDate = todayWIB(); save(); logAct(u, "admin:reset-limit", String(t.id)); } await answer("Limit direset."); return showAdminUser(chatId, msgId, t); }
-  if (data.startsWith("adm:ban:")) { const t = db.users[data.slice(8)]; if (t && !isAdmin(t.id)) { t.banned = !t.banned; save(); logAct(u, t.banned ? "admin:ban" : "admin:unban", String(t.id)); } await answer(); return showAdminUser(chatId, msgId, t); }
+  if (data.startsWith("adm:ban:")) { const t = db.users[data.slice(8)];
+    if (t && !isAdmin(t.id)) { t.banned = !t.banned; save(); logAct(u, t.banned ? "admin:ban" : "admin:unban", String(t.id));
+      logChannelBg(userEventLog(t.banned ? "Pengguna Diblokir" : "Blokir Dibuka", t, [["Oleh admin", u.name]])); }
+    await answer(); return showAdminUser(chatId, msgId, t); }
   if (data.startsWith("adm:hist:")) {
     await answer(); const t = db.users[data.slice(9)];
     const list = (t?.history || []).slice(0, 15).map((h, i) => `${i + 1}. ${esc(h.email)} | ${esc(h.provider)} | ${nowWIB(h.ts)}`).join("\n") || "Kosong.";
@@ -1614,6 +1718,8 @@ async function handleCallbackInner(cb, answer) {
       const t = db.users[String(r.userId)];
       if (verdict === "ok" && t) t.role = r.to, save();
       logAct(u, "admin:role-request", `${r.userId} ${r.status} menjadi ${r.to}`);
+      if (t) logChannelBg(userEventLog(verdict === "ok" ? "Naik Role Disetujui" : "Naik Role Ditolak", t,
+        [["Role", `${ROLE_LABEL[r.from]} menjadi ${ROLE_LABEL[r.to]}`], ["Oleh admin", u.name]]));
       send(r.userId, verdict === "ok"
         ? `Permintaan naik role disetujui. Role kamu sekarang <b>${ROLE_LABEL[r.to]}</b>, limit <b>${ROLE_QUOTA[r.to]}</b> per hari.`
         : `Permintaan naik role kamu belum disetujui admin.`, [backRow()]).catch(() => {});
@@ -1757,5 +1863,6 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
+  featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };
