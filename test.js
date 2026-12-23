@@ -447,19 +447,65 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(plainCalls[plainCalls.length - 1][0], "sendMessage");
     assert.ok(plainCalls[plainCalls.length - 1][1].reply_markup.inline_keyboard.length > 0, "button tetap ada");
 
-    // Admin: rich dashboard + menu admin, ada button merah.
+    // Admin /start + /menu: dashboard/menu USER biasa dulu, bukan menu
+    // admin. Button Menu Admin hanya tampil untuk admin di menu user.
     const admin = { ...user, id: bot.cfg.adminIds[0], name: "Admin Uji", role: "admin" };
-    assert.ok(bot.dashboardRich(admin).rich.includes("Menu Admin"), "rich dashboard admin");
+    const adminDash = bot.dashboardRich(admin);
+    assert.ok(!adminDash.rich.includes("Menu Admin Siap"), "admin start bukan menu admin");
+    assert.ok(adminDash.rich.includes("Fitur Terbaru"), "admin start dashboard user biasa");
     const adminCalls = [];
     await bot.sendDashboard(777, admin, {
       apiFn: async (method, body) => { adminCalls.push([method, body]); return { message_id: 53 }; },
     });
     assert.strictEqual(adminCalls[0][0], "sendRichMessage");
     const adminBtns = adminCalls[0][1].reply_markup.inline_keyboard.flat();
-    assert.ok(adminBtns.some((b) => b.callback_data === "adm:monitor"), "menu admin di dashboard");
+    assert.ok(adminBtns.some((b) => b.callback_data === "gen"), "admin start ada menu user generate");
+    assert.ok(adminBtns.some((b) => b.text === "Menu Admin" && b.callback_data === "adm"),
+      "admin start ada button Menu Admin");
+    assert.ok(!adminBtns.some((b) => b.callback_data === "adm:users"),
+      "admin start tidak langsung menu admin");
     const adminStyles = adminBtns.map((b) => b.style);
     assert.ok(adminStyles.includes("primary") && adminStyles.includes("success") && adminStyles.includes("danger"),
       "button admin biru/hijau/merah");
+    // Animasi /start admin berakhir di dashboard menu user + button admin.
+    const adminStartEvents = [];
+    await bot.showStartAnimation(777, admin, {
+      sleepFn: async () => {},
+      apiFn: async (method, body) => { adminStartEvents.push([method, body]); return { message_id: 55 }; },
+    });
+    const adminStartFinal = adminStartEvents.at(-1)[1];
+    assert.ok(adminStartFinal.rich_message.html.includes("Fitur Terbaru"), "animasi admin berakhir dashboard user");
+    assert.ok(!adminStartFinal.rich_message.html.includes("Menu Admin Siap"), "animasi admin bukan menu admin");
+    const adminStartBtns = adminStartFinal.reply_markup.inline_keyboard.flat();
+    assert.ok(adminStartBtns.some((b) => b.callback_data === "gen"), "animasi admin menu user");
+    assert.ok(adminStartBtns.some((b) => b.callback_data === "adm"), "animasi admin button Menu Admin");
+    assert.ok(!adminStartBtns.some((b) => b.callback_data === "adm:users"), "animasi admin tidak langsung menu admin");
+    // Non-admin: tidak ada button admin sama sekali.
+    const plainBtns = bot.dashboardRich(user).rows.flat();
+    assert.ok(!plainBtns.some((b) => String(b.callback_data || "").startsWith("adm")),
+      "non-admin tidak melihat button admin");
+
+    // Klik Menu Admin (admin) -> menu admin; Menu User -> balik menu user.
+    // Callback admin dari non-admin ditolak diam-diam (tanpa layar admin).
+    const roleCalls = [];
+    bot._setTgForTest(async (method, body) => { roleCalls.push([method, body]); return { message_id: 54 }; });
+    const clickRole = (data, from) => bot.handleCallback({ id: "cbr-" + data + "-" + from.id,
+      from, message: { chat: { id: from.id }, message_id: 54 }, data });
+    await clickRole("adm", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
+    let roleHtml = JSON.stringify(roleCalls);
+    assert.ok(roleHtml.includes("Menu Admin FIKMOTION"), "klik Menu Admin membuka menu admin");
+    assert.ok(roleHtml.includes("adm:users"), "menu admin lengkap setelah klik");
+    roleCalls.length = 0;
+    await clickRole("menu", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
+    roleHtml = JSON.stringify(roleCalls);
+    assert.ok(roleHtml.includes("Premium Dashboard") && roleHtml.includes("Generate Akun Premium"),
+      "Menu User kembali ke menu user biasa");
+    assert.ok(roleHtml.includes("Menu Admin"), "balik menu user tetap ada button Menu Admin");
+    roleCalls.length = 0;
+    await clickRole("adm", { id: 444, first_name: "Bukan Admin" });
+    roleHtml = JSON.stringify(roleCalls);
+    assert.ok(!roleHtml.includes("Menu Admin FIKMOTION"), "non-admin callback admin ditolak diam-diam");
+    bot._setTgForTest(null);
 
     // Bubble gagal kirim: dashboard tetap tampil. Edit gagal: hapus, kirim baru.
     for (const failing of ["send-bubble", "edit"]) {

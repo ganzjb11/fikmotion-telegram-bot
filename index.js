@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.7.0-concurrency";
+const BOT_VERSION = "1.8.0-admin-user-menu";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -909,11 +909,11 @@ function dashboardFrame(stage, u) {
     textParts.push(`Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>\nTotal generate: <b>${u.totalUsed || 0}</b> | Riwayat: <b>${(u.history || []).length} akun</b>`);
   }
   if (stage >= 4) {
-    const features = admin
-      ? ["Monitoring dan log aktivitas", "Kelola pengguna dan permintaan role", "Provider, pengaturan, broadcast, export"]
-      : ["Generate akun Premium", "Aktivasi email sendiri", "Inbox langsung di bot", "Riwayat dan status Premium"];
-    richParts.push(richSub(admin ? "Menu Admin Siap" : "Fitur Terbaru"), richList(features));
-    textParts.push(`<b>${admin ? "Menu Admin Siap" : "Fitur Terbaru"}</b>\n${features.map((x) => `- ${esc(x)}`).join("\n")}`);
+    // Admin pun masuk dashboard/menu user biasa dulu; menu admin hanya
+    // dibuka lewat button Menu Admin (khusus admin) di menu user.
+    const features = ["Generate akun Premium", "Aktivasi email sendiri", "Inbox langsung di bot", "Riwayat dan status Premium"];
+    richParts.push(richSub("Fitur Terbaru"), richList(features));
+    textParts.push(`<b>Fitur Terbaru</b>\n${features.map((x) => `- ${esc(x)}`).join("\n")}`);
     if (db.settings.announcement) {
       richParts.push(richDetails("Pengumuman", richP(db.settings.announcement), true));
       textParts.push(`<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
@@ -948,7 +948,7 @@ function dashboardRich(u, withBanner = true) {
   return {
     rich: (withBanner ? richBannerImg() : "") + view.rich + richP("Pilih menu di bawah."),
     text: view.text + `\n\nPilih menu di bawah.`,
-    rows: isAdmin(u.id) ? adminMenuRows() : userMenuRows(u),
+    rows: userMenuRows(u), // admin juga menu user; button Menu Admin hanya tampil untuk admin
   };
 }
 async function sendDashboard(chatId, u, opts = {}) {
