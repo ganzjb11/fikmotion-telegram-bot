@@ -373,85 +373,90 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
 
 
-  // --- Animasi /start: satu pesan di-edit bertahap lalu menu akhir ---
+  // --- /start ala referensi: bubble Menu Ready -> jeda -> hapus -> foto dashboard ---
   {
-    assert.deepStrictEqual(bot.START_ANIMATION_FRAMES, [1, 2, 3, 4]);
-    assert.ok(bot.START_ANIMATION_DELAY_MS >= 500 && bot.START_ANIMATION_DELAY_MS <= 750,
-      "jeda edit dashboard harus aman dari rate limit");
-    const frameUser = { id: 555000, name: "Pengguna Uji", role: "user", usedToday: 0,
-      quotaDate: "2099-01-01", totalUsed: 0, history: [] };
-    const frames = bot.START_ANIMATION_FRAMES.map((stage) => bot.startAnimationFrame(stage, frameUser).rich);
-    const frameText = frames.join("");
-    assert.ok(frames[0].includes("<h1>FIKMOTION</h1>") && frames[0].includes("Premium Dashboard"), "frame awal banner/judul");
-    assert.ok(!frames[0].includes("Info akun") && frames[1].includes("Halo, Pengguna Uji") &&
-      frames[1].includes("WIB") && frames[1].includes("Status dashboard"), "frame kedua sapaan/tanggal/status");
-    assert.ok(frames[2].includes("Info akun") && frames[2].includes("Limit hari ini"), "frame ketiga tabel akun");
-    assert.ok(frames[3].includes("Fitur Terbaru") && frames[3].includes("Inbox langsung di bot"), "frame keempat info fitur");
-    assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready|Menu Ready/.test(frameText), "tanpa progress bar/persen");
-    assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(frameText), "animasi harus bersih");
-
-    const finalCalls = [];
-    bot._setTgForTest(async (method, body) => { finalCalls.push([method, body]); return { message_id: body.message_id || 42 }; });
-    const runAnimation = async (u, finalFn) => {
-      const events = [], delays = [];
-      await bot.showStartAnimation(777, u, {
-        sleepFn: async (ms) => { delays.push(ms); },
-        sendRichFn: async (chatId, rich, text) => { events.push(["send", chatId, rich, text]); return { message_id: 42 }; },
-        editRichFn: async (chatId, msgId, rich, text) => { events.push(["edit", chatId, msgId, rich, text]); return { message_id: msgId }; },
-        finalFn,
-      });
-      return { events, delays };
-    };
+    assert.strictEqual(bot.START_MENU_READY_TEXT, "✦ Menu Ready");
+    assert.strictEqual(bot.START_MENU_READY_DELAY_MS, 2500, "jeda bubble sekitar 2,5 detik");
+    assert.strictEqual(bot.DASHBOARD_BANNER_URL, "https://fikmotion.my.id/og.jpg");
     const user = { id: 555001, name: "Pengguna Uji", username: "uji", role: "user", banned: false,
-      bonus: 0, usedToday: 0, quotaDate: "2099-01-01", totalUsed: 0, history: [] };
-    const userRun = await runAnimation(user, bot.showMenu);
-    assert.strictEqual(userRun.events.filter(([kind]) => kind === "send").length, 1, "animasi hanya kirim satu pesan awal");
-    assert.strictEqual(userRun.events.filter(([kind]) => kind === "edit").length, 3, "animasi edit frame berikutnya");
-    assert.ok(userRun.events.filter(([kind]) => kind === "edit").every((e) => e[2] === 42), "semua frame edit message_id sama");
-    assert.deepStrictEqual(userRun.delays, [550, 550, 550, 550], "total dashboard 2-3 detik dengan jeda aman");
-    assert.ok(userRun.events[0][2].includes("Premium Dashboard") &&
-      userRun.events[1][3].includes("Status dashboard") &&
-      userRun.events[2][3].includes("Info akun") &&
-      userRun.events[3][3].includes("Fitur Terbaru"), "urutan bagian dashboard wajib");
-    let finalEdit = finalCalls.find(([m]) => m === "editMessageText");
-    assert.strictEqual(finalEdit[1].message_id, 42, "menu user akhir edit pesan animasi yang sama");
-    let finalStyles = finalEdit[1].reply_markup.inline_keyboard.flat().map((b) => b.style);
-    assert.ok(finalStyles.includes("primary") && finalStyles.includes("success"), "button menu akhir berwarna");
+      bonus: 0, usedToday: 1, quotaDate: "2099-01-01", totalUsed: 3, history: [{ email: "a@b.c" }] };
+    const caption = bot.dashboardCaption(user);
+    for (const label of ["FIKMOTION PREMIUM", "Premium Dashboard", "Halo,", "Pengguna Uji", "WIB",
+      "Status:", "Role:", "Limit hari ini", "Terpakai hari ini", "Total generate",
+      "Riwayat tersimpan", "Reset limit", "Pilih menu di bawah"])
+      assert.ok(caption.includes(label), `caption dashboard wajib ada ${label}`);
+    assert.ok(caption.length <= 1024, "caption foto tidak boleh lewat 1024 karakter");
+    assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(caption), "tanpa progress bar/persen");
+    assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(caption), "caption harus bersih");
+    const rowLens = bot.userMenuRows(user).map((r) => r.length);
+    assert.deepStrictEqual(rowLens.slice(0, 4), [1, 2, 1, 2], "pola button 1-2-1-2");
+    const styles = bot.userMenuRows(user).flat().map((b) => b.style);
+    assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
-    finalCalls.length = 0;
-    const adminId = bot.cfg.adminIds[0];
-    const admin = { ...user, id: adminId, name: "Admin Uji", role: "admin" };
-    const adminRun = await runAnimation(admin, bot.showAdmin);
-    assert.strictEqual(adminRun.events.length, 4, "animasi admin satu pesan bertahap");
-    finalEdit = finalCalls.find(([m]) => m === "editMessageText");
-    assert.strictEqual(finalEdit[1].message_id, 42, "menu admin akhir edit pesan animasi yang sama");
-    assert.ok(finalEdit[1].rich_message.html.includes("Menu Admin"), "admin lanjut ke menu admin");
-    finalStyles = finalEdit[1].reply_markup.inline_keyboard.flat().map((b) => b.style);
-    assert.ok(finalStyles.includes("primary"), "button admin berwarna");
-    bot._setTgForTest(null);
+    // Urutan persis: kirim bubble -> jeda 2500 -> hapus bubble -> dashboard foto.
+    const events = [];
+    await bot.showStartAnimation(777, user, {
+      sleepFn: async (ms) => { events.push(["sleep", ms]); },
+      sendFn: async (chatId, text) => { events.push(["send", chatId, text]); return { message_id: 42 }; },
+      deleteFn: async (chatId, msgId) => { events.push(["delete", chatId, msgId]); return true; },
+      dashboardFn: async (chatId, u) => { events.push(["dashboard", chatId, u.id]); return { message_id: 43 }; },
+    });
+    assert.deepStrictEqual(events, [
+      ["send", 777, "✦ Menu Ready"], ["sleep", 2500], ["delete", 777, 42], ["dashboard", 777, user.id],
+    ], "urutan kirim bubble, jeda, hapus, dashboard wajib persis");
 
-    // Edit animasi gagal: langsung menu akhir pada pesan yang sama.
-    let fallbackFinal = null;
+    // Dashboard final = sendPhoto banner + caption + button berwarna.
+    const photoCalls = [];
+    await bot.sendDashboard(777, user, {
+      apiFn: async (method, body) => { photoCalls.push([method, body]); return { message_id: 50 }; },
+    });
+    assert.strictEqual(photoCalls[0][0], "sendPhoto");
+    assert.strictEqual(photoCalls[0][1].photo, "https://fikmotion.my.id/og.jpg");
+    assert.ok(photoCalls[0][1].caption.includes("Premium Dashboard"), "caption dashboard di foto");
+    assert.deepStrictEqual(
+      photoCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length).slice(0, 4), [1, 2, 1, 2]);
+
+    // Admin: dashboard + menu admin, ada button merah.
+    const admin = { ...user, id: bot.cfg.adminIds[0], name: "Admin Uji", role: "admin" };
+    assert.ok(bot.dashboardCaption(admin).includes("Menu Admin"), "caption admin");
+    const adminCalls = [];
+    await bot.sendDashboard(777, admin, {
+      apiFn: async (method, body) => { adminCalls.push([method, body]); return { message_id: 51 }; },
+    });
+    const adminBtns = adminCalls[0][1].reply_markup.inline_keyboard.flat();
+    assert.ok(adminBtns.some((b) => b.callback_data === "adm:monitor"), "menu admin di dashboard");
+    const adminStyles = adminBtns.map((b) => b.style);
+    assert.ok(adminStyles.includes("primary") && adminStyles.includes("success") && adminStyles.includes("danger"),
+      "button admin biru/hijau/merah");
+
+    // Foto gagal: fallback dashboard teks rich, button tetap ada.
+    let fallback = null;
+    await bot.sendDashboard(777, user, {
+      apiFn: async () => { throw new Error("photo failed"); },
+      sendRichFn: async (chatId, rich, text, rows) => { fallback = [chatId, rich, text, rows]; return { message_id: 52 }; },
+    });
+    assert.ok(fallback && fallback[1].includes("Premium Dashboard") && fallback[3].length > 0,
+      "foto gagal harus fallback dashboard teks rich");
+
+    // Bubble gagal kirim / gagal hapus: dashboard tetap tampil.
+    let dashShown = 0;
     await bot.showStartAnimation(777, user, {
       sleepFn: async () => {},
-      sendRichFn: async () => ({ message_id: 42 }),
-      editRichFn: async () => null,
-      finalFn: async (chatId, msgId) => { fallbackFinal = [chatId, msgId]; return { message_id: msgId }; },
+      sendFn: async () => { throw new Error("send failed"); },
+      deleteFn: async () => { throw new Error("delete failed"); },
+      dashboardFn: async () => { dashShown++; return { message_id: 60 }; },
     });
-    assert.deepStrictEqual(fallbackFinal, [777, 42], "edit gagal langsung tampil menu");
-    // Kirim awal gagal: menu akhir dikirim sebagai pesan baru.
-    fallbackFinal = null;
     await bot.showStartAnimation(777, user, {
       sleepFn: async () => {},
-      sendRichFn: async () => { throw new Error("send failed"); },
-      editRichFn: async () => ({ message_id: 42 }),
-      finalFn: async (chatId, msgId) => { fallbackFinal = [chatId, msgId]; return { message_id: msgId || 99 }; },
+      sendFn: async () => ({ message_id: 61 }),
+      deleteFn: async () => { throw new Error("delete failed"); },
+      dashboardFn: async () => { dashShown++; return { message_id: 62 }; },
     });
-    assert.deepStrictEqual(fallbackFinal, [777, null], "kirim awal gagal langsung tampil menu baru");
+    assert.strictEqual(dashShown, 2, "dashboard tetap tampil walau bubble gagal");
   }
 
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
-  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src), "tidak boleh ada emoji");
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
   assert.ok(!src.includes("process.env"), "tidak boleh pakai env");
   assert.ok(src.includes('parse_mode: "HTML"'), "fallback HTML lama wajib ada");

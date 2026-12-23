@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.3.0-dashboard-start";
+const BOT_VERSION = "1.4.0-menu-ready-start";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -818,15 +818,30 @@ function header(u) {
     (db.settings.maintenance && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}` : "");
 }
 function userMenuRows(u) {
+  // Pola baris 1-2-1-2 seperti dashboard referensi.
   const rows = [
-    [btn("Generate Akun Premium", "gen"), btn("Aktivasi Email Sendiri", "act")],
-    [btn("Cek Status Premium", "check"), btn("Limit dan Profil", "profile")],
+    [btn("Generate Akun Premium", "gen", "success")],
+    [btn("Aktivasi Email Sendiri", "act"), btn("Cek Status Premium", "check")],
+    [btn("Limit dan Profil", "profile")],
     [btn("Riwayat Saya", "history"), btn("Status Server", "status")],
-    [btn("Cara Penggunaan", "guide"), btn("Tanya Jawab", "faq")],
-    [btn("Minta Naik Role", "upgrade"), urlBtn("Buka Web FIKMOTION", cfg.webUrl)],
+    [btn("Cara Penggunaan", "guide")],
+    [btn("Tanya Jawab", "faq"), btn("Minta Naik Role", "upgrade", "success")],
+    [urlBtn("Buka Web FIKMOTION", cfg.webUrl)],
   ];
-  if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm")]);
+  if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm", "danger"), btn("Monitoring Lengkap", "adm:monitor")]);
   return rows;
+}
+function adminMenuRows() {
+  const s = stats();
+  return [
+    [btn("Monitoring Lengkap", "adm:monitor", "success")],
+    [btn("Kelola Pengguna", "adm:users"), btn(`Permintaan Naik Role (${s.pendingReq})`, "adm:reqs")],
+    [btn("Log Aktivitas", "adm:logs")],
+    [btn("Provider On/Off", "adm:providers"), btn("Pengaturan", "adm:settings")],
+    [btn("Broadcast", "adm:broadcast")],
+    [btn("Export Data", "adm:export"), btn("Cek Update GitHub", "adm:update", "success")],
+    [btn("Menu User", "menu", "danger")],
+  ];
 }
 function dateLabelWIB(ts = Date.now()) {
   const d = new Date(ts + 7 * 3600e3);
@@ -889,39 +904,79 @@ async function showMenu(chatId, msgId, u) {
   return sendRich(chatId, rich, text, userMenuRows(u));
 }
 
-// Animasi /start ala dashboard video referensi: satu pesan yang di-edit
-// bertahap, bagiannya muncul satu per satu (banner, sapaan/status, tabel
-// akun, info fitur), tanpa bar/persen. Jeda 550ms, total sekitar 2,2 detik.
-const START_ANIMATION_DELAY_MS = 550;
-const START_ANIMATION_FRAMES = [1, 2, 3, 4];
-function startAnimationFrame(stage, u) {
-  return dashboardFrame(stage, u);
+// Dashboard final /start ala @artapediaubot: pesan foto banner dengan
+// caption template 2 dark premium + button pola 1-2-1-2. Caption dibatasi
+// 1024 karakter oleh Telegram, jadi ringkas tapi lengkap.
+const DASHBOARD_BANNER_URL = "https://fikmotion.my.id/og.jpg";
+function dashboardCaption(u) {
+  const q = quotaOf(u);
+  const admin = isAdmin(u.id);
+  const status = db.settings.maintenance && !admin ? "Maintenance" : "Layanan normal";
+  const lines = [
+    `<b>FIKMOTION PREMIUM</b>`,
+    `<b>Premium Dashboard</b>`,
+    `<blockquote>Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.</blockquote>`,
+    `Halo, <b>${esc(u.name)}</b>`,
+    `${esc(dateLabelWIB())}`,
+    `Status: <b>${esc(status)}</b> | Role: <b>${ROLE_LABEL[u.role]}</b>`,
+    ``,
+    `<b>Info Akun</b>`,
+    `Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>`,
+    `Terpakai hari ini: <b>${q.unlimited ? "Tanpa batas" : q.used}</b>`,
+    `Total generate: <b>${u.totalUsed || 0}</b>`,
+    `Riwayat tersimpan: <b>${(u.history || []).length} akun</b>`,
+    `Reset limit: <b>00.00 WIB</b>`,
+    ``,
+    admin
+      ? `<b>Menu Admin</b>\nMonitoring, kelola pengguna, permintaan role, provider, pengaturan, broadcast, dan export.`
+      : `<b>Fitur</b>\nGenerate akun Premium, aktivasi email sendiri, inbox langsung di bot, riwayat, dan status Premium.`,
+  ];
+  if (db.settings.announcement) lines.push(``, `<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
+  if (db.settings.maintenance && !admin)
+    lines.push(``, `<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}`);
+  lines.push(``, `Pilih menu di bawah.`, `<i>${esc(nowWIB(Date.now()))}</i>`);
+  return cleanDisplay(lines.join("\n")).slice(0, 1024);
 }
+async function sendDashboard(chatId, u, opts = {}) {
+  const apiFn = opts.apiFn || tg;
+  const rows = isAdmin(u.id) ? adminMenuRows() : userMenuRows(u);
+  try {
+    return await apiFn("sendPhoto", {
+      chat_id: chatId, photo: DASHBOARD_BANNER_URL,
+      caption: dashboardCaption(u), parse_mode: "HTML",
+      reply_markup: kb(rows),
+    });
+  } catch {
+    // Foto gagal: dashboard teks rich, button tetap sama.
+    const view = dashboardFrame(4, u);
+    const rich = view.rich + richP("Pilih menu di bawah.");
+    const text = view.text + `\n\nPilih menu di bawah.`;
+    return (opts.sendRichFn || sendRich)(chatId, rich, text, rows);
+  }
+}
+
+// Pola /start persis referensi: bubble kecil satu baris "Menu Ready"
+// muncul, jeda sekitar 2,5 detik, bubble dihapus, lalu dashboard final
+// dikirim sebagai pesan foto banner. Tanpa progress bar, tanpa edit
+// bertahap. /menu langsung dashboard tanpa bubble.
+const START_MENU_READY_TEXT = "✦ Menu Ready";
+const START_MENU_READY_DELAY_MS = 2500;
 async function showStartAnimation(chatId, u, opts = {}) {
   const sleepFn = opts.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
-  const delayMs = opts.delayMs ?? START_ANIMATION_DELAY_MS;
-  const sendRichFn = opts.sendRichFn || sendRich;
-  const editRichFn = opts.editRichFn || editRich;
-  const finalFn = opts.finalFn || (isAdmin(u.id) ? showAdmin : showMenu);
-  let msgId = null;
+  const delayMs = opts.delayMs ?? START_MENU_READY_DELAY_MS;
+  const sendFn = opts.sendFn || send;
+  const deleteFn = opts.deleteFn || ((c, m) => tg("deleteMessage", { chat_id: c, message_id: m }));
+  const dashboardFn = opts.dashboardFn || sendDashboard;
+  let bubbleId = null;
   try {
-    const first = startAnimationFrame(START_ANIMATION_FRAMES[0], u);
-    const sent = await sendRichFn(chatId, first.rich, first.text);
-    msgId = sent?.message_id || null;
-    if (!msgId) throw new Error("start animation message missing");
-    for (const stage of START_ANIMATION_FRAMES.slice(1)) {
-      await sleepFn(delayMs);
-      const view = startAnimationFrame(stage, u);
-      const edited = await editRichFn(chatId, msgId, view.rich, view.text);
-      if (!edited) throw new Error("start animation edit failed");
-    }
+    const sent = await sendFn(chatId, START_MENU_READY_TEXT);
+    bubbleId = sent?.message_id || null;
+  } catch { bubbleId = null; }
+  if (bubbleId) {
     await sleepFn(delayMs);
-    return await finalFn(chatId, msgId, u);
-  } catch {
-    // Bila animasi/edit gagal, langsung tampilkan menu akhir.
-    try { return await finalFn(chatId, msgId, u); }
-    catch { return finalFn(chatId, null, u); }
+    try { await deleteFn(chatId, bubbleId); } catch {}
   }
+  return dashboardFn(chatId, u, opts);
 }
 
 const GUIDE = `<b>Cara Penggunaan</b>
@@ -1038,7 +1093,7 @@ async function handleText(msg) {
       if (!db.settings.registrationOpen && !isAdmin(u.id) && u.totalUsed === 0 && u.history.length === 0)
         return send(chatId, `Pendaftaran pengguna baru sedang ditutup admin.`);
       if (cmd === "/start") return showStartAnimation(chatId, u);
-      return showMenu(chatId, null, u);
+      return sendDashboard(chatId, u);
     }
     if (cmd === "/admin") {
       if (!isAdmin(u.id)) return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
@@ -1166,13 +1221,7 @@ async function showAdmin(chatId, msgId, u) {
     `Pengguna: <b>${s.users.length}</b> (diblokir ${s.banned})\nAkun ter-generate: <b>${s.accounts}</b> (hari ini ${s.accountsToday})\n` +
     `Keberhasilan: <b>${s.rate}%</b> (${s.genOk.length}/${s.gen.length} permintaan)\nPermintaan naik role menunggu: <b>${s.pendingReq}</b>\n` +
     `Maintenance: <b>${db.settings.maintenance ? "AKTIF" : "Mati"}</b> | Pendaftaran: <b>${db.settings.registrationOpen ? "Terbuka" : "Ditutup"}</b>`;
-  const rows = [
-    [btn("Monitoring Lengkap", "adm:monitor"), btn("Kelola Pengguna", "adm:users")],
-    [btn(`Permintaan Naik Role (${s.pendingReq})`, "adm:reqs"), btn("Log Aktivitas", "adm:logs")],
-    [btn("Provider On/Off", "adm:providers"), btn("Pengaturan", "adm:settings")],
-    [btn("Broadcast", "adm:broadcast"), btn("Export Data", "adm:export")],
-    [btn("Cek Update GitHub", "adm:update"), btn("Menu User", "menu")],
-  ];
+  const rows = adminMenuRows();
   const rich = richDoc(richTitle("Menu Admin FIKMOTION"), richQuote("Hanya admin yang melihat menu ini."),
     richKv([["Pengguna", `${s.users.length} (diblokir ${s.banned})`], ["Akun ter-generate", `${s.accounts} (hari ini ${s.accountsToday})`],
       ["Keberhasilan", `${s.rate}% (${s.genOk.length}/${s.gen.length} permintaan)`], ["Permintaan naik role menunggu", String(s.pendingReq)],
@@ -1598,7 +1647,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
-  START_ANIMATION_FRAMES, START_ANIMATION_DELAY_MS, dashboardFrame, dateLabelWIB, startAnimationFrame, showStartAnimation, GUIDE, FAQ, _setTgForTest,
+  START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, DASHBOARD_BANNER_URL, dashboardFrame, dashboardCaption, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };
