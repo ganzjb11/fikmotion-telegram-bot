@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.11.0-satpam-join-referral";
+const BOT_VERSION = "1.11.1-satpam-realtime";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1015,29 +1015,37 @@ const forceJoinList = () => {
     if (!out.some((x) => String(x.id) === String(item.id))) out.push({ ...item, source: "admin" });
   return out;
 };
-const fjPassCache = new Map(); // userId -> ts lolos (cek ulang tiap 60 dtk)
+// Hasil lolos TIDAK di-cache: user yang out channel/grup harus langsung
+// tertahan lagi pada /start, /menu, atau klik button berikutnya. Setiap
+// gerbang cek getChatMember real-time. Anti-spam cek cukup dengan
+// menggabungkan cek yang sedang berjalan untuk user yang sama
+// (in-flight dedupe), hasil akhirnya tidak disimpan.
+const fjInFlight = new Map(); // userId -> Promise cek yang sedang berjalan
 async function checkForceJoin(u) {
   const list = forceJoinList();
   if (!list.length || isAdmin(u.id)) return { ok: true, list, missing: [], errors: [] };
-  const cached = fjPassCache.get(u.id);
-  if (cached && Date.now() - cached < 60000) return { ok: true, list, missing: [], errors: [], cached: true };
-  const missing = [], errors = [];
-  for (const item of list) {
-    try {
-      const m = await tg("getChatMember", { chat_id: item.id, user_id: u.id });
-      const status = String(m?.status || "");
-      const joined = ["creator", "administrator", "member"].includes(status) ||
-        (status === "restricted" && m?.is_member);
-      if (!joined) missing.push(item);
-    } catch (e) {
-      // Bot bukan admin / chat tidak bisa dicek: jangan kunci user.
-      errors.push({ item, error: String(e?.message || e) });
-      console.error(`[satpam-join] gagal cek ${item.title} (${item.id}):`, e.message);
-    }
-  }
-  const ok = missing.length === 0;
-  if (ok) fjPassCache.set(u.id, Date.now()); else fjPassCache.delete(u.id);
-  return { ok, list, missing, errors };
+  const running = fjInFlight.get(u.id);
+  if (running) return running;
+  const task = (async () => {
+    const checks = await Promise.all(list.map(async (item) => {
+      try {
+        const m = await tg("getChatMember", { chat_id: item.id, user_id: u.id });
+        const status = String(m?.status || "");
+        const joined = ["creator", "administrator", "member"].includes(status) ||
+          (status === "restricted" && m?.is_member);
+        return { item, joined };
+      } catch (e) {
+        // Bot bukan admin / chat tidak bisa dicek: jangan kunci user.
+        console.error(`[satpam-join] gagal cek ${item.title} (${item.id}):`, e.message);
+        return { item, joined: true, error: String(e?.message || e) };
+      }
+    }));
+    const missing = checks.filter((c) => !c.joined).map((c) => c.item);
+    const errors = checks.filter((c) => c.error).map((c) => ({ item: c.item, error: c.error }));
+    return { ok: missing.length === 0, list, missing, errors };
+  })();
+  fjInFlight.set(u.id, task);
+  try { return await task; } finally { fjInFlight.delete(u.id); }
 }
 function forceJoinRows(result) {
   const rows = result.missing.map((item) => [urlBtn(`Join ${item.title}`, item.url, "success")]);
@@ -1539,8 +1547,9 @@ async function handleText(msg) {
       return sendDashboard(chatId, u);
     }
     if (cmd === "/admin") {
-      if (!isAdmin(u.id)) return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
-      return showAdmin(chatId, null, u);
+      if (isAdmin(u.id)) return showAdmin(chatId, null, u);
+      if (!(await gateForceJoin(chatId, null, u))) return;
+      return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
     }
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") return showId(chatId, null, u);
@@ -1660,7 +1669,6 @@ async function handleText(msg) {
       return replyEdit(`Satpam join <b>${esc(item.title)}</b> sudah ada di daftar.`, [backRow("adm:fj")]);
     db.settings.forceJoin = [...normalizeForceJoin(db.settings.forceJoin), item];
     save(); logAct(u, "admin:force-join-add", `${item.title} (${item.id})`);
-    fjPassCache.clear();
     return showAdminForceJoin(chatId, promptMsgId);
   }
   if (p.type === "adm_bonus") {
@@ -1773,7 +1781,6 @@ async function handleCallbackInner(cb, answer) {
   if (u.banned && !isAdmin(u.id)) return answer("Akun kamu diblokir admin.");
   if (data.startsWith("adm") && !isAdmin(u.id)) return answer(); // diam: user tidak tahu menu admin
   if (data === "fj:check") {
-    fjPassCache.delete(u.id);
     const result = await checkForceJoin(u);
     if (!result.ok) { await answer("Belum join semua. Join dulu ya."); return showForceJoin(chatId, msgId, u, result); }
     await answer("Sudah join. Selamat memakai FIKMOTION.");
@@ -2157,7 +2164,7 @@ async function handleCallbackInner(cb, answer) {
     const id = decodeURIComponent(data.slice(11));
     const before = normalizeForceJoin(db.settings.forceJoin).length;
     db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin).filter((x) => String(x.id) !== id);
-    if (db.settings.forceJoin.length !== before) { save(); logAct(u, "admin:force-join-del", id); fjPassCache.clear(); }
+    if (db.settings.forceJoin.length !== before) { save(); logAct(u, "admin:force-join-del", id); }
     await answer("Satpam join dihapus.");
     return showAdminForceJoin(chatId, msgId);
   }

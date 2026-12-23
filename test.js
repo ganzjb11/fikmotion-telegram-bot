@@ -791,6 +791,23 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(html.includes('"Generate"'), "sudah join lolos ke menu utama");
     assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
       b.rich_message.html.includes("Pengguna Bergabung")), "lolos satpam log rich ke log channel");
+    // Out channel setelah lolos: langsung tertahan lagi (tidak ada cache lolos).
+    memberStatus = "left";
+    calls.length = 0;
+    await bot.handleText({ from: fSatpam, chat: { id: fSatpam.id }, text: "/start" });
+    assert.ok(JSON.stringify(calls).includes("Satpam Join"), "out channel lalu /start tertahan satpam lagi");
+    assert.ok(!JSON.stringify(calls).includes("Menu Almost Ready"), "out channel tidak dapat animasi/menu");
+    calls.length = 0;
+    await clickAs("gen", fSatpam);
+    assert.ok(JSON.stringify(calls).includes("Satpam Join"), "out channel klik Generate tertahan");
+    calls.length = 0;
+    await clickAs("act", fSatpam);
+    assert.ok(JSON.stringify(calls).includes("Satpam Join"), "out channel klik Magic Link tertahan");
+    // Join lagi -> lolos lagi real-time.
+    memberStatus = "member";
+    calls.length = 0;
+    await clickAs("fj:check", fSatpam);
+    assert.ok(JSON.stringify(calls).includes('"Generate"'), "join lagi lolos lagi");
     // Admin bypass walau belum join.
     memberStatus = "left";
     calls.length = 0;
