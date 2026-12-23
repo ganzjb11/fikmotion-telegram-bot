@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.10.0-channel-log-update-confirm";
+const BOT_VERSION = "1.11.0-satpam-join-referral";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -31,6 +31,9 @@ const cfg = {
   // Opsional: username bot tanpa @. Kosong = diambil otomatis dari getMe
   // saat bot start. Dipakai button "Generate Sekarang" di log channel.
   botUsername: String(fileCfg.BOT_USERNAME || "").trim().replace(/^@/, ""),
+  // Satpam join default dari config: array {id,url,title}. Admin juga
+  // bisa tambah/hapus dari menu admin (tersimpan di data.json).
+  forceJoin: normalizeForceJoin(fileCfg.FORCE_JOIN),
   serviceKey: cleanSecret(fileCfg.DSMOTION_API_KEY || fileCfg.dsmotionApiKey),
   serviceBaseUrl: String(fileCfg.DSMOTION_BASE_URL || "https://am.dapjisync.my.id").replace(/\/$/, ""),
   webUrl: fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id",
@@ -39,6 +42,27 @@ const cfg = {
   githubToken: cleanSecret(fileCfg.GITHUB_TOKEN),
   autoUpdate: fileCfg.AUTO_UPDATE !== false && String(fileCfg.AUTO_UPDATE).toLowerCase() !== "false",
 };
+// Normalisasi daftar satpam join: terima array objek {id,url,title}
+// atau string "id | url | judul". ID boleh -1001234567890 atau @username.
+function normalizeForceJoin(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list) {
+    let id = "", url = "", title = "";
+    if (typeof raw === "string") {
+      const parts = raw.split("|").map((x) => x.trim());
+      [id, url, title] = [parts[0] || "", parts[1] || "", parts.slice(2).join(" | ")];
+    } else if (raw && typeof raw === "object") {
+      id = String(raw.id ?? raw.chatId ?? raw.chat_id ?? "").trim();
+      url = String(raw.url ?? raw.link ?? "").trim();
+      title = String(raw.title ?? raw.name ?? "").trim();
+    }
+    if (!id || !/^https:\/\/t\.me\/[A-Za-z0-9_+\/-]+$/.test(url)) continue;
+    if (!title) title = url.replace("https://t.me/", "@");
+    if (!out.some((x) => String(x.id) === id)) out.push({ id, url, title });
+  }
+  return out;
+}
 const PROVIDERS = ["akunlama", "generator", "emailnator", "inboxkitten", "tmailcloud", "emailqu", "random"];
 const ROLE_QUOTA = { owner: -1, admin: -1, partner: 1500, reseller: 500, user: 10 };
 const ROLE_LABEL = { owner: "Owner", admin: "Admin", partner: "Partner", reseller: "Reseller", user: "User" };
@@ -46,9 +70,11 @@ const MAX_BULK = 5;
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true }, requests: [] };
+let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [] }, requests: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
+db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
+db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
@@ -342,6 +368,7 @@ function getUser(from) {
       id: from.id, name: [from.first_name, from.last_name].filter(Boolean).join(" "),
       username: from.username || "", role: isAdmin(from.id) ? "admin" : "user",
       banned: false, bonus: 0, usedToday: 0, quotaDate: todayWIB(), totalUsed: 0,
+      refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
       lastGenerateAt: 0, history: [], createdAt: Date.now(), lastSeen: Date.now(),
     };
     save();
@@ -351,17 +378,21 @@ function getUser(from) {
     logChannelBg(userEventLog("Pengguna Baru", db.users[id]));
   }
   const u = db.users[id];
+  u.refPoints = u.refPoints || 0; u.refCount = u.refCount || 0;
+  u.referredBy = u.referredBy ?? null; u.refBonus = u.refBonus || 0; u.refBonusDate = u.refBonusDate || "";
   u.name = [from.first_name, from.last_name].filter(Boolean).join(" ") || u.name;
   u.username = from.username || u.username;
   u.lastSeen = Date.now();
   if (isAdmin(from.id)) u.role = "admin";
   if (u.quotaDate !== todayWIB()) { u.quotaDate = todayWIB(); u.usedToday = 0; }
+  if (u.refBonusDate && u.refBonusDate !== todayWIB()) { u.refBonus = 0; u.refBonusDate = ""; }
   return u;
 }
 function quotaOf(u) {
   const base = ROLE_QUOTA[u.role] ?? 10;
   if (base < 0) return { unlimited: true, daily: -1, used: u.usedToday, remaining: -1 };
-  const daily = base + (u.bonus || 0);
+  const refBonusToday = (!u.refBonusDate || u.refBonusDate === todayWIB()) ? (u.refBonus || 0) : 0;
+  const daily = base + (u.bonus || 0) + refBonusToday;
   return { unlimited: false, daily, used: u.usedToday, remaining: Math.max(0, daily - u.usedToday) };
 }
 function logAct(u, action, detail, ok = true, extra = {}) {
@@ -969,6 +1000,166 @@ async function showInboxDetail(chatId, msgId, u, idx) {
   return editRich(chatId, msgId, rich, text, rows);
 }
 
+
+// ---------- satpam join (force join) ----------
+// User wajib join channel/group yang ditentukan sebelum pakai bot.
+// Daftar gabungan: default config.js FORCE_JOIN (tidak bisa dihapus dari
+// menu admin) + tambahan admin dari menu admin (data.json). Bot harus
+// admin di channel/group itu supaya bisa cek member. Bila cek gagal
+// (bot bukan admin/chat tidak ketemu), item itu dilewati dengan catatan
+// supaya user tidak terkunci selamanya. Admin bypass satpam.
+const forceJoinList = () => {
+  const out = [];
+  for (const item of normalizeForceJoin(cfg.forceJoin)) out.push({ ...item, source: "config" });
+  for (const item of normalizeForceJoin(db.settings.forceJoin))
+    if (!out.some((x) => String(x.id) === String(item.id))) out.push({ ...item, source: "admin" });
+  return out;
+};
+const fjPassCache = new Map(); // userId -> ts lolos (cek ulang tiap 60 dtk)
+async function checkForceJoin(u) {
+  const list = forceJoinList();
+  if (!list.length || isAdmin(u.id)) return { ok: true, list, missing: [], errors: [] };
+  const cached = fjPassCache.get(u.id);
+  if (cached && Date.now() - cached < 60000) return { ok: true, list, missing: [], errors: [], cached: true };
+  const missing = [], errors = [];
+  for (const item of list) {
+    try {
+      const m = await tg("getChatMember", { chat_id: item.id, user_id: u.id });
+      const status = String(m?.status || "");
+      const joined = ["creator", "administrator", "member"].includes(status) ||
+        (status === "restricted" && m?.is_member);
+      if (!joined) missing.push(item);
+    } catch (e) {
+      // Bot bukan admin / chat tidak bisa dicek: jangan kunci user.
+      errors.push({ item, error: String(e?.message || e) });
+      console.error(`[satpam-join] gagal cek ${item.title} (${item.id}):`, e.message);
+    }
+  }
+  const ok = missing.length === 0;
+  if (ok) fjPassCache.set(u.id, Date.now()); else fjPassCache.delete(u.id);
+  return { ok, list, missing, errors };
+}
+function forceJoinRows(result) {
+  const rows = result.missing.map((item) => [urlBtn(`Join ${item.title}`, item.url, "success")]);
+  rows.push([btn("Sudah Join / Cek Lagi", "fj:check", "success")]);
+  return rows;
+}
+async function showForceJoin(chatId, msgId, u, result) {
+  u.fjBlocked = true; save();
+  const rowsTable = result.list.map((item) => [item.title,
+    result.missing.some((x) => String(x.id) === String(item.id)) ? "Belum join" : "Sudah join"]);
+  const note = result.errors.length
+    ? "Sebagian channel/group tidak bisa dicek bot (bot mungkin belum jadi admin di sana). Bila kamu sudah join semua tapi tetap tertahan, hubungi admin."
+    : "Join semua channel/group di bawah, lalu tekan Sudah Join / Cek Lagi.";
+  const rich = richDoc(richTitle("Satpam Join"),
+    richQuote("Sebelum memakai FIKMOTION, kamu wajib join channel/group berikut dulu."),
+    richTable(["Channel / Group", "Status"], rowsTable, "Wajib join"),
+    richP(note), richFooter(nowWIB(Date.now())));
+  const text = `<b>Satpam Join</b>\n<blockquote>Sebelum memakai FIKMOTION, kamu wajib join channel/group berikut dulu.</blockquote>\n` +
+    result.list.map((item) => `- ${esc(item.title)}: <b>${result.missing.some((x) => String(x.id) === String(item.id)) ? "Belum join" : "Sudah join"}</b>`).join("\n") +
+    `\n\n${esc(note)}`;
+  return msgId ? editRich(chatId, msgId, rich, text, forceJoinRows(result))
+    : sendRich(chatId, rich, text, forceJoinRows(result));
+}
+// Gerbang satpam: true = boleh lanjut, false = tertahan (layar satpam
+// sudah ditampilkan). User yang tadinya tertahan lalu lolos dicatat ke
+// log channel sebagai pengguna bergabung.
+async function gateForceJoin(chatId, msgId, u) {
+  const result = await checkForceJoin(u);
+  if (!result.ok) { await showForceJoin(chatId, msgId, u, result); return false; }
+  if (u.fjBlocked) {
+    u.fjBlocked = false; save();
+    logChannelBg(userEventLog("Pengguna Bergabung", u, [["Status", "Lolos satpam join"]]));
+  }
+  return true;
+}
+
+// ---------- referral ----------
+// Link: https://t.me/<bot>?start=ref_<id>. User baru yang pertama kali
+// start lewat referral memberi pengundang 1 poin (sekali per user baru,
+// tidak bisa diri sendiri, user lama tidak dihitung). Poin ditukar bonus
+// limit hari ini sesuai paket.
+const REF_PACKAGES = [
+  { limit: 1, points: 5 }, { limit: 3, points: 10 },
+  { limit: 5, points: 12 }, { limit: 10, points: 15 },
+];
+const referralLink = (u) => botUsername ? `https://t.me/${botUsername}?start=ref_${u.id}` : "";
+function processReferral(newUser, payload) {
+  const m = /^ref_(\d+)$/.exec(String(payload || "").trim());
+  if (!m) return false;
+  const inviterId = Number(m[1]);
+  if (!inviterId || inviterId === Number(newUser.id) || newUser.referredBy) return false;
+  const inviter = db.users[String(inviterId)];
+  if (!inviter) return false;
+  newUser.referredBy = inviterId;
+  inviter.refPoints = (inviter.refPoints || 0) + 1;
+  inviter.refCount = (inviter.refCount || 0) + 1;
+  save();
+  logAct(inviter, "referral", `mengundang ${newUser.id}`, true);
+  logChannelBg(userEventLog("Referral Baru", inviter,
+    [["Diundang", newUser.name], ["Poin sekarang", String(inviter.refPoints)]]));
+  sendRich(inviter.id,
+    richDoc(richTitle("Referral Baru"), richQuote(`${newUser.name} bergabung lewat link referral kamu. Kamu dapat 1 poin.`),
+      richKv([["Jumlah diundang", String(inviter.refCount)], ["Poin sekarang", String(inviter.refPoints)]])),
+    `<b>Referral Baru</b>\n${esc(newUser.name)} bergabung lewat link referral kamu. Kamu dapat <b>1 poin</b>.\nPoin sekarang: <b>${inviter.refPoints}</b>`,
+    [[btn("Menu Referral", "referral", "success")], backRow()]).catch(() => {});
+  return true;
+}
+async function showReferral(chatId, msgId, u) {
+  if (!botUsername) await ensureBotUsername();
+  const link = referralLink(u);
+  const rows = [];
+  if (link) rows.push([copyBtn("Salin Link Referral", link),
+    urlBtn("Bagikan Link", `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent("Generate Alight Motion Premium gratis di FIKMOTION")}`)]);
+  for (let i = 0; i < REF_PACKAGES.length; i += 2)
+    rows.push(REF_PACKAGES.slice(i, i + 2).map((pkg, j) =>
+      btn(`Tukar ${pkg.limit} Limit (${pkg.points} Poin)`, `ref:buy:${i + j}`, "success")));
+  rows.push(backRow("features"));
+  const rich = richDoc(richTitle("Referral FIKMOTION"),
+    richQuote("Undang teman bergabung lewat link kamu. Setiap pengguna baru yang bergabung memberi kamu 1 poin."),
+    richKv([["Jumlah diundang", String(u.refCount || 0)], ["Poin kamu", String(u.refPoints || 0)],
+      ["Bonus limit hari ini", String((!u.refBonusDate || u.refBonusDate === todayWIB()) ? (u.refBonus || 0) : 0)]]),
+    link ? `<p>Link referral kamu: <code>${esc(link)}</code></p>` : richP("Link referral belum tersedia, coba lagi sebentar."),
+    richTable(["Paket", "Harga poin"], REF_PACKAGES.map((pkg) => [`${pkg.limit} limit`, `${pkg.points} poin`]), "Tukar poin jadi limit"),
+    richP("Bonus limit dari tukar poin berlaku hari ini dan reset 00.00 WIB."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Referral FIKMOTION</b>\n<blockquote>Undang teman bergabung lewat link kamu. Setiap pengguna baru memberi kamu 1 poin.</blockquote>\n` +
+    `Jumlah diundang: <b>${u.refCount || 0}</b>\nPoin kamu: <b>${u.refPoints || 0}</b>\n` +
+    (link ? `Link referral: <code>${esc(link)}</code>\n` : "") +
+    `\nPaket tukar:\n` + REF_PACKAGES.map((pkg) => `- ${pkg.limit} limit = ${pkg.points} poin`).join("\n");
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function buyReferralPackage(chatId, msgId, u, idx) {
+  const pkg = REF_PACKAGES[idx];
+  if (!pkg) return showReferral(chatId, msgId, u);
+  if ((u.refPoints || 0) < pkg.points) {
+    const kurang = pkg.points - (u.refPoints || 0);
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Poin Kurang"), richQuote(`Paket ${pkg.limit} limit butuh ${pkg.points} poin. Poin kamu ${u.refPoints || 0}, kurang ${kurang} poin lagi.`),
+        richKv([["Poin kamu", String(u.refPoints || 0)], ["Harga paket", `${pkg.points} poin`], ["Kurang", `${kurang} poin`]])),
+      `<b>Poin Kurang</b>\nPaket ${pkg.limit} limit butuh ${pkg.points} poin. Poin kamu <b>${u.refPoints || 0}</b>, kurang <b>${kurang}</b> poin lagi. Undang teman lagi lewat menu Referral.`,
+      [[btn("Menu Referral", "referral", "success")], backRow("features")]);
+  }
+  u.refPoints -= pkg.points;
+  const bonusToday = (!u.refBonusDate || u.refBonusDate === todayWIB()) ? (u.refBonus || 0) : 0;
+  u.refBonus = bonusToday + pkg.limit;
+  u.refBonusDate = todayWIB();
+  save();
+  logAct(u, "referral:tukar", `${pkg.points} poin menjadi ${pkg.limit} limit`, true);
+  logChannelBg(userEventLog("Tukar Poin Referral", u,
+    [["Paket", `${pkg.limit} limit`], ["Poin dipakai", String(pkg.points)], ["Poin tersisa", String(u.refPoints)]]));
+  const q = quotaOf(u);
+  return editRich(chatId, msgId,
+    richDoc(richTitle("Tukar Poin Berhasil"),
+      richQuote(`Bonus ${pkg.limit} limit hari ini sudah ditambahkan.`),
+      richKv([["Paket", `${pkg.limit} limit`], ["Poin dipakai", String(pkg.points)],
+        ["Poin tersisa", String(u.refPoints)], ["Bonus limit hari ini", String(u.refBonus)],
+        ["Sisa limit hari ini", q.unlimited ? "Tanpa batas" : String(q.remaining)]]),
+      richFooter(nowWIB(Date.now()))),
+    `<b>Tukar Poin Berhasil</b>\nBonus <b>${pkg.limit} limit</b> hari ini ditambahkan.\nPoin tersisa: <b>${u.refPoints}</b>\nSisa limit hari ini: <b>${q.unlimited ? "Tanpa batas" : q.remaining}</b>`,
+    [[btn("Generate Sekarang", "gen", "success")], [btn("Menu Referral", "referral")], backRow()]);
+}
+
 // ---------- tampilan ----------
 const backRow = (to = "menu") => [btn("Kembali", to)];
 function header(u) {
@@ -983,9 +1174,10 @@ function userMenuRows(u) {
   // Menu utama bersih: Generate, Magic Link, Fitur, plus Channel Log bila
   // LOG_CHANNEL_URL diisi. Fitur lain ada di submenu Fitur. Admin dapat
   // button tambahan Menu Admin.
+  // Layout: baris 1 Generate | Magic Link, baris 2 Fitur blok panjang,
+  // baris 3 Channel Log blok panjang (bila URL diisi).
   const rows = [
-    [btn("Generate", "gen", "success")],
-    [btn("Magic Link", "act")],
+    [btn("Generate", "gen", "success"), btn("Magic Link", "act")],
     [btn("Fitur", "features")],
   ];
   const logRow = channelLogRow();
@@ -998,8 +1190,9 @@ function featureMenuRows(u) {
     [btn("Cek Status Premium", "check"), btn("Profil & Limit", "profile")],
     [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
     [btn("Status Server", "status"), btn("Cek ID Saya", "myid")],
-    [btn("Panduan", "guide"), btn("FAQ", "faq")],
-    [btn("Naik Role", "upgrade", "success"), urlBtn("Web FIKMOTION", cfg.webUrl)],
+    [btn("Referral", "referral", "success"), btn("Panduan", "guide")],
+    [btn("FAQ", "faq"), btn("Naik Role", "upgrade", "success")],
+    [urlBtn("Web FIKMOTION", cfg.webUrl)],
     [btn("Menu Utama", "menu")],
   ];
 }
@@ -1013,6 +1206,7 @@ async function showFeatures(chatId, msgId, u) {
       ["Inbox", "Baca inbox akun terakhir langsung di bot"],
       ["Status Server", "Server normal + up time"],
       ["Cek ID Saya", "ID bisa diketuk untuk menyalin"],
+      ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
       ["Panduan", "Cara pakai lengkap"],
       ["FAQ", "Pertanyaan yang sering ditanya"],
       ["Naik Role", "Minta limit lebih besar"],
@@ -1046,7 +1240,7 @@ function adminMenuRows() {
     [btn("Kelola Pengguna", "adm:users"), btn(`Permintaan Naik Role (${s.pendingReq})`, "adm:reqs")],
     [btn("Log Aktivitas", "adm:logs")],
     [btn("Provider On/Off", "adm:providers"), btn("Pengaturan", "adm:settings")],
-    [btn("Broadcast", "adm:broadcast")],
+    [btn("Broadcast", "adm:broadcast"), btn("Satpam Join", "adm:fj")],
     [btn("Export Data", "adm:export"), btn("Cek Update GitHub", "adm:update", "success")],
     [btn("Menu User", "menu", "danger")],
   ];
@@ -1327,6 +1521,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
 }
 
 async function handleText(msg) {
+  const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
   const chatId = msg.chat.id;
   const text = (msg.text || "").trim();
@@ -1337,6 +1532,9 @@ async function handleText(msg) {
     if (cmd === "/start" || cmd === "/menu") {
       if (!db.settings.registrationOpen && !isAdmin(u.id) && u.totalUsed === 0 && u.history.length === 0)
         return send(chatId, `Pendaftaran pengguna baru sedang ditutup admin.`);
+      // Referral hanya untuk user baru pada /start pertamanya.
+      if (cmd === "/start" && isNewUser) processReferral(u, text.split(/\s+/)[1] || "");
+      if (!(await gateForceJoin(chatId, null, u))) return;
       if (cmd === "/start") return showStartAnimation(chatId, u);
       return sendDashboard(chatId, u);
     }
@@ -1344,10 +1542,13 @@ async function handleText(msg) {
       if (!isAdmin(u.id)) return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
       return showAdmin(chatId, null, u);
     }
+    if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") return showId(chatId, null, u);
+    if (cmd === "/referral") return showReferral(chatId, null, u);
     if (cmd === "/bantuan" || cmd === "/help") return send(chatId, GUIDE, [backRow()]);
     return showMenu(chatId, null, u);
   }
+  if (!isAdmin(u.id) && !(await gateForceJoin(chatId, null, u))) return;
   const p = pending.get(u.id);
   if (!p) return showMenu(chatId, null, u);
   pending.delete(u.id);
@@ -1446,6 +1647,22 @@ async function handleText(msg) {
     if (!found.length) return replyEdit(`Tidak ditemukan.`, [backRow("adm:users")]);
     return replyEdit(`<b>Hasil Pencarian</b>`, [...found.map((x) => [btn(`${x.name} (${ROLE_LABEL[x.role]})`, `adm:user:${x.id}`)]), backRow("adm:users")]);
   }
+  if (p.type === "adm_fj_add") {
+    const parts = text.split("|").map((x) => x.trim());
+    const [idRaw, urlRaw] = [parts[0] || "", parts[1] || ""];
+    const titleRaw = parts.slice(2).join(" | ");
+    const parsed = normalizeForceJoin([{ id: idRaw, url: urlRaw, title: titleRaw }]);
+    if (!parsed.length)
+      return replyEdit(`Format tidak valid. Kirim seperti ini:\n<code>-1001234567890 | https://t.me/namachannel | Nama Channel</code>\nID boleh juga @username. Bot harus jadi admin di channel/group itu.`,
+        [[btn("Coba Lagi", "adm:fj:add")], backRow("adm:fj")]);
+    const item = parsed[0];
+    if (forceJoinList().some((x) => String(x.id) === String(item.id)))
+      return replyEdit(`Satpam join <b>${esc(item.title)}</b> sudah ada di daftar.`, [backRow("adm:fj")]);
+    db.settings.forceJoin = [...normalizeForceJoin(db.settings.forceJoin), item];
+    save(); logAct(u, "admin:force-join-add", `${item.title} (${item.id})`);
+    fjPassCache.clear();
+    return showAdminForceJoin(chatId, promptMsgId);
+  }
   if (p.type === "adm_bonus") {
     const t = db.users[String(p.target)]; if (!t) return replyEdit(`Pengguna tidak ditemukan.`, [backRow("adm")]);
     t.bonus = Math.max(0, parseInt(text) || 0); save(); logAct(u, "admin:bonus", `${t.id} = ${t.bonus}`);
@@ -1503,6 +1720,28 @@ async function showAdminUser(chatId, msgId, t) {
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 
+async function showAdminForceJoin(chatId, msgId) {
+  const list = forceJoinList();
+  const rows = [[btn("Tambah Satpam Join", "adm:fj:add", "success")]];
+  for (const item of list)
+    if (item.source === "admin")
+      rows.push([btn(`Hapus: ${item.title}`, `adm:fj:del:${encodeURIComponent(String(item.id))}`)]);
+  rows.push(backRow("adm"));
+  const table = list.length
+    ? richTable(["Channel / Group", "ID", "Sumber"],
+        list.map((x) => [x.title, String(x.id), x.source === "config" ? "Config (tidak bisa dihapus di sini)" : "Menu admin"]),
+        "Daftar satpam join")
+    : richP("Belum ada satpam join. Tambahkan dari tombol di bawah atau lewat FORCE_JOIN di config.js.");
+  const rich = richDoc(richTitle("Satpam Join"),
+    richQuote("User wajib join channel/group ini sebelum bisa memakai bot. Bot harus jadi admin di channel/group tersebut supaya bisa mengecek member."),
+    table, richFooter(nowWIB(Date.now())));
+  const text = `<b>Satpam Join</b>
+<blockquote>User wajib join channel/group ini sebelum bisa memakai bot. Bot harus jadi admin di sana.</blockquote>
+` +
+    (list.length ? list.map((x) => `- ${esc(x.title)} (${esc(String(x.id))}) [${x.source === "config" ? "config" : "menu admin"}]`).join("\n")
+      : "Belum ada satpam join.");
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
 async function showAdminProviders(chatId, msgId) {
   const rows = PROVIDERS.map((x) => [btn(`${x}: ${db.settings.providers[x] === false ? "OFF" : "ON"}`, `adm:prov:${x}`)]);
   return editRich(chatId, msgId,
@@ -1533,10 +1772,24 @@ async function handleCallbackInner(cb, answer) {
   const data = cb.data || "";
   if (u.banned && !isAdmin(u.id)) return answer("Akun kamu diblokir admin.");
   if (data.startsWith("adm") && !isAdmin(u.id)) return answer(); // diam: user tidak tahu menu admin
+  if (data === "fj:check") {
+    fjPassCache.delete(u.id);
+    const result = await checkForceJoin(u);
+    if (!result.ok) { await answer("Belum join semua. Join dulu ya."); return showForceJoin(chatId, msgId, u, result); }
+    await answer("Sudah join. Selamat memakai FIKMOTION.");
+    if (u.fjBlocked) {
+      u.fjBlocked = false; save();
+      logChannelBg(userEventLog("Pengguna Bergabung", u, [["Status", "Lolos satpam join"]]));
+    }
+    return showMenu(chatId, msgId, u);
+  }
+  if (!isAdmin(u.id) && !(await gateForceJoin(chatId, msgId, u))) { await answer("Join dulu ya."); return; }
 
   if (data === "menu") { await answer(); return showMenu(chatId, msgId, u); }
   if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
   if (data === "myid") { await answer(); return showId(chatId, msgId, u); }
+  if (data === "referral") { await answer(); return showReferral(chatId, msgId, u); }
+  if (data.startsWith("ref:buy:")) { await answer(); return buyReferralPackage(chatId, msgId, u, parseInt(data.slice(8)) || 0); }
   if (data === "inboxmenu") {
     await answer("Membuka inbox...");
     if (!u.history.length) return editRich(chatId, msgId,
@@ -1583,7 +1836,8 @@ async function handleCallbackInner(cb, answer) {
       richDoc(richTitle("Limit dan Profil"), `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p><p>ID Telegram: <code>${u.id}</code></p>`,
         richKv([["Nama", u.name], ["Username", u.username ? "@" + u.username : "-"], ["ID Telegram", String(u.id)], ["Role", ROLE_LABEL[u.role]],
         ["Limit harian", q.unlimited ? "Tanpa batas" : String(q.daily)], ["Terpakai hari ini", String(q.used)],
-        ["Sisa", q.unlimited ? "Tanpa batas" : String(q.remaining)], ["Total generate", String(u.totalUsed)], ["Bergabung", nowWIB(u.createdAt)]])),
+        ["Sisa", q.unlimited ? "Tanpa batas" : String(q.remaining)], ["Total generate", String(u.totalUsed)],
+        ["Poin referral", String(u.refPoints || 0)], ["Jumlah diundang", String(u.refCount || 0)], ["Bergabung", nowWIB(u.createdAt)]])),
       `<b>Limit dan Profil</b>\nNama: <b>${esc(u.name)}</b>\nID: <code>${u.id}</code>\nRole: <b>${ROLE_LABEL[u.role]}</b>\nLimit harian: <b>${q.unlimited ? "Tanpa batas" : q.daily}</b>\nTerpakai hari ini: <b>${q.used}</b>\nSisa: <b>${q.unlimited ? "Tanpa batas" : q.remaining}</b>\nTotal generate: <b>${u.totalUsed}</b>\nBergabung: ${nowWIB(u.createdAt)}`,
       [[copyBtn("Salin ID", String(u.id)), ...(u.username ? [copyBtn("Salin Username", "@" + u.username)] : [])],
        [btn("Minta Naik Role", "upgrade")], backRow("features")]);
@@ -1891,6 +2145,22 @@ async function handleCallbackInner(cb, answer) {
         richDetails("Log mentah", richCode(db.logs.slice(-15).reverse().map((l) => `${nowWIB(l.ts)} | ${l.ok ? "OK" : "GAGAL"} | ${l.name} | ${l.action} | ${l.detail}`).join("\n") || "Belum ada log."))),
       `<b>Log Aktivitas Terakhir</b>\n\n${list}`, [[btn("Export Log (.csv)", "adm:export:logs")], backRow("adm")]);
   }
+  if (data === "adm:fj") { await answer(); return showAdminForceJoin(chatId, msgId); }
+  if (data === "adm:fj:add") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Tambah Satpam Join"),
+      richP("Kirim satu baris dengan format: ID | link join | nama. Contoh di bawah. Bot harus jadi admin di channel/group itu supaya bisa mengecek member."),
+      richCode("-1001234567890 | https://t.me/namachannel | Nama Channel")),
+    `<b>Tambah Satpam Join</b>\nKirim satu baris format:\n<code>-1001234567890 | https://t.me/namachannel | Nama Channel</code>\nID boleh juga @username. Bot harus jadi admin di channel/group itu.`,
+    [[btn("Batal", "adm:fj")]]);
+    pending.set(u.id, { type: "adm_fj_add", msgId: m?.message_id || msgId }); return m; }
+  if (data.startsWith("adm:fj:del:")) {
+    const id = decodeURIComponent(data.slice(11));
+    const before = normalizeForceJoin(db.settings.forceJoin).length;
+    db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin).filter((x) => String(x.id) !== id);
+    if (db.settings.forceJoin.length !== before) { save(); logAct(u, "admin:force-join-del", id); fjPassCache.clear(); }
+    await answer("Satpam join dihapus.");
+    return showAdminForceJoin(chatId, msgId);
+  }
   if (data === "adm:providers") { await answer(); return showAdminProviders(chatId, msgId); }
   if (data.startsWith("adm:prov:")) {
     const pr = data.slice(9);
@@ -1993,6 +2263,7 @@ async function main() {
     { command: "menu", description: "Menu utama" },
     { command: "bantuan", description: "Cara penggunaan" },
     { command: "id", description: "Lihat ID Telegram kamu" },
+    { command: "referral", description: "Link referral dan tukar poin" },
   ] }).catch(() => {});
   let offset = 0;
   for (;;) {
@@ -2021,6 +2292,8 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
   channelLogRow, validLogChannelUrl, generateNowRows, setBotUsername, ensureBotUsername,
+  normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
+  REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,

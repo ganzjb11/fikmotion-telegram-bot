@@ -401,7 +401,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
     const rowLens = bot.userMenuRows(user).map((r) => r.length);
-    assert.deepStrictEqual(rowLens, [1, 1, 1], "menu utama user hanya 3 button");
+    assert.deepStrictEqual(rowLens, [2, 1], "layout menu: Generate|Magic Link, Fitur blok panjang");
     assert.deepStrictEqual(bot.userMenuRows(user).flat().map((b) => b.text),
       ["Generate", "Magic Link", "Fitur"], "menu utama: Generate, Magic Link, Fitur");
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
@@ -429,8 +429,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(richCalls[0][1].rich_message.html.includes("<img"), "banner di rich dashboard");
     assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
     assert.deepStrictEqual(
-      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [1, 1, 1],
-      "dashboard user hanya 3 button");
+      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1],
+      "dashboard user layout Generate|Magic Link, Fitur full");
 
     // Gambar di rich ditolak: retry rich tanpa gambar (rich tidak hilang).
     const retryCalls = [];
@@ -659,7 +659,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await click("features");
     let html = JSON.stringify(calls);
     for (const label of ["Fitur FIKMOTION", "Cek Status Premium", "Profil & Limit", "Riwayat",
-      "Inbox", "Status Server", "Cek ID Saya", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
+      "Inbox", "Status Server", "Cek ID Saya", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
       assert.ok(html.includes(label), `submenu Fitur wajib ada ${label}`);
     assert.ok(calls.some(([m, b]) => m === "editMessageText" && b.rich_message), "submenu Fitur rich satu pesan");
     // Cek ID: <code> ketuk-salin + copy_text ID & username + mention klik.
@@ -741,6 +741,139 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     global.fetch = realFetch3; bot.cfg.serviceKey = ""; bot.cfg.logChannelId = ""; bot.cfg.logChannelUrl = "";
     bot._setTgForTest(null);
     delete bot.db.users["777001"]; delete bot.db.users["777002"];
+  }
+
+
+  // --- Satpam join, referral, layout menu utama ---
+  {
+    const calls = [];
+    let memberStatus = "left";
+    let memberError = null;
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getChatMember") {
+        if (memberError) throw new Error(memberError);
+        return { status: memberStatus };
+      }
+      return { message_id: 810 };
+    });
+    const clickAs = (data, f) => bot.handleCallback({ id: "cbj-" + data + "-" + f.id,
+      from: f, message: { chat: { id: f.id }, message_id: 810 }, data });
+    // Layout: Generate|Magic Link, Fitur full, Channel Log full.
+    bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
+    assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user" }).map((r) => r.map((b) => b.text)),
+      [["Generate", "Magic Link"], ["Fitur"], ["Channel Log"]], "layout menu utama sesuai permintaan");
+    bot.cfg.logChannelUrl = "";
+    // Satpam dari config: belum join tertahan rich, sudah join lolos.
+    bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
+    bot.cfg.logChannelId = "-100999888";
+    const fSatpam = { id: 888001, first_name: "Satpam Uji", username: "satpamuji" };
+    calls.length = 0;
+    await bot.handleText({ from: fSatpam, chat: { id: fSatpam.id }, text: "/menu" });
+    let html = JSON.stringify(calls);
+    assert.ok(html.includes("Satpam Join") && html.includes("Belum join"), "belum join tampil satpam rich");
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.rich_message.html.includes("Satpam Join")),
+      "satpam wajib rich message");
+    let btns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    assert.ok(btns.some((b) => b.text === "Join Channel Uji" && b.url === "https://t.me/chanuji"), "button join channel");
+    assert.ok(btns.some((b) => b.callback_data === "fj:check"), "button Sudah Join / Cek Lagi");
+    assert.ok(!btns.some((b) => b.callback_data === "gen"), "belum join tidak dapat menu");
+    // Klik Generate pun tertahan satpam.
+    calls.length = 0;
+    await clickAs("gen", fSatpam);
+    assert.ok(JSON.stringify(calls).includes("Satpam Join"), "callback user belum join tertahan");
+    // Sudah join -> Cek Lagi lolos ke menu + log bergabung ke channel.
+    memberStatus = "member";
+    calls.length = 0;
+    await clickAs("fj:check", fSatpam);
+    await new Promise((r) => setTimeout(r, 30));
+    html = JSON.stringify(calls);
+    assert.ok(html.includes('"Generate"'), "sudah join lolos ke menu utama");
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+      b.rich_message.html.includes("Pengguna Bergabung")), "lolos satpam log rich ke log channel");
+    // Admin bypass walau belum join.
+    memberStatus = "left";
+    calls.length = 0;
+    await clickAs("menu", { id: 111, first_name: "Admin" });
+    assert.ok(!JSON.stringify(calls).includes("Satpam Join"), "admin bypass satpam");
+    // Bot bukan admin di channel: user tidak terkunci selamanya.
+    memberError = "getChatMember: Bad Request: chat not found";
+    calls.length = 0;
+    await bot.handleText({ from: { id: 888002, first_name: "Lolos Uji" }, chat: { id: 888002 }, text: "/menu" });
+    assert.ok(JSON.stringify(calls).includes('"Generate"'), "cek gagal tidak mengunci user");
+    memberError = null;
+    // Admin tambah/hapus satpam dari menu admin; config tidak bisa dihapus.
+    const fAdmin = { id: 111, first_name: "Admin" };
+    calls.length = 0;
+    await clickAs("adm:fj", fAdmin);
+    html = JSON.stringify(calls);
+    assert.ok(html.includes("Channel Uji") && html.includes("Config"), "list satpam config tampil");
+    btns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    assert.ok(!btns.some((b) => String(b.callback_data || "").includes("adm:fj:del:-100111")),
+      "satpam config tidak ada button hapus");
+    await clickAs("adm:fj:add", fAdmin);
+    await bot.handleText({ from: fAdmin, chat: { id: 111 },
+      text: "-100222 | https://t.me/groupuji | Group Uji" });
+    assert.ok(bot.forceJoinList().some((x) => x.title === "Group Uji" && x.source === "admin"),
+      "admin bisa tambah satpam");
+    assert.ok(JSON.stringify(calls).includes("Group Uji"), "list satpam admin tampil");
+    await clickAs("adm:fj:del:-100222", fAdmin);
+    assert.ok(!bot.forceJoinList().some((x) => x.title === "Group Uji"), "admin bisa hapus satpam tambahannya");
+    bot.cfg.forceJoin = [];
+    bot.db.settings.forceJoin = [];
+
+    // Referral: user baru lewat link memberi 1 poin, anti dobel/diri/lama.
+    const fInviter = { id: 888010, first_name: "Pengundang", username: "pengundang" };
+    await bot.handleText({ from: fInviter, chat: { id: fInviter.id }, text: "/menu" });
+    const inviter = bot.db.users["888010"];
+    assert.strictEqual(inviter.refPoints || 0, 0);
+    calls.length = 0;
+    await bot.handleText({ from: { id: 888011, first_name: "Undangan", username: "undangan" },
+      chat: { id: 888011 }, text: "/start ref_888010" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(inviter.refPoints, 1, "user baru referral memberi 1 poin");
+    assert.strictEqual(inviter.refCount, 1, "jumlah diundang tercatat");
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+      b.rich_message.html.includes("Referral Baru")), "referral baru log rich ke channel");
+    await bot.handleText({ from: { id: 888011, first_name: "Undangan", username: "undangan" },
+      chat: { id: 888011 }, text: "/start ref_888010" });
+    assert.strictEqual(inviter.refPoints, 1, "referral dobel user lama tidak dihitung");
+    await bot.handleText({ from: { id: 888012, first_name: "Sendiri" },
+      chat: { id: 888012 }, text: "/start ref_888012" });
+    assert.strictEqual(bot.db.users["888012"].refPoints || 0, 0, "referral diri sendiri tidak dapat poin");
+    // Menu Referral rich: diundang, poin, link code salin, copy/share, paket.
+    calls.length = 0;
+    await clickAs("referral", fInviter);
+    html = JSON.stringify(calls);
+    for (const label of ["Referral FIKMOTION", "Jumlah diundang", "Poin kamu",
+      "https://t.me/fikmotionbot?start=ref_888010", "1 limit", "5 poin", "3 limit", "10 poin",
+      "5 limit", "12 poin", "10 limit", "15 poin"])
+      assert.ok(html.includes(label), `menu referral wajib ada ${label}`);
+    btns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    assert.ok(btns.some((b) => b.copy_text?.text === "https://t.me/fikmotionbot?start=ref_888010"),
+      "button salin link referral");
+    assert.ok(btns.some((b) => String(b.url || "").startsWith("https://t.me/share/url")), "button bagikan referral");
+    assert.strictEqual(btns.filter((b) => String(b.callback_data || "").startsWith("ref:buy:")).length, 4,
+      "empat paket tukar referral");
+    // Tukar paket: 12 poin -> 5 limit hari ini.
+    inviter.refPoints = 12; inviter.usedToday = 0; inviter.bonus = 0;
+    calls.length = 0;
+    await clickAs("ref:buy:2", fInviter);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(inviter.refPoints, 0, "poin berkurang setelah tukar");
+    assert.strictEqual(inviter.refBonus, 5, "bonus limit hari ini bertambah");
+    assert.strictEqual(bot.quotaOf(inviter).daily, 15, "limit harian termasuk bonus referral");
+    assert.ok(JSON.stringify(calls).includes("Tukar Poin Berhasil"), "tukar poin berhasil tampil");
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+      b.rich_message.html.includes("Tukar Poin Referral")), "tukar poin log ke channel");
+    // Poin kurang: pesan jelas, poin tidak berubah.
+    calls.length = 0;
+    await clickAs("ref:buy:0", fInviter);
+    assert.ok(JSON.stringify(calls).includes("Poin Kurang"), "poin kurang pesan jelas");
+    assert.strictEqual(inviter.refPoints, 0);
+    bot.cfg.logChannelId = "";
+    bot._setTgForTest(null);
+    for (const id of ["888001", "888002", "888010", "888011", "888012"]) delete bot.db.users[id];
   }
 
   // --- Admin Cek Update: cek tidak langsung update, klik Update Sekarang
@@ -828,10 +961,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(src.includes("DSMOTION_API_KEY"), "config DSMOTION_API_KEY wajib");
   assert.ok(!src.includes("FIKMOTION_API_KEY") && !src.includes("/api/v1/generate") && !src.includes("/api/v1/activate"), "tidak boleh lewat perantara lagi");
   assert.ok(src.includes("FIKMOTION PREMIUM"), "template 2 dark premium wajib");
-  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update", "adm:update:apply", "Update Sekarang", "Generate Sekarang", "Channel Log", "LOG_CHANNEL_URL"])
+  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update", "adm:update:apply", "Update Sekarang", "Generate Sekarang", "Channel Log", "LOG_CHANNEL_URL", "FORCE_JOIN", "Satpam Join", "Sudah Join / Cek Lagi", "Referral", "ref:buy:", "getChatMember"])
     assert.ok(src.includes(label), `auto-update ${label} wajib`);
   const cfgBody = fs.readFileSync(__dirname + "/config.js", "utf8");
-  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "LOG_CHANNEL_ID", "LOG_CHANNEL_URL", "BOT_USERNAME"])
+  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "LOG_CHANNEL_ID", "LOG_CHANNEL_URL", "BOT_USERNAME", "FORCE_JOIN"])
     assert.ok(cfgBody.includes(label), `config ${label} wajib`);
   for (const label of ["Buka Inbox di Bot", "Buka di Provider", "Salin Link Inbox", "Refresh Inbox",
       "Salin Kode", "Salin Link Aktivasi", "Kembali ke Inbox", "Kembali ke Hasil", "Kembali ke Riwayat"])
