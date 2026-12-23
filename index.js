@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.1.0-autoupdate-github";
+const BOT_VERSION = "1.2.0-start-animation";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -843,6 +843,55 @@ async function showMenu(chatId, msgId, u) {
   if (msgId) return editRich(chatId, msgId, rich, text, userMenuRows(u));
   return sendRich(chatId, rich, text, userMenuRows(u));
 }
+
+// Animasi /start: satu pesan yang di-edit bertahap, bukan banyak pesan.
+// Jeda 450ms antar edit menjaga total sekitar 2 detik dan aman dari rate limit.
+const START_ANIMATION_DELAY_MS = 450;
+const progressBar = (percent) => {
+  const filled = Math.round((percent / 100) * 10);
+  return `${"█".repeat(filled)}${"░".repeat(10 - filled)} ${percent}%`;
+};
+const START_ANIMATION_FRAMES = [
+  { title: "Memuat Dashboard", percent: 20, note: "Menyiapkan tampilan premium untuk kamu." },
+  { title: "Memuat Dashboard", percent: 55, note: "Menghubungkan menu dan limit akun." },
+  { title: "Menu Almost Ready", percent: 85, note: "Sedikit lagi, dashboard hampir siap." },
+  { title: "Menu Ready", percent: 100, note: "Dashboard siap digunakan." },
+];
+function startAnimationFrame(frame) {
+  const bar = progressBar(frame.percent);
+  return {
+    rich: richDoc(richTitle(frame.title), richQuote(frame.note),
+      richKv([["Status", frame.title], ["Progress", bar]]), richFooter("FIKMOTION PREMIUM")),
+    text: `<b>FIKMOTION PREMIUM</b>\n<blockquote>${esc(frame.note)}</blockquote>\n<b>${esc(frame.title)}</b>\n<code>${esc(bar)}</code>`,
+  };
+}
+async function showStartAnimation(chatId, u, opts = {}) {
+  const sleepFn = opts.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const delayMs = opts.delayMs ?? START_ANIMATION_DELAY_MS;
+  const sendRichFn = opts.sendRichFn || sendRich;
+  const editRichFn = opts.editRichFn || editRich;
+  const finalFn = opts.finalFn || (isAdmin(u.id) ? showAdmin : showMenu);
+  let msgId = null;
+  try {
+    const first = startAnimationFrame(START_ANIMATION_FRAMES[0]);
+    const sent = await sendRichFn(chatId, first.rich, first.text);
+    msgId = sent?.message_id || null;
+    if (!msgId) throw new Error("start animation message missing");
+    for (const frame of START_ANIMATION_FRAMES.slice(1)) {
+      await sleepFn(delayMs);
+      const view = startAnimationFrame(frame);
+      const edited = await editRichFn(chatId, msgId, view.rich, view.text);
+      if (!edited) throw new Error("start animation edit failed");
+    }
+    await sleepFn(delayMs);
+    return await finalFn(chatId, msgId, u);
+  } catch {
+    // Bila animasi/edit gagal, langsung tampilkan menu akhir.
+    try { return await finalFn(chatId, msgId, u); }
+    catch { return finalFn(chatId, null, u); }
+  }
+}
+
 const GUIDE = `<b>Cara Penggunaan</b>
 
 <b>1. Generate Akun Premium</b>
@@ -956,6 +1005,7 @@ async function handleText(msg) {
     if (cmd === "/start" || cmd === "/menu") {
       if (!db.settings.registrationOpen && !isAdmin(u.id) && u.totalUsed === 0 && u.history.length === 0)
         return send(chatId, `Pendaftaran pengguna baru sedang ditutup admin.`);
+      if (cmd === "/start") return showStartAnimation(chatId, u);
       return showMenu(chatId, null, u);
     }
     if (cmd === "/admin") {
@@ -1515,7 +1565,8 @@ if (require.main === module) main();
 module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, userMenuRows, cfg,
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage,
-  sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, GUIDE, FAQ, _setTgForTest,
+  sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
+  START_ANIMATION_FRAMES, START_ANIMATION_DELAY_MS, progressBar, startAnimationFrame, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

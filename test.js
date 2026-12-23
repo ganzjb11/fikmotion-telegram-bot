@@ -372,6 +372,77 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(bot.validateBotFile("index.js", newIndex) === "");
   assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
 
+
+  // --- Animasi /start: satu pesan di-edit bertahap lalu menu akhir ---
+  {
+    assert.deepStrictEqual(bot.START_ANIMATION_FRAMES.map((f) => f.title),
+      ["Memuat Dashboard", "Memuat Dashboard", "Menu Almost Ready", "Menu Ready"]);
+    assert.deepStrictEqual(bot.START_ANIMATION_FRAMES.map((f) => f.percent), [20, 55, 85, 100]);
+    assert.ok(bot.START_ANIMATION_DELAY_MS >= 400 && bot.START_ANIMATION_DELAY_MS <= 600,
+      "jeda edit animasi harus aman dari rate limit");
+    assert.strictEqual(bot.progressBar(100), "██████████ 100%");
+    const frameText = bot.START_ANIMATION_FRAMES.map((f) => bot.startAnimationFrame(f).rich).join("");
+    assert.ok(frameText.includes("FIKMOTION PREMIUM") && frameText.includes("Menu Ready"));
+    assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(frameText), "animasi harus bersih");
+
+    const finalCalls = [];
+    bot._setTgForTest(async (method, body) => { finalCalls.push([method, body]); return { message_id: body.message_id || 42 }; });
+    const runAnimation = async (u, finalFn) => {
+      const events = [], delays = [];
+      await bot.showStartAnimation(777, u, {
+        sleepFn: async (ms) => { delays.push(ms); },
+        sendRichFn: async (chatId, rich, text) => { events.push(["send", chatId, rich, text]); return { message_id: 42 }; },
+        editRichFn: async (chatId, msgId, rich, text) => { events.push(["edit", chatId, msgId, rich, text]); return { message_id: msgId }; },
+        finalFn,
+      });
+      return { events, delays };
+    };
+    const user = { id: 555001, name: "Pengguna Uji", username: "uji", role: "user", banned: false,
+      bonus: 0, usedToday: 0, quotaDate: "2099-01-01", totalUsed: 0, history: [] };
+    const userRun = await runAnimation(user, bot.showMenu);
+    assert.strictEqual(userRun.events.filter(([kind]) => kind === "send").length, 1, "animasi hanya kirim satu pesan awal");
+    assert.strictEqual(userRun.events.filter(([kind]) => kind === "edit").length, 3, "animasi edit frame berikutnya");
+    assert.ok(userRun.events.filter(([kind]) => kind === "edit").every((e) => e[2] === 42), "semua frame edit message_id sama");
+    assert.deepStrictEqual(userRun.delays, [450, 450, 450, 450], "total animasi singkat dengan jeda aman");
+    assert.ok(userRun.events[1][3].includes("55%") && userRun.events[2][3].includes("Menu Almost Ready") &&
+      userRun.events[3][3].includes("Menu Ready"), "urutan frame animasi wajib");
+    let finalEdit = finalCalls.find(([m]) => m === "editMessageText");
+    assert.strictEqual(finalEdit[1].message_id, 42, "menu user akhir edit pesan animasi yang sama");
+    let finalStyles = finalEdit[1].reply_markup.inline_keyboard.flat().map((b) => b.style);
+    assert.ok(finalStyles.includes("primary") && finalStyles.includes("success"), "button menu akhir berwarna");
+
+    finalCalls.length = 0;
+    const adminId = bot.cfg.adminIds[0];
+    const admin = { ...user, id: adminId, name: "Admin Uji", role: "admin" };
+    const adminRun = await runAnimation(admin, bot.showAdmin);
+    assert.strictEqual(adminRun.events.length, 4, "animasi admin satu pesan bertahap");
+    finalEdit = finalCalls.find(([m]) => m === "editMessageText");
+    assert.strictEqual(finalEdit[1].message_id, 42, "menu admin akhir edit pesan animasi yang sama");
+    assert.ok(finalEdit[1].rich_message.html.includes("Menu Admin"), "admin lanjut ke menu admin");
+    finalStyles = finalEdit[1].reply_markup.inline_keyboard.flat().map((b) => b.style);
+    assert.ok(finalStyles.includes("primary"), "button admin berwarna");
+    bot._setTgForTest(null);
+
+    // Edit animasi gagal: langsung menu akhir pada pesan yang sama.
+    let fallbackFinal = null;
+    await bot.showStartAnimation(777, user, {
+      sleepFn: async () => {},
+      sendRichFn: async () => ({ message_id: 42 }),
+      editRichFn: async () => null,
+      finalFn: async (chatId, msgId) => { fallbackFinal = [chatId, msgId]; return { message_id: msgId }; },
+    });
+    assert.deepStrictEqual(fallbackFinal, [777, 42], "edit gagal langsung tampil menu");
+    // Kirim awal gagal: menu akhir dikirim sebagai pesan baru.
+    fallbackFinal = null;
+    await bot.showStartAnimation(777, user, {
+      sleepFn: async () => {},
+      sendRichFn: async () => { throw new Error("send failed"); },
+      editRichFn: async () => ({ message_id: 42 }),
+      finalFn: async (chatId, msgId) => { fallbackFinal = [chatId, msgId]; return { message_id: msgId || 99 }; },
+    });
+    assert.deepStrictEqual(fallbackFinal, [777, null], "kirim awal gagal langsung tampil menu baru");
+  }
+
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src), "tidak boleh ada emoji");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
