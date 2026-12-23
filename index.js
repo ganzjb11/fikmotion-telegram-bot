@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.5.0-rich-dashboard-fix";
+const BOT_VERSION = "1.6.0-start-animation";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -21,6 +21,7 @@ const cfg = {
   token: cleanSecret(fileCfg.BOT_TOKEN || fileCfg.token),
   adminIds: (Array.isArray(fileCfg.ADMIN_IDS) ? fileCfg.ADMIN_IDS : String(fileCfg.ADMIN_IDS || "").split(","))
     .map((s) => Number(String(s).trim())).filter(Boolean),
+  loadingEmojiId: String(fileCfg.LOADING_EMOJI_ID || "").trim(),
   serviceKey: cleanSecret(fileCfg.DSMOTION_API_KEY || fileCfg.dsmotionApiKey),
   serviceBaseUrl: String(fileCfg.DSMOTION_BASE_URL || "https://am.dapjisync.my.id").replace(/\/$/, ""),
   webUrl: fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id",
@@ -970,28 +971,49 @@ async function sendDashboard(chatId, u, opts = {}) {
   }
 }
 
-// Pola /start persis referensi: bubble kecil satu baris "Menu Ready"
-// muncul, jeda sekitar 2,5 detik, bubble dihapus, lalu dashboard final
-// dikirim sebagai rich dashboard besar. Tanpa progress bar, tanpa edit
-// bertahap. /menu langsung dashboard tanpa bubble.
-const START_MENU_READY_TEXT = "✦ Menu Ready";
-const START_MENU_READY_DELAY_MS = 2500;
+// Animasi /start sesuai video referensi, semuanya di SATU pesan:
+// 1) bubble "Menu Almost Ready..." muncul (teksnya terbuka bertahap oleh
+//    aplikasi Telegram), 2) diedit jadi "✦ Menu Ready" + centang, 3) bubble yang
+//    sama diedit lagi sehingga mengembang jadi dashboard rich + tombol.
+// Ikon loading berkedip di video adalah custom emoji; isi LOADING_EMOJI_ID
+// di config.js bila punya. Tanpa itu dipakai kotak teks biasa.
+// /menu tetap langsung dashboard tanpa animasi.
+const START_LOADING_TEXT = "Menu Almost Ready...";
+const START_MENU_READY_TEXT = "✦ Menu Ready \u2713";
+const START_LOADING_DELAY_MS = 1800;
+const START_MENU_READY_DELAY_MS = 500;
+function startLoadingRich(emojiId = cfg.loadingEmojiId) {
+  const icon = /^\d+$/.test(String(emojiId || "")) ? `<tg-emoji emoji-id="${emojiId}">\u23F3</tg-emoji>` : "■";
+  return `<p>${icon} ${START_LOADING_TEXT}</p>`;
+}
 async function showStartAnimation(chatId, u, opts = {}) {
+  const apiFn = opts.apiFn || tg;
   const sleepFn = opts.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
-  const delayMs = opts.delayMs ?? START_MENU_READY_DELAY_MS;
-  const sendFn = opts.sendFn || send;
-  const deleteFn = opts.deleteFn || ((c, m) => tg("deleteMessage", { chat_id: c, message_id: m }));
-  const dashboardFn = opts.dashboardFn || sendDashboard;
+  const sendPlain = (c, t) => apiFn("sendMessage", { chat_id: c, text: t });
   let bubbleId = null;
   try {
-    const sent = await sendFn(chatId, START_MENU_READY_TEXT);
+    const sent = await sendRichUsing(apiFn, sendPlain, chatId, startLoadingRich(), `■ ${START_LOADING_TEXT}`);
     bubbleId = sent?.message_id || null;
   } catch { bubbleId = null; }
-  if (bubbleId) {
-    await sleepFn(delayMs);
-    try { await deleteFn(chatId, bubbleId); } catch {}
+  if (!bubbleId) return sendDashboard(chatId, u, { apiFn });
+
+  const editBubble = (richHtml, rows) => apiFn("editMessageText", {
+    chat_id: chatId, message_id: bubbleId, rich_message: richMessage(cleanDisplay(richHtml)),
+    reply_markup: rows ? kb(rows) : undefined,
+  });
+  await sleepFn(START_LOADING_DELAY_MS);
+  try { await editBubble(`<p>${START_MENU_READY_TEXT}</p>`); } catch {}
+  await sleepFn(START_MENU_READY_DELAY_MS);
+
+  // Coba dengan banner dulu, lalu tanpa banner bila gambar ditolak.
+  for (const withBanner of [true, false]) {
+    const view = dashboardRich(u, withBanner);
+    try { return await editBubble(view.rich, view.rows); }
+    catch (e) { if (isNotModified(e)) return { message_id: bubbleId, not_modified: true }; }
   }
-  return dashboardFn(chatId, u, opts);
+  // Edit ditolak total: hapus bubble, kirim dashboard sebagai pesan baru.
+  try { await apiFn("deleteMessage", { chat_id: chatId, message_id: bubbleId }); } catch {}
+  return sendDashboard(chatId, u, { apiFn });
 }
 
 const GUIDE = `<b>Cara Penggunaan</b>
@@ -1693,7 +1715,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
-  START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
+  START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

@@ -373,10 +373,13 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
 
 
-  // --- /start: bubble Menu Ready -> jeda -> hapus -> RICH dashboard ---
+  // --- /start: Almost Ready -> Menu Ready -> dashboard (satu pesan) ---
   {
-    assert.strictEqual(bot.START_MENU_READY_TEXT, "✦ Menu Ready");
-    assert.strictEqual(bot.START_MENU_READY_DELAY_MS, 2500, "jeda bubble sekitar 2,5 detik");
+    assert.strictEqual(bot.START_MENU_READY_TEXT, "✦ Menu Ready ✓");
+    assert.strictEqual(bot.START_LOADING_DELAY_MS, 1800);
+    assert.strictEqual(bot.START_MENU_READY_DELAY_MS, 500);
+    assert.ok(bot.startLoadingRich("").includes("■ Menu Almost Ready..."));
+    assert.ok(bot.startLoadingRich("123").includes('<tg-emoji emoji-id="123">'));
     assert.strictEqual(bot.DASHBOARD_BANNER_URL, "https://fikmotion.my.id/og.jpg");
     const user = { id: 555001, name: "Pengguna Uji", username: "uji", role: "user", banned: false,
       bonus: 0, usedToday: 1, quotaDate: "2099-01-01", totalUsed: 3, history: [{ email: "a@b.c" }] };
@@ -394,17 +397,17 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
     assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
-    // Urutan persis: kirim bubble -> jeda 2500 -> hapus bubble -> dashboard rich.
+    // Urutan: kirim bubble -> jeda -> edit Ready -> jeda -> edit dashboard.
     const events = [];
     await bot.showStartAnimation(777, user, {
       sleepFn: async (ms) => { events.push(["sleep", ms]); },
-      sendFn: async (chatId, text) => { events.push(["send", chatId, text]); return { message_id: 42 }; },
-      deleteFn: async (chatId, msgId) => { events.push(["delete", chatId, msgId]); return true; },
-      dashboardFn: async (chatId, u) => { events.push(["dashboard", chatId, u.id]); return { message_id: 43 }; },
+      apiFn: async (method, body) => { events.push([method, body]); return { message_id: 42 }; },
     });
-    assert.deepStrictEqual(events, [
-      ["send", 777, "✦ Menu Ready"], ["sleep", 2500], ["delete", 777, 42], ["dashboard", 777, user.id],
-    ], "urutan kirim bubble, jeda, hapus, dashboard wajib persis");
+    assert.deepStrictEqual(events.map((e) => e[0]),
+      ["sendRichMessage", "sleep", "editMessageText", "sleep", "editMessageText"]);
+    assert.ok(events[2][1].rich_message.html.includes("Menu Ready ✓"));
+    assert.strictEqual(events[4][1].message_id, 42, "dashboard di bubble yang sama");
+    assert.ok(events[4][1].rich_message.html.includes("<img") && events[4][1].reply_markup, "dashboard + tombol");
 
     // Dashboard final = sendRichMessage banner+rich+button, BUKAN sendPhoto.
     const richCalls = [];
@@ -458,21 +461,22 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(adminStyles.includes("primary") && adminStyles.includes("success") && adminStyles.includes("danger"),
       "button admin biru/hijau/merah");
 
-    // Bubble gagal kirim / gagal hapus: dashboard tetap tampil.
-    let dashShown = 0;
-    await bot.showStartAnimation(777, user, {
-      sleepFn: async () => {},
-      sendFn: async () => { throw new Error("send failed"); },
-      deleteFn: async () => { throw new Error("delete failed"); },
-      dashboardFn: async () => { dashShown++; return { message_id: 60 }; },
-    });
-    await bot.showStartAnimation(777, user, {
-      sleepFn: async () => {},
-      sendFn: async () => ({ message_id: 61 }),
-      deleteFn: async () => { throw new Error("delete failed"); },
-      dashboardFn: async () => { dashShown++; return { message_id: 62 }; },
-    });
-    assert.strictEqual(dashShown, 2, "dashboard tetap tampil walau bubble gagal");
+    // Bubble gagal kirim: dashboard tetap tampil. Edit gagal: hapus, kirim baru.
+    for (const failing of ["send-bubble", "edit"]) {
+      const calls = [];
+      await bot.showStartAnimation(777, user, {
+        sleepFn: async () => {},
+        apiFn: async (method, body) => {
+          const html = body.rich_message?.html || body.text || "";
+          if (failing === "send-bubble" && html.includes("Almost Ready")) throw new Error("gagal");
+          if (failing === "edit" && method === "editMessageText") throw new Error("gagal");
+          calls.push([method, html]);
+          return { message_id: 61 };
+        },
+      });
+      assert.ok(calls.at(-1)[0] === "sendRichMessage" && calls.at(-1)[1].includes("Premium Dashboard"), failing);
+      if (failing === "edit") assert.ok(calls.some((c) => c[0] === "deleteMessage"));
+    }
   }
 
   // --- Klik button dari pesan FOTO lama: wajib respon, ganti rich baru ---
