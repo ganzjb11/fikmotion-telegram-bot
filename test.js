@@ -1,0 +1,418 @@
+"use strict";
+// Stub config.js di require cache supaya test tidak tergantung isi config asli.
+const configPath = require.resolve("./config.js");
+require.cache[configPath] = {
+  id: configPath, filename: configPath, loaded: true,
+  exports: { BOT_TOKEN: "", ADMIN_IDS: [111], DSMOTION_API_KEY: "", DSMOTION_BASE_URL: "https://am.dapjisync.my.id", WEB_URL: "https://fikmotion.my.id", GITHUB_REPO: "", GITHUB_BRANCH: "main", GITHUB_TOKEN: "", AUTO_UPDATE: true },
+};
+const assert = require("assert");
+const fs = require("fs");
+const bot = require("./index.js");
+const { esc, quotaOf, isAdmin, PROVIDERS, userMenuRows } = bot;
+assert.strictEqual(esc("<b>&"), "&lt;b&gt;&amp;");
+assert.strictEqual(isAdmin(111), true);
+assert.strictEqual(isAdmin(222), false);
+assert.strictEqual(quotaOf({ role: "user", bonus: 0, usedToday: 3 }).remaining, 7);
+assert.strictEqual(quotaOf({ role: "reseller", bonus: 50, usedToday: 0 }).daily, 550);
+assert.strictEqual(quotaOf({ role: "admin", bonus: 0, usedToday: 99 }).unlimited, true);
+assert.strictEqual(PROVIDERS.length, 7);
+const userRows = JSON.stringify(userMenuRows({ id: 222, role: "user" }));
+const adminRows = JSON.stringify(userMenuRows({ id: 111, role: "admin" }));
+assert.ok(!userRows.includes("Menu Admin"), "user tidak boleh melihat menu admin");
+assert.ok(adminRows.includes("Menu Admin"), "admin harus melihat menu admin");
+
+// --- Tombol berwarna resmi: primary biru, success hijau, danger merah ---
+assert.strictEqual(bot.btn("Generate Akun Premium", "gen").style, "success");
+assert.strictEqual(bot.btn("1", "gen:random:1").style, "success");
+assert.strictEqual(bot.btn("Setujui", "adm:req:x:ok").style, "success");
+assert.strictEqual(bot.btn("Tolak", "adm:req:x:no").style, "danger");
+assert.strictEqual(bot.btn("Batal", "menu").style, "danger");
+assert.strictEqual(bot.btn("Hapus Pengguna", "adm:del:1").style, "danger");
+assert.strictEqual(bot.btn("Blokir", "adm:ban:1").style, "danger");
+assert.strictEqual(bot.btn("Buka Blokir", "adm:ban:1").style, "success");
+assert.strictEqual(bot.btn("Kembali", "menu").style, "primary");
+assert.strictEqual(bot.btn("Menu Admin", "adm").style, "primary");
+assert.strictEqual(bot.urlBtn("Buka Inbox 1", "https://example.com").style, "primary");
+assert.strictEqual(bot.copyBtn("Salin Email 1", "a@b.com").style, "success");
+for (const rows of [userMenuRows({ id: 222, role: "user" }), userMenuRows({ id: 111, role: "admin" })])
+  for (const row of rows) for (const b of row)
+    assert.ok(["primary", "success", "danger"].includes(b.style), `tombol tanpa warna: ${b.text}`);
+
+// --- Rich Messages: heading/tabel/daftar/details/code + escape dinamis ---
+const evil = '<script>alert(1)</script> & "x"';
+const rich = bot.richDoc(
+  bot.richTitle("Hasil <Generate>"),
+  bot.richQuote(evil),
+  bot.richTable(["No", "Email"], [["1", evil]], "Hasil & generate"),
+  bot.richList(["satu <b>", "dua"], true),
+  bot.richDetails("Detail <log>", bot.richCode(evil)),
+  bot.richFooter("selesai"));
+assert.ok(rich.includes("<h2>Hasil &lt;Generate&gt;</h2>"), "heading rich + escape");
+assert.ok(rich.includes("<table bordered striped compact>"), "tabel rich");
+assert.ok(rich.includes("<caption>Hasil &amp; generate</caption>"), "caption escape");
+assert.ok(rich.includes("<ol><li>satu &lt;b&gt;</li>"), "daftar rich + escape");
+assert.ok(rich.includes("<details><summary>Detail &lt;log&gt;</summary><pre><code>"), "details + code block");
+assert.ok(!rich.includes("<script>"), "data dinamis tidak boleh jadi markup");
+assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detection: true });
+
+// --- Mock payload sendRichMessage + tombol inline tetap ada ---
+(async () => {
+  const calls = [];
+  const rows = [[{ text: "Kembali", callback_data: "menu" }]];
+  const okApi = async (method, body) => { calls.push([method, body]); return { message_id: 7 }; };
+  const noFallback = async () => { throw new Error("fallback tidak boleh jalan"); };
+  const sent = await bot.sendRichUsing(okApi, noFallback, 999, rich, "fallback", rows);
+  assert.strictEqual(sent.message_id, 7);
+  assert.strictEqual(calls[0][0], "sendRichMessage");
+  assert.strictEqual(calls[0][1].chat_id, 999);
+  assert.strictEqual(calls[0][1].rich_message.html, rich);
+  assert.deepStrictEqual(calls[0][1].reply_markup, { inline_keyboard: rows });
+
+  // Mock editMessageText rich_message (tanpa text, saling eksklusif)
+  calls.length = 0;
+  await bot.editRichUsing(okApi, async () => { throw new Error("fallback edit tidak boleh jalan"); }, 999, 7, rich, "fallback", rows);
+  assert.strictEqual(calls[0][0], "editMessageText");
+  assert.strictEqual(calls[0][1].message_id, 7);
+  assert.strictEqual(calls[0][1].rich_message.html, rich);
+  assert.ok(!("text" in calls[0][1]), "edit rich tidak boleh kirim text");
+  assert.deepStrictEqual(calls[0][1].reply_markup, { inline_keyboard: rows });
+
+  // Fallback otomatis bila sendRichMessage gagal
+  const failApi = async () => { throw new Error("Bad Request: rich ditolak"); };
+  let fallbackArgs = null;
+  const fb = await bot.sendRichUsing(failApi, async (...a) => { fallbackArgs = a; return { message_id: 8 }; }, 999, rich, "<b>Fallback</b>", rows);
+  assert.strictEqual(fb.message_id, 8);
+  assert.deepStrictEqual(fallbackArgs, [999, "<b>Fallback</b>", rows]);
+
+  // Fallback edit rich -> edit HTML lama
+  let editFallbackArgs = null;
+  await bot.editRichUsing(failApi, async (...a) => { editFallbackArgs = a; return {}; }, 999, 7, rich, "<b>Fallback</b>", rows);
+  assert.deepStrictEqual(editFallbackArgs, [999, 7, "<b>Fallback</b>", rows]);
+
+  // --- Mock layanan upstream langsung: header, endpoint, body, error generik ---
+  const dsCalls = [];
+  const dsOk = async (url, opts) => {
+    dsCalls.push([url, opts]);
+    return { status: 200, json: async () => ({ success: true, successCount: 1,
+      batch: [{ email: "uji@akunlama.com", provider: "akunlama", premium: true }] }) };
+  };
+  const bulk = await bot.upstreamCallUsing(dsOk, "KEY_UJI", "https://am.dapjisync.my.id", "POST", "/api/bulk", { total: 1, provider: "akunlama" });
+  assert.strictEqual(dsCalls[0][0], "https://am.dapjisync.my.id/api/bulk");
+  assert.strictEqual(dsCalls[0][1].headers["x-apikey"], "KEY_UJI");
+  assert.deepStrictEqual(JSON.parse(dsCalls[0][1].body), { total: 1, provider: "akunlama" });
+  assert.strictEqual(bulk.ok, true);
+  const parsed = bot.parseBulk(bulk.status, bulk.data, "akunlama");
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.accounts[0].inbox_link, "https://akunlama.com/inbox/uji");
+  assert.strictEqual(bot.parseBulk(200, { success: true, successCount: 0, batch: [] }, "random").ok, false,
+    "HTTP 200 dengan successCount 0 harus gagal");
+  for (const [status, body, needle] of [
+    [401, { success: false }, "tidak diterima"],
+    [402, { success: false }, "habis"],
+    [429, { success: false, retry_after: 45 }, "45 detik"],
+    [503, { success: false }, "maintenance"],
+  ]) {
+    const res = await bot.upstreamCallUsing(async () => ({ status, json: async () => body }),
+      "KEY_UJI", "https://am.dapjisync.my.id", "GET", "/api/limit", null);
+    assert.strictEqual(res.ok, false);
+    assert.ok(res.error.includes(needle), `error ${status}: ${res.error}`);
+  }
+  assert.ok(bot.limitText({ username: "uji", limit: { unlimited: true } }).includes("tanpa batas"));
+
+  // --- Tampilan bersih: tidak ada nama/istilah upstream di output ---
+  assert.strictEqual(bot.cleanDisplay("DSMOTION x API y api"), "layanan x layanan y layanan");
+  assert.strictEqual(bot.cleanDisplay("api@contoh.com"), "api@contoh.com", "email tidak diubah");
+  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(bot.GUIDE + bot.FAQ), "panduan/FAQ harus bersih");
+  for (const [status, body] of [[401, { error: "DSMOTION API key salah" }], [402, { error: "limit API DSMOTION" }],
+      [429, { error: "API DSMOTION sibuk", retry_after: 9 }], [503, { error: "DSMOTION API maintenance" }],
+      [500, { error: "DSMOTION API error" }]]) {
+    const e = bot.upstreamErrorMessage(status, body);
+    assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(e), `error ${status} harus generik: ${e}`);
+  }
+  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(bot.limitText({ username: "x", limit: { unlimited: true } })));
+
+  // --- Edit satu pesan: not modified diam, tidak bisa diedit baru kirim ---
+  let sendCount = 0;
+  const countingSend = async () => { sendCount++; return { message_id: 99 }; };
+  const notModifiedApi = async () => { throw new Error("editMessageText: Bad Request: message is not modified"); };
+  const nm = await bot.editUsing(notModifiedApi, countingSend, 1, 42, "halo", null);
+  assert.strictEqual(nm.not_modified, true); assert.strictEqual(sendCount, 0, "not modified tidak boleh kirim baru");
+  const notEditableApi = async () => { throw new Error("editMessageText: Bad Request: message to edit not found"); };
+  const ne = await bot.editUsing(notEditableApi, countingSend, 1, 42, "halo", null);
+  assert.strictEqual(ne.message_id, 99); assert.strictEqual(sendCount, 1, "pesan tidak bisa diedit boleh kirim baru");
+  const otherApi = async () => { throw new Error("editMessageText: Bad Request: chat not found"); };
+  const other = await bot.editUsing(otherApi, countingSend, 1, 42, "halo", null);
+  assert.strictEqual(other, null);
+  assert.strictEqual(sendCount, 1, "error lain tidak boleh kirim pesan baru");
+  let richFallback = 0;
+  const rnm = await bot.editRichUsing(notModifiedApi, async () => { richFallback++; }, 1, 42, rich, "fb", rows);
+  assert.strictEqual(rnm.not_modified, true); assert.strictEqual(richFallback, 0, "rich not modified tidak fallback");
+
+  // --- Navigasi callback: bolak-balik menu hanya edit pesan yang sama ---
+  const navCalls = [];
+  bot._setTgForTest(async (method, body) => { navCalls.push([method, body]); return { message_id: 42 }; });
+  const click = (data) => bot.handleCallback({ id: "cb-" + data, from: { id: 111, first_name: "Admin" },
+    message: { chat: { id: 111 }, message_id: 42 }, data });
+  await click("menu"); // buat user + notifikasi admin pertama
+  await new Promise((r) => setTimeout(r, 250));
+  navCalls.length = 0;
+  const navSeq = ["gen", "genp:random", "gen", "menu", "guide", "faq", "profile", "history", "status",
+    "adm", "adm:users", "adm:reqs", "adm:logs", "adm:providers", "adm:prov:random", "adm:prov:random",
+    "adm:settings", "adm:set:maint", "adm:set:maint", "adm:set:reg", "adm:set:reg", "adm:export",
+    "adm:del:999", "adm:users", "adm", "menu"];
+  for (const d of navSeq) await click(d);
+  const methods = navCalls.map(([m]) => m);
+  assert.ok(!methods.includes("sendMessage") && !methods.includes("sendRichMessage"),
+    `navigasi tidak boleh kirim pesan baru: ${methods.join(",")}`);
+  assert.ok(methods.every((m) => m === "editMessageText" || m === "answerCallbackQuery"),
+    `navigasi hanya edit + answer: ${methods.join(",")}`);
+  assert.strictEqual(methods.filter((m) => m === "answerCallbackQuery").length, navSeq.length,
+    "setiap klik dijawab tepat sekali");
+  for (const [m, b] of navCalls) if (m === "editMessageText") assert.strictEqual(b.message_id, 42, "edit pesan yang sama");
+  const navText = JSON.stringify(navCalls);
+  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(navText), "payload navigasi harus bersih");
+  assert.ok(navText.includes("Server") && navText.includes("gangguan"), "status tanpa kunci = Server gangguan");
+
+  // --- Status server normal: latensi terukur, format sederhana ---
+  bot.cfg.serviceKey = "KEY_UJI";
+  const realFetch = global.fetch;
+  global.fetch = async () => { await new Promise((r) => setTimeout(r, 6));
+    return { status: 200, json: async () => ({ success: true, limit: { unlimited: true } }) }; };
+  navCalls.length = 0;
+  await click("status");
+  const statusHtml = navCalls.find(([m]) => m === "editMessageText")[1].rich_message.html;
+  assert.ok(statusHtml.includes("Status Server") && statusHtml.includes("normal") &&
+    /Up time<\/td><td>\d+ms/.test(statusHtml), `format status normal: ${statusHtml}`);
+  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(statusHtml), "status harus bersih");
+  global.fetch = async () => { throw new Error("down"); };
+  navCalls.length = 0;
+  await click("status");
+  const gangguanHtml = navCalls.find(([m]) => m === "editMessageText")[1].rich_message.html;
+  assert.ok(gangguanHtml.includes("gangguan") && gangguanHtml.includes("Coba lagi nanti"), "status gagal sederhana");
+  global.fetch = realFetch;
+  bot.cfg.serviceKey = "";
+  bot._setTgForTest(null);
+
+
+  // --- Inbox langsung: parser tiap provider (fixture) ---
+  assert.strictEqual(bot.inboxProviderOf("https://akunlama.com/inbox/uji", "uji@akunlama.com"), "akunlama");
+  assert.strictEqual(bot.inboxProviderOf("", "uji@inboxkitten.com"), "inboxkitten");
+  assert.strictEqual(bot.inboxProviderOf("https://generator.email/contoh.com/uji", "uji@contoh.com"), "generator");
+  assert.strictEqual(bot.inboxProviderOf("https://emailnator.com/inbox#uji@gmail.com", "uji@gmail.com"), "emailnator");
+  assert.strictEqual(bot.inboxProviderOf("", "uji@tmailcloud.my.id"), "tmailcloud");
+  assert.strictEqual(bot.inboxProviderOf("https://emailqu.com/uji@contoh.com", "uji@contoh.com"), "emailqu");
+  assert.strictEqual(bot.inboxProviderOf("", "uji@gmail.com"), null);
+  const kitten = bot.parseKittenList([{ storage: { region: "us", key: "K_-1" }, timestamp: 1766500000,
+    message: { headers: { from: "Alight Motion <noreply@alightmotion.com>", subject: "Kode masuk kamu" } } }]);
+  assert.strictEqual(kitten[0].id, "us:K_-1"); assert.strictEqual(kitten[0].subject, "Kode masuk kamu");
+  const jsonList = bot.parseJsonList({ messages: [{ id: 7, sender_name: "noreply",
+    sender: "bounce-abc123456789012345678901234567890@bounces.example.com",
+    subject: "Verifikasi", body_text: "Kode verifikasi 445566", received_at: "2026-12-23T16:00:00Z" }] });
+  assert.strictEqual(jsonList[0].from, "noreply", "pengirim bounce dirapikan");
+  const jsonDetail = bot.parseJsonDetail({ body_html: "<script>alert(1)</script><p>Kode OTP: 112233</p><a href='https://alightmotion.com/auth/magic?x=1'>Masuk</a>",
+    subject: "Masuk", sender_name: "Alight Motion" }, "7");
+  assert.ok(!jsonDetail.text.includes("alert"), "script email dibuang");
+  assert.deepStrictEqual(jsonDetail.codes, ["112233"]);
+  assert.strictEqual(jsonDetail.links[0], "https://alightmotion.com/auth/magic?x=1");
+  const genHtml = `<div onclick="loadInboxClientSide('contoh.com/uji/abc123')" class="list-group-item x">` +
+    `<div class="from_div">Alight Motion</div><div class="subj_div">Link masuk</div><div class="time_div">1 min ago</div></div>`;
+  const genList = bot.parseGeneratorList(genHtml, "contoh.com", "uji");
+  assert.strictEqual(genList[0].id, "abc123"); assert.strictEqual(genList[0].subject, "Link masuk");
+  const genDetail = bot.parseGeneratorDetail(
+    `<div class="mail-summary-head"><div class="from_div">Alight Motion</div><div class="subj_div">Link masuk</div></div>` +
+    `<div class="mess_bodiyy"><p>Kode kamu 998877</p><a href="https://alightmotion.com/auth/verify?t=2">Verifikasi</a></div>`, "abc123");
+  assert.deepStrictEqual(genDetail.codes, ["998877"]);
+  assert.ok(genDetail.links[0].includes("/auth/verify"));
+  assert.ok(!bot.htmlToText("<script>x()</script><b>halo</b>").includes("x()"), "sanitasi HTML email");
+
+  // --- Inbox langsung: mock fetch daftar + detail tiap provider ---
+  const jsonRes = (obj, status = 200) => ({ ok: status < 300, status,
+    headers: { get: () => null, getSetCookie: () => [] },
+    text: async () => JSON.stringify(obj), arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(obj)).buffer });
+  const htmlRes = (html, status = 200, headers = {}) => ({ ok: status < 300, status,
+    headers: { get: (k) => headers[k.toLowerCase()] || null, getSetCookie: () => headers["set-cookie"] || [] },
+    text: async () => html, arrayBuffer: async () => new TextEncoder().encode(html).buffer });
+  const inboxRoutes = [];
+  const inboxFetch = async (url, opts) => {
+    inboxRoutes.push(url);
+    if (url.includes("akunlama.com/api/list")) return jsonRes([{ storage: { region: "us", key: "K1" },
+      message: { headers: { from: "Alight Motion", subject: "Kode masuk" } } }]);
+    if (url.includes("akunlama.com/api/getHtml")) return htmlRes("<p>Kode OTP 445566</p><a href='https://alightmotion.com/auth/magic'>Masuk</a>");
+    if (url.includes("inboxkitten.com/api/v1/mail/list")) return jsonRes([{ storage: { region: "eu", key: "K2" },
+      message: { headers: { from: "Alight Motion", subject: "Halo" } } }]);
+    if (url.includes("inboxkitten.com/api/v1/mail/getHtml")) return htmlRes("<p>Kode 223344</p>");
+    if (url.includes("tmailcloud.my.id")) return jsonRes({ messages: [{ id: "t1", sender_name: "Alight Motion",
+      subject: "Verifikasi", body_text: "Kode verifikasi 334455", body_html: "<p>Kode verifikasi 334455</p>" }] });
+    if (url.includes("emailqu.com")) return jsonRes([{ id: "q1", from: "noreply@alightmotion.com",
+      subject: "Masuk", text: "Kode OTP: 556677" }]);
+    if (url.includes("emailnator.com/api/message-list")) return jsonRes({ messages: [{ id: "n1", from: "Alight Motion", subject: "Kode" }] });
+    if (url.includes("emailnator.com/api/message/")) return jsonRes({ message: { subject: "Kode", text: "Kode OTP 667788" } });
+    if (url.includes("generator.email/contoh.com/uji")) return htmlRes(genHtml);
+    if (url.includes("generator.email/inbox8/")) return htmlRes(
+      `<div class="mail-summary-head"><div class="from_div">Alight Motion</div><div class="subj_div">Link masuk</div></div>` +
+      `<div class="mess_bodiyy"><p>Kode kamu 998877</p></div>`);
+    throw new Error("route tidak dikenal: " + url);
+  };
+  for (const [email, link, expectSubject] of [
+    ["uji@akunlama.com", "https://akunlama.com/inbox/uji", "Kode masuk"],
+    ["uji@inboxkitten.com", "https://inboxkitten.com/inbox/uji/list", "Halo"],
+    ["uji@tmailcloud.my.id", "https://tmailcloud.my.id/uji@tmailcloud.my.id", "Verifikasi"],
+    ["uji@contoh.com", "https://emailqu.com/uji@contoh.com", "Masuk"],
+    ["uji@gmail.com", "https://emailnator.com/inbox#uji@gmail.com", "Kode"],
+    ["uji@contoh.com", "https://generator.email/contoh.com/uji", "Link masuk"],
+  ]) {
+    const list = await bot.fetchInboxListUsing(inboxFetch, email, link);
+    assert.strictEqual(list.ok, true, `daftar inbox ${email}`);
+    assert.strictEqual(list.messages[0].subject, expectSubject, `subjek ${email}`);
+    const detail = await bot.fetchInboxDetailUsing(inboxFetch, email, link, list.messages[0].id);
+    assert.ok(detail.codes.length >= 1, `kode terbaca ${email}: ${JSON.stringify(detail)}`);
+  }
+  const unsupported = await bot.fetchInboxListUsing(inboxFetch, "uji@gmail.com", "");
+  assert.strictEqual(unsupported.ok, false, "provider tak dikenal jujur gagal");
+
+  // --- Navigasi inbox: edit satu pesan, button lengkap ---
+  bot.db.users["222"] = { id: 222, name: "Pengguna Uji", username: "", role: "user", banned: false,
+    bonus: 0, usedToday: 0, quotaDate: "2099-01-01", totalUsed: 1, lastGenerateAt: 0,
+    history: [{ ts: Date.now(), email: "uji@akunlama.com", inbox: "https://akunlama.com/inbox/uji",
+      provider: "akunlama", premium: true }], createdAt: Date.now(), lastSeen: Date.now() };
+  const inboxCalls = [];
+  bot._setTgForTest(async (method, body) => { inboxCalls.push([method, body]); return { message_id: 42 }; });
+  global.fetch = inboxFetch;
+  const clickUser = (data) => bot.handleCallback({ id: "cbu-" + data, from: { id: 222, first_name: "Pengguna" },
+    message: { chat: { id: 222 }, message_id: 42 }, data });
+  await clickUser("history");
+  let payload = JSON.stringify(inboxCalls);
+  for (const label of ["Buka Inbox di Bot 1", "Buka di Provider 1", "Salin Email 1", "Salin Link Inbox 1"])
+    assert.ok(payload.includes(label), `riwayat wajib button ${label}`);
+  inboxCalls.length = 0;
+  await clickUser("inb:0:h");
+  payload = JSON.stringify(inboxCalls);
+  for (const label of ["Baca Pesan 1", "Refresh Inbox", "Buka di Provider", "Salin Email", "Salin Link Inbox", "Kembali ke Riwayat", "Menu Utama"])
+    assert.ok(payload.includes(label), `daftar inbox wajib button ${label}`);
+  assert.ok(payload.includes("FIKMOTION PREMIUM"), "template 2 dark premium eyebrow");
+  inboxCalls.length = 0;
+  await clickUser("inbd:0");
+  payload = JSON.stringify(inboxCalls);
+  for (const label of ["Salin Kode 445566", "Buka Link Aktivasi", "Salin Link Aktivasi", "Kembali ke Inbox", "Refresh Inbox", "Buka di Provider", "Salin Link Inbox", "Menu Utama"])
+    assert.ok(payload.includes(label), `detail inbox wajib button ${label}`);
+  await clickUser("inbr");
+  await clickUser("history");
+  const inboxMethods = inboxCalls.map(([m]) => m);
+  assert.ok(!inboxMethods.includes("sendMessage") && !inboxMethods.includes("sendRichMessage"),
+    `inbox tidak boleh kirim pesan baru: ${inboxMethods.join(",")}`);
+  for (const [m, b] of inboxCalls) if (m === "editMessageText") assert.strictEqual(b.message_id, 42);
+  assert.ok(!/dsmotion/i.test(JSON.stringify(inboxCalls)), "inbox tanpa nama upstream");
+  global.fetch = realFetch;
+  bot._setTgForTest(null);
+
+
+  // --- Auto-update GitHub: mock fetch update/no-update/gagal/rollback/no-loop ---
+  const os = require("os"), pathMod = require("path");
+  const pad = "// " + "x".repeat(6000) + "\n";
+  const newIndex = '"use strict";\n/* FIKMOTION Telegram Bot */\n' + pad + 'console.log("versi baru");\n';
+  const newTest = '"use strict";\nconsole.log("test versi baru untuk auto-update");\n';
+  const mkDir = () => {
+    const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "fikbot-upd-"));
+    fs.writeFileSync(pathMod.join(dir, "index.js"), '"use strict";\n/* FIKMOTION Telegram Bot lama */\n');
+    fs.writeFileSync(pathMod.join(dir, "test.js"), '"use strict";\nconsole.log("lama");\n');
+    fs.writeFileSync(pathMod.join(dir, "config.js"), "CONFIG-RAHASIA-TETAP");
+    fs.writeFileSync(pathMod.join(dir, "package.json"), "PACKAGE-TETAP");
+    fs.writeFileSync(pathMod.join(dir, "data.json"), "DATA-TETAP");
+    return dir;
+  };
+  const ghFetch = (indexBody, testBody, sha = "abc1234def5678") => async (url, opts) => {
+    assert.ok(!JSON.stringify(opts.headers).includes("undefined"));
+    if (url.includes("/commits/")) return { ok: true, status: 200, text: async () => JSON.stringify({ sha }) };
+    if (url.includes("/contents/index.js")) return { ok: true, status: 200, text: async () => indexBody };
+    if (url.includes("/contents/test.js")) return { ok: true, status: 200, text: async () => testBody };
+    return { ok: false, status: 404, text: async () => "not found" };
+  };
+  const quiet = { log: () => {}, repo: "owner/repo", branch: "main", token: "", autoUpdate: true };
+  { // update terpasang, config/package/data tidak ditimpa, backup+marker+versi ada
+    const dir = mkDir();
+    const res = await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir });
+    assert.strictEqual(res.status, "updated"); assert.strictEqual(res.restart, true);
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "index.js"), "utf8"), newIndex);
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "test.js"), "utf8"), newTest);
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "config.js"), "utf8"), "CONFIG-RAHASIA-TETAP");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "package.json"), "utf8"), "PACKAGE-TETAP");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "data.json"), "utf8"), "DATA-TETAP");
+    assert.ok(fs.existsSync(pathMod.join(dir, "index.js.bak")), "backup index wajib");
+    assert.ok(fs.existsSync(pathMod.join(dir, ".autoupdate-marker.json")), "marker anti-loop wajib");
+    const ver = JSON.parse(fs.readFileSync(pathMod.join(dir, ".bot-version.json"), "utf8"));
+    assert.strictEqual(ver.commit, "abc1234def5678");
+    // no-loop: start berikutnya marker membuat cek dilewati sekali lalu marker hilang
+    const res2 = await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir });
+    assert.strictEqual(res2.status, "skipped-after-update");
+    assert.ok(!fs.existsSync(pathMod.join(dir, ".autoupdate-marker.json")));
+    // sesudah itu hash sama = no-update
+    const res3 = await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir });
+    assert.strictEqual(res3.status, "no-update");
+  }
+  { // fetch gagal: file lama utuh
+    const dir = mkDir(); const before = fs.readFileSync(pathMod.join(dir, "index.js"), "utf8");
+    const res = await bot.checkForUpdateUsing(async () => { throw new Error("offline"); }, { ...quiet, dir });
+    assert.strictEqual(res.status, "failed");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "index.js"), "utf8"), before);
+  }
+  { // file unduhan rusak: rollback, versi lama tetap
+    const dir = mkDir(); const before = fs.readFileSync(pathMod.join(dir, "index.js"), "utf8");
+    const rusak = '"use strict";\n/* FIKMOTION Telegram Bot */\n' + pad + "const x = ;\n";
+    const res = await bot.checkForUpdateUsing(ghFetch(rusak, newTest), { ...quiet, dir });
+    assert.strictEqual(res.status, "invalid");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "index.js"), "utf8"), before);
+  }
+  { // repo belum diisi / auto-update mati: skip, bot jalan versi lama
+    const dir = mkDir();
+    assert.strictEqual((await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir, repo: "" })).status, "skipped");
+    assert.strictEqual((await bot.checkForUpdateUsing(ghFetch(newIndex, newTest), { ...quiet, dir, autoUpdate: false })).status, "skipped");
+  }
+  assert.strictEqual(bot.validGithubRepo("rofikk/fikmotion-telegram-bot"), true);
+  assert.strictEqual(bot.validGithubRepo("bukan-repo"), false);
+  assert.ok(bot.validateBotFile("index.js", newIndex) === "");
+  assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
+
+  const src = fs.readFileSync(__dirname + "/index.js", "utf8");
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src), "tidak boleh ada emoji");
+  assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
+  assert.ok(!src.includes("process.env"), "tidak boleh pakai env");
+  assert.ok(src.includes('parse_mode: "HTML"'), "fallback HTML lama wajib ada");
+  assert.ok(src.includes('"sendRichMessage"') && src.includes("rich_message"), "sendRichMessage wajib");
+  assert.ok(src.includes("<blockquote>") && src.includes("<b>") && src.includes("<code>"), "blockquote/bold/code wajib");
+  assert.ok(src.includes("inline_keyboard"), "tombol inline wajib");
+  assert.ok(src.includes("am.dapjisync.my.id") && src.includes('"x-apikey"'), "upstream langsung wajib");
+  for (const route of ["/api/limit", "/api/bulk", "/api/send", "/api/verif"])
+    assert.ok(src.includes(route), `route upstream ${route} wajib`);
+  assert.ok(src.includes("DSMOTION_API_KEY"), "config DSMOTION_API_KEY wajib");
+  assert.ok(!src.includes("FIKMOTION_API_KEY") && !src.includes("/api/v1/generate") && !src.includes("/api/v1/activate"), "tidak boleh lewat perantara lagi");
+  assert.ok(src.includes("FIKMOTION PREMIUM"), "template 2 dark premium wajib");
+  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update"])
+    assert.ok(src.includes(label), `auto-update ${label} wajib`);
+  const cfgBody = fs.readFileSync(__dirname + "/config.js", "utf8");
+  for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE"])
+    assert.ok(cfgBody.includes(label), `config ${label} wajib`);
+  for (const label of ["Buka Inbox di Bot", "Buka di Provider", "Salin Link Inbox", "Refresh Inbox",
+      "Salin Kode", "Salin Link Aktivasi", "Kembali ke Inbox", "Kembali ke Hasil", "Kembali ke Riwayat"])
+    assert.ok(src.includes(label), `button inbox ${label} wajib`);
+  assert.ok(src.includes('style: style || buttonStyleFor') && src.includes('"primary"') &&
+    src.includes('"success"') && src.includes('"danger"'), "tombol berwarna wajib");
+  // Scan tampilan: baris source di luar config internal, sanitizer, host
+  // Telegram, dan route internal tidak boleh memuat nama/istilah upstream.
+  const displayLines = src.split("\n").filter((line) =>
+    !line.includes("DSMOTION_API_KEY") && !line.includes("DSMOTION_BASE_URL") &&
+    !line.includes("dsmotionApiKey") && !line.includes("cleanDisplay") &&
+    !line.includes("/dsmotion/") && !line.includes(".replace(/") && !line.includes("api.telegram.org") &&
+    !/\/api\/(limit|bulk|send|verif)/.test(line) &&
+    !/(akunlama|inboxkitten|generator\.email|emailnator|tmailcloud|emailqu)\./.test(line) &&
+    !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line));
+  const displaySrc = displayLines.join("\n");
+  assert.ok(!/dsmotion/i.test(displaySrc), "tampilan tidak boleh menyebut nama upstream");
+  assert.ok(!/(?<![\w@.-])api(?![\w@])/i.test(displaySrc), "tampilan tidak boleh menyebut istilah teknis upstream");
+  // Tidak ada token bot asli (pola token Telegram) di source/config/README/test
+  for (const f of ["index.js", "config.js", "README.md", "test.js", "package.json"]) {
+    const body = fs.readFileSync(__dirname + "/" + f, "utf8");
+    assert.ok(!/\b\d{6,}:[A-Za-z0-9_-]{30,}\b/.test(body), `token asli terdeteksi di ${f}`);
+  }
+  assert.ok(!fs.existsSync(__dirname + "/.env") && !fs.existsSync(__dirname + "/.gitignore"), "tanpa env/gitignore");
+  console.log("Semua test lolos.");
+})().catch((e) => { console.error(e); process.exit(1); });
