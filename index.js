@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.12.0-banner-galaxy";
+const BOT_VERSION = "1.13.0-start-stream";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1358,13 +1358,14 @@ async function sendDashboard(chatId, u, opts = {}) {
   }
 }
 
-// Animasi /start sesuai video referensi, semuanya di SATU pesan:
-// 1) bubble "Menu Almost Ready..." muncul (teksnya terbuka bertahap oleh
-//    aplikasi Telegram), 2) diedit jadi "✦ Menu Ready" + centang, 3) bubble yang
-//    sama diedit lagi sehingga mengembang jadi dashboard rich + tombol.
-// Ikon loading berkedip di video adalah custom emoji; isi LOADING_EMOJI_ID
-// di config.js bila punya. Tanpa itu dipakai kotak teks biasa.
-// /menu tetap langsung dashboard tanpa animasi.
+// Animasi /start memakai STREAMING DRAFT (sendRichMessageDraft). Draft
+// inilah yang membuat aplikasi Telegram menaikkan /start dan membuka
+// ruang kosong di bawahnya, lalu teksnya muncul bertahap. Kirim lalu edit
+// biasa tidak membuka ruang.
+// 1) draft "Menu Almost Ready...", 2) draft_id sama diganti "Menu Ready"
+// (perubahannya dianimasikan), 3) sendRichMessage dashboard menggantikan
+// draft. Draft hanya ada di chat private; bila gagal, dashboard langsung
+// dikirim. /menu tetap tanpa animasi.
 const START_LOADING_TEXT = "Menu Almost Ready...";
 const START_MENU_READY_TEXT = "✦ Menu Ready \u2713";
 const START_LOADING_DELAY_MS = 1800;
@@ -1373,33 +1374,23 @@ function startLoadingRich(emojiId = cfg.loadingEmojiId) {
   const icon = /^\d+$/.test(String(emojiId || "")) ? `<tg-emoji emoji-id="${emojiId}">\u23F3</tg-emoji>` : "■";
   return `<p>${icon} ${START_LOADING_TEXT}</p>`;
 }
+let draftSeq = 0;
+const nextDraftId = () => (draftSeq = (draftSeq % 2000000000) + 1);
 async function showStartAnimation(chatId, u, opts = {}) {
   const apiFn = opts.apiFn || tg;
   const sleepFn = opts.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
-  const sendPlain = (c, t) => apiFn("sendMessage", { chat_id: c, text: t });
-  let bubbleId = null;
-  try {
-    const sent = await sendRichUsing(apiFn, sendPlain, chatId, startLoadingRich(), `■ ${START_LOADING_TEXT}`);
-    bubbleId = sent?.message_id || null;
-  } catch { bubbleId = null; }
-  if (!bubbleId) return sendDashboard(chatId, u, { apiFn });
-
-  const editBubble = (richHtml, rows) => apiFn("editMessageText", {
-    chat_id: chatId, message_id: bubbleId, rich_message: richMessage(cleanDisplay(richHtml)),
-    reply_markup: rows ? kb(rows) : undefined,
+  const draftId = nextDraftId();
+  const draft = (richHtml) => apiFn("sendRichMessageDraft", {
+    chat_id: chatId, draft_id: draftId, rich_message: richMessage(cleanDisplay(richHtml)),
   });
-  await sleepFn(START_LOADING_DELAY_MS);
-  try { await editBubble(`<p>${START_MENU_READY_TEXT}</p>`); } catch {}
-  await sleepFn(START_MENU_READY_DELAY_MS);
-
-  // Coba dengan banner dulu, lalu tanpa banner bila gambar ditolak.
-  for (const withBanner of [true, false]) {
-    const view = dashboardRich(u, withBanner);
-    try { return await editBubble(view.rich, view.rows); }
-    catch (e) { if (isNotModified(e)) return { message_id: bubbleId, not_modified: true }; }
+  try {
+    await draft(startLoadingRich());
+    await sleepFn(START_LOADING_DELAY_MS);
+    await draft(`<p>${START_MENU_READY_TEXT}</p>`);
+    await sleepFn(START_MENU_READY_DELAY_MS);
+  } catch (e) {
+    console.error("[start] animasi draft gagal:", e.message);
   }
-  // Edit ditolak total: hapus bubble, kirim dashboard sebagai pesan baru.
-  try { await apiFn("deleteMessage", { chat_id: chatId, message_id: bubbleId }); } catch {}
   return sendDashboard(chatId, u, { apiFn });
 }
 

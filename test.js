@@ -381,7 +381,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
 
 
-  // --- /start: Almost Ready -> Menu Ready -> dashboard (satu pesan) ---
+  // --- /start: draft Almost Ready -> draft Menu Ready -> dashboard ---
   {
     assert.strictEqual(bot.START_MENU_READY_TEXT, "✦ Menu Ready ✓");
     assert.strictEqual(bot.START_LOADING_DELAY_MS, 1800);
@@ -407,16 +407,17 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
     assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
-    // Urutan: kirim bubble -> jeda -> edit Ready -> jeda -> edit dashboard.
+    // Urutan: draft -> jeda -> draft Ready -> jeda -> kirim dashboard.
     const events = [];
     await bot.showStartAnimation(777, user, {
       sleepFn: async (ms) => { events.push(["sleep", ms]); },
       apiFn: async (method, body) => { events.push([method, body]); return { message_id: 42 }; },
     });
     assert.deepStrictEqual(events.map((e) => e[0]),
-      ["sendRichMessage", "sleep", "editMessageText", "sleep", "editMessageText"]);
-    assert.ok(events[2][1].rich_message.html.includes("Menu Ready ✓"));
-    assert.strictEqual(events[4][1].message_id, 42, "dashboard di bubble yang sama");
+      ["sendRichMessageDraft", "sleep", "sendRichMessageDraft", "sleep", "sendRichMessage"]);
+    assert.ok(events[0][1].draft_id > 0 && events[0][1].draft_id === events[2][1].draft_id,
+      "draft_id wajib sama supaya perubahan dianimasikan");
+    assert.ok(events[2][1].rich_message.html.includes("Menu Ready \u2713"));
     assert.ok(events[4][1].rich_message.html.includes("<img") && events[4][1].reply_markup, "dashboard + tombol");
 
     // Dashboard final = sendRichMessage banner+rich+button, BUKAN sendPhoto.
@@ -519,22 +520,17 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(!roleHtml.includes("Menu Admin FIKMOTION"), "non-admin callback admin ditolak diam-diam");
     bot._setTgForTest(null);
 
-    // Bubble gagal kirim: dashboard tetap tampil. Edit gagal: hapus, kirim baru.
-    for (const failing of ["send-bubble", "edit"]) {
-      const calls = [];
-      await bot.showStartAnimation(777, user, {
-        sleepFn: async () => {},
-        apiFn: async (method, body) => {
-          const html = body.rich_message?.html || body.text || "";
-          if (failing === "send-bubble" && html.includes("Almost Ready")) throw new Error("gagal");
-          if (failing === "edit" && method === "editMessageText") throw new Error("gagal");
-          calls.push([method, html]);
-          return { message_id: 61 };
-        },
-      });
-      assert.ok(calls.at(-1)[0] === "sendRichMessage" && calls.at(-1)[1].includes("Premium Dashboard"), failing);
-      if (failing === "edit") assert.ok(calls.some((c) => c[0] === "deleteMessage"));
-    }
+    // Draft ditolak (mis. bukan chat private): dashboard tetap tampil.
+    const calls = [];
+    await bot.showStartAnimation(777, user, {
+      sleepFn: async () => {},
+      apiFn: async (method) => {
+        if (method === "sendRichMessageDraft") throw new Error("gagal");
+        calls.push(method);
+        return { message_id: 61 };
+      },
+    });
+    assert.deepStrictEqual(calls, ["sendRichMessage"]);
   }
 
   // --- Klik button dari pesan FOTO lama: wajib respon, ganti rich baru ---
