@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.14.0-redeem-daily-leaderboard";
+const BOT_VERSION = "1.15.0-console-log";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -413,6 +413,101 @@ function logAct(u, action, detail, ok = true, extra = {}) {
   db.logs.push({ ts: Date.now(), userId: u.id, name: u.name, role: u.role, action, detail, ok, ...extra });
   if (db.logs.length > 5000) db.logs = db.logs.slice(-5000);
   save();
+}
+
+// ---------- log console panel (stdout, berwarna + rapi) ----------
+// Log ini hanya untuk console panel/laptop pemilik bot. Isinya metadata
+// proses saja: waktu WIB, nama + ID pengguna, provider, jumlah, status,
+// durasi, dan sisa limit. Email hasil, kata sandi, link inbox/aktivasi,
+// token bot, dan kunci layanan TIDAK pernah ditulis ke console.
+const CONSOLE_COLORS = {
+  reset: "\x1b[0m", bold: "\x1b[1m", dim: "\x1b[2m",
+  cyan: "\x1b[36m", blue: "\x1b[34m", green: "\x1b[32m",
+  red: "\x1b[31m", yellow: "\x1b[33m",
+};
+let consoleLogWriter = (text) => console.log(text);
+const _setConsoleLogForTest = (fn) => { consoleLogWriter = fn || ((text) => console.log(text)); };
+// Bersihkan teks bebas (nama/error) sebelum masuk console: buang kode
+// ANSI/kontrol dari input, email, URL, dan pola token/kunci panjang.
+function cleanConsoleText(v, max = 72) {
+  let text = cleanDisplay(v)
+    .replace(/\x1b\[[0-9;]*m/g, "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email disembunyikan]")
+    .replace(/https?:\/\/\S+/gi, "[link disembunyikan]")
+    .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[rahasia disembunyikan]")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[rahasia disembunyikan]")
+    .replace(/\s+/g, " ").trim();
+  if ([...text].length > max) text = [...text].slice(0, max - 3).join("") + "...";
+  return text || "-";
+}
+const consolePad = (v, width) => {
+  const text = cleanConsoleText(v, width);
+  return text + " ".repeat(Math.max(0, width - [...text].length));
+};
+// Box console lebar tetap agar rapi di panel: header berwarna tebal,
+// label redup, nilai terang. Warna: proses cyan, sukses hijau,
+// gagal merah, peringatan kuning.
+function formatConsoleLog({ title, color = "cyan", rows = [] } = {}) {
+  const c = CONSOLE_COLORS[color] || CONSOLE_COLORS.cyan;
+  const width = 62;
+  const line = (content) => `${c}│${CONSOLE_COLORS.reset} ${content} ${c}│${CONSOLE_COLORS.reset}`;
+  const out = [
+    `${c}╭${"─".repeat(width + 2)}╮${CONSOLE_COLORS.reset}`,
+    line(`${c}${CONSOLE_COLORS.bold}${consolePad(title, width)}${CONSOLE_COLORS.reset}`),
+    `${c}├${"─".repeat(width + 2)}┤${CONSOLE_COLORS.reset}`,
+  ];
+  for (const [label, value] of rows) {
+    if (value === undefined || value === null || value === "") continue;
+    const labelText = consolePad(label, 14);
+    const valueText = consolePad(value, width - 17);
+    out.push(line(`${CONSOLE_COLORS.dim}${labelText}${CONSOLE_COLORS.reset} : ${valueText}`));
+  }
+  out.push(`${c}╰${"─".repeat(width + 2)}╯${CONSOLE_COLORS.reset}`);
+  return out.join("\n");
+}
+function writeConsoleLog(opts) {
+  try { consoleLogWriter(formatConsoleLog(opts)); } catch {}
+}
+const remainingText = (q) => !q ? "-" : (q.unlimited ? "Tanpa batas" : String(q.remaining));
+function logGenerateConsole(status, u, { provider = "-", total = "-", successCount, durationMs, remaining, note } = {}) {
+  const meta = {
+    proses: ["GENERATE AKUN - PROSES", "cyan", "Memproses"],
+    sukses: ["GENERATE AKUN - SUKSES", "green", "Sukses"],
+    sebagian: ["GENERATE AKUN - SEBAGIAN", "yellow", "Sebagian berhasil"],
+    gagal: ["GENERATE AKUN - GAGAL", "red", "Gagal"],
+    peringatan: ["GENERATE AKUN - PERINGATAN", "yellow", "Ditolak / menunggu"],
+  }[status] || ["GENERATE AKUN", "blue", status];
+  writeConsoleLog({ title: meta[0], color: meta[1], rows: [
+    ["Waktu", nowWIB(Date.now())],
+    ["Pengguna", `${cleanConsoleText(u?.name || "Pengguna", 40)} (${u?.id ?? "-"})`],
+    ["Role", ROLE_LABEL[u?.role] || u?.role || "-"],
+    ["Provider", provider],
+    ["Jumlah", total === "-" ? "-" : `${total} akun`],
+    ["Status", meta[2]],
+    ["Berhasil", successCount === undefined ? undefined : `${successCount} akun`],
+    ["Durasi", durationMs === undefined ? undefined : `${Math.max(0, Math.round(durationMs))} ms`],
+    ["Sisa limit", remaining],
+    ["Catatan", note ? cleanConsoleText(note) : undefined],
+  ] });
+}
+function logMagicConsole(status, u, { tahap = "-", durationMs, remaining, note } = {}) {
+  const meta = {
+    proses: ["MAGIC LINK - PROSES", "cyan", "Memproses"],
+    sukses: ["MAGIC LINK - SUKSES", "green", "Sukses"],
+    gagal: ["MAGIC LINK - GAGAL", "red", "Gagal"],
+    peringatan: ["MAGIC LINK - PERINGATAN", "yellow", "Ditolak / menunggu"],
+  }[status] || ["MAGIC LINK", "blue", status];
+  writeConsoleLog({ title: meta[0], color: meta[1], rows: [
+    ["Waktu", nowWIB(Date.now())],
+    ["Pengguna", `${cleanConsoleText(u?.name || "Pengguna", 40)} (${u?.id ?? "-"})`],
+    ["Role", ROLE_LABEL[u?.role] || u?.role || "-"],
+    ["Tahap", tahap],
+    ["Status", meta[2]],
+    ["Durasi", durationMs === undefined ? undefined : `${Math.max(0, Math.round(durationMs))} ms`],
+    ["Sisa limit", remaining],
+    ["Catatan", note ? cleanConsoleText(note) : undefined],
+  ] });
 }
 
 // ---------- Telegram ----------
@@ -1631,21 +1726,28 @@ async function doGenerate(chatId, msgId, u, provider, total) {
   finally { releaseOp(u.id); }
 }
 async function doGenerateInner(chatId, msgId, u, provider, total) {
-  if (db.settings.maintenance && !isAdmin(u.id)) return edit(chatId, msgId, `<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Coba lagi nanti.")}`, [backRow()]);
-  if (db.settings.providers[provider] === false) return edit(chatId, msgId, `Provider <b>${esc(provider)}</b> sedang dinonaktifkan admin. Pilih provider lain.`, [[btn("Pilih Provider Lain", "gen")], backRow()]);
-  const wait = db.settings.cooldownSec - Math.floor((Date.now() - u.lastGenerateAt) / 1000);
-  if (!isAdmin(u.id) && u.lastGenerateAt && wait > 0)
-    return edit(chatId, msgId, `Tunggu <b>${wait} detik</b> sebelum generate lagi.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]);
+  const genStartedAt = Date.now();
   const q = quotaOf(u);
-  if (!q.unlimited && total > q.remaining)
-    return edit(chatId, msgId, `Limit tidak cukup. Sisa hari ini <b>${q.remaining}</b>, kamu meminta <b>${total}</b>.`, [backRow()]);
-  if (!cfg.serviceKey) return edit(chatId, msgId, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]);
+  const genWarn = (note) => logGenerateConsole("peringatan", u, { provider, total,
+    durationMs: Date.now() - genStartedAt, remaining: remainingText(q), note });
+  if (db.settings.maintenance && !isAdmin(u.id)) { genWarn("Maintenance aktif");
+    return edit(chatId, msgId, `<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Coba lagi nanti.")}`, [backRow()]); }
+  if (db.settings.providers[provider] === false) { genWarn("Provider dinonaktifkan admin");
+    return edit(chatId, msgId, `Provider <b>${esc(provider)}</b> sedang dinonaktifkan admin. Pilih provider lain.`, [[btn("Pilih Provider Lain", "gen")], backRow()]); }
+  const wait = db.settings.cooldownSec - Math.floor((Date.now() - u.lastGenerateAt) / 1000);
+  if (!isAdmin(u.id) && u.lastGenerateAt && wait > 0) { genWarn(`Cooldown, tunggu ${wait} detik`);
+    return edit(chatId, msgId, `Tunggu <b>${wait} detik</b> sebelum generate lagi.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
+  if (!q.unlimited && total > q.remaining) { genWarn("Limit hari ini tidak cukup");
+    return edit(chatId, msgId, `Limit tidak cukup. Sisa hari ini <b>${q.remaining}</b>, kamu meminta <b>${total}</b>.`, [backRow()]); }
+  if (!cfg.serviceKey) { genWarn("Layanan belum dikonfigurasi admin");
+    return edit(chatId, msgId, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
   // "random" diwujudkan lokal dari provider konkret yang aktif, supaya
   // provider yang dimatikan admin tidak pernah kepilih upstream.
   let actualProvider = provider;
   if (provider === "random") {
     const pool = PROVIDERS.filter((x) => x !== "random" && db.settings.providers[x] !== false);
-    if (!pool.length) return edit(chatId, msgId, `Semua provider sedang dinonaktifkan admin.`, [backRow()]);
+    if (!pool.length) { genWarn("Semua provider dinonaktifkan admin");
+      return edit(chatId, msgId, `Semua provider sedang dinonaktifkan admin.`, [backRow()]); }
     actualProvider = pool[Math.floor(Math.random() * pool.length)];
   }
   const steps = [`Provider: ${actualProvider}`, `Jumlah: ${total}`, "Memproses...", "Biasanya 30-60 detik per akun."];
@@ -1653,15 +1755,20 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
     richDoc(richTitle("Memproses Generate"), richKv([["Provider", actualProvider], ["Jumlah", String(total)], ["Status", "Memproses..."], ["Estimasi", "30-60 detik per akun"]])),
     `<b>Memproses Generate</b>\n<blockquote>${steps.join("\n")}</blockquote>`);
   u.lastGenerateAt = Date.now(); save();
+  logGenerateConsole("proses", u, { provider: actualProvider, total, remaining: remainingText(q) });
   // Log channel generate hanya saat BERHASIL; proses/gagal tidak masuk log.
   let res;
   try { res = await upstreamCall("POST", "/api/bulk", { total, provider: actualProvider }, 330000); }
   catch { logAct(u, "generate", `${actualProvider} x${total} timeout`, false, { provider: actualProvider });
+    logGenerateConsole("gagal", u, { provider: actualProvider, total, successCount: 0,
+      durationMs: Date.now() - genStartedAt, remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
     return editRich(chatId, msgId, richDoc(richTitle("Generate Gagal"), richQuote("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])), `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
   const parsed = parseBulk(res.status, res.data, actualProvider);
   const accounts = parsed.accounts;
   if (!parsed.ok) {
     logAct(u, "generate", `${actualProvider} x${total} gagal: ${parsed.error}`, false, { provider: actualProvider });
+    logGenerateConsole("gagal", u, { provider: actualProvider, total, successCount: parsed.successCount || 0,
+      durationMs: Date.now() - genStartedAt, remaining: remainingText(quotaOf(u)), note: parsed.error });
     if (!isAdmin(u.id)) notifyAdminsBg(
       richDoc(richTitle("Generate Gagal"), richKv([["Pengguna", `${u.name} (${u.id})`], ["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]])),
       `<b>Generate gagal</b>\n${esc(u.name)} (${u.id})\n${esc(actualProvider)} x${total}: ${esc(parsed.error)}`);
@@ -1675,6 +1782,9 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   logAct(u, "generate", `${actualProvider} ${accounts.length}/${total} berhasil`, true, { provider: actualProvider, count: charged });
   logChannelBg(userEventLog("Generate Berhasil", u, [["Provider", actualProvider], ["Berhasil", `${accounts.length} dari ${total}`]]));
   const q2 = quotaOf(u);
+  logGenerateConsole(accounts.length < total ? "sebagian" : "sukses", u, { provider: actualProvider, total,
+    successCount: parsed.successCount, durationMs: Date.now() - genStartedAt, remaining: remainingText(q2),
+    note: accounts.length < total ? `Hanya ${accounts.length} dari ${total} akun berhasil` : undefined });
   let text = `<b>Selesai: ${accounts.length} Akun Premium Aktif</b>\n<blockquote>Provider ${esc(actualProvider)}. Simpan email di bawah, jangan dibagikan.</blockquote>\n`;
   const rows = [];
   accounts.forEach((a, i) => {
@@ -1743,15 +1853,27 @@ async function handleText(msg) {
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text);
 
   if (p.type === "act_email") {
-    if (!emailOk) return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "act")], backRow()]);
-    if (db.settings.maintenance && !isAdmin(u.id)) return replyEdit(`Sedang maintenance. Coba lagi nanti.`, [backRow()]);
+    const magicStartedAt = Date.now();
+    if (!emailOk) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+        durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Alamat email tidak valid" });
+      return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "act")], backRow()]); }
+    if (db.settings.maintenance && !isAdmin(u.id)) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+        durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Maintenance aktif" });
+      return replyEdit(`Sedang maintenance. Coba lagi nanti.`, [backRow()]); }
     const m = { message_id: await progressId(`<b>Mengirim Magic Link</b>\n<blockquote>${esc(text)}</blockquote>`) };
-    if (!cfg.serviceKey) return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]);
+    if (!cfg.serviceKey) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+        durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Layanan belum dikonfigurasi admin" });
+      return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
+    logMagicConsole("proses", u, { tahap: "Kirim magic link", remaining: remainingText(quotaOf(u)) });
     try {
       const res = await upstreamCall("POST", "/api/send", { gmail: text });
       if (!res.ok) { logAct(u, "activate/send", text, false);
+        logMagicConsole("gagal", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
+          remaining: remainingText(quotaOf(u)), note: res.error });
         logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", text]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Coba Lagi", "act")], backRow()]); }
       logAct(u, "activate/send", text, true);
+      logMagicConsole("sukses", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
+        remaining: remainingText(quotaOf(u)), note: "Magic link terkirim" });
       logChannelBg(userEventLog("Magic Link Terkirim", u, [["Email", maskEmail(text)]]));
       pending.set(u.id, { type: "act_link", email: text, msgId: m.message_id });
       return editRich(chatId, m.message_id,
@@ -1759,31 +1881,48 @@ async function handleText(msg) {
           richSub("Langkah Berikutnya"), richList(["Buka inbox atau spam email tersebut.", "Salin link aktivasi dari Alight Motion.", "Kirim link-nya ke chat ini."], true)),
         `<b>Magic Link Terkirim</b>\nKe <b>${esc(text)}</b>.\n\nBuka inbox atau spam email itu, salin link aktivasi dari Alight Motion, lalu <b>kirim link-nya ke chat ini</b>.`,
         [[btn("Batal", "menu")]]);
-    } catch { logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", "Koneksi timeout"]]));
+    } catch { logMagicConsole("gagal", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
+        remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
+      logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "act_link") {
-    if (!/^https?:\/\//.test(text)) { pending.set(u.id, p); return replyEdit(`Itu bukan link. Salin link aktivasi dari email kamu lalu kirim ke sini.`, [[btn("Batal", "menu")]]); }
+    const magicStartedAt = Date.now();
+    if (!/^https?:\/\//.test(text)) { pending.set(u.id, p);
+      logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
+        remaining: remainingText(quotaOf(u)), note: "Input bukan link aktivasi" });
+      return replyEdit(`Itu bukan link. Salin link aktivasi dari email kamu lalu kirim ke sini.`, [[btn("Batal", "menu")]]); }
     const q = quotaOf(u);
-    if (!q.unlimited && q.remaining < 1) return replyEdit(`Limit hari ini habis. Reset 00.00 WIB.`, [backRow()]);
+    if (!q.unlimited && q.remaining < 1) { logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi",
+        durationMs: Date.now() - magicStartedAt, remaining: remainingText(q), note: "Limit hari ini habis" });
+      return replyEdit(`Limit hari ini habis. Reset 00.00 WIB.`, [backRow()]); }
     const m = { message_id: await progressId(`<b>Memverifikasi Aktivasi</b>\n<blockquote>${esc(p.email)}</blockquote>`) };
-    if (!cfg.serviceKey) return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]);
+    if (!cfg.serviceKey) { logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi",
+        durationMs: Date.now() - magicStartedAt, remaining: remainingText(q), note: "Layanan belum dikonfigurasi admin" });
+      return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
+    logMagicConsole("proses", u, { tahap: "Verifikasi aktivasi", remaining: remainingText(q) });
     try {
       const res = await upstreamCall("POST", "/api/verif", { gmail: p.email, link: text });
       const d = res.data || {};
       if (!res.ok) { logAct(u, "activate/verify", p.email, false);
+        logMagicConsole("gagal", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
+          remaining: remainingText(quotaOf(u)), note: res.error });
         logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", p.email]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Minta Link Baru", "act")], backRow()]); }
       const validUntil = d.userData?.validUntil || d.validUntil || null;
       u.usedToday += 1; u.totalUsed += 1; u.magicCount = (u.magicCount || 0) + 1;
       u.history.unshift({ ts: Date.now(), email: p.email, inbox: null, provider: "aktivasi", premium: true });
       save(); logAct(u, "activate/verify", p.email, true, { count: 1 });
+      logMagicConsole("sukses", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
+        remaining: remainingText(quotaOf(u)), note: "Premium aktif" });
       logChannelBg(userEventLog("Magic Link Berhasil", u, [["Email", maskEmail(p.email)], ["Status", "Premium aktif"]]));
       return editRich(chatId, m.message_id,
         richDoc(richTitle("Premium Aktif"), richKv([["Email", p.email], ["Status", "Premium aktif"], ...(validUntil ? [["Berlaku sampai", String(validUntil)]] : [])]),
           richP("Masuk Alight Motion memakai email ini."), richFooter(nowWIB(Date.now()))),
         `<b>Premium Aktif</b>\nEmail: <b>${esc(p.email)}</b>${validUntil ? `\nBerlaku sampai: <b>${esc(validUntil)}</b>` : ""}\n\nMasuk Alight Motion memakai email ini.`,
         [[copyBtn("Salin Email", p.email)], backRow()]);
-    } catch { logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
+    } catch { logMagicConsole("gagal", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
+        remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
+      logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "redeem_code") return redeemCodeForUser(chatId, promptMsgId, u, text);
@@ -2516,5 +2655,6 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   dailyClaimAmount, showDailyClaim, claimDaily, LB_CATEGORIES, LB_PAGE_SIZE, leaderboardData, showLeaderboard,
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,
+  CONSOLE_COLORS, cleanConsoleText, formatConsoleLog, logGenerateConsole, logMagicConsole, _setConsoleLogForTest,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

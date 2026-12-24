@@ -9,6 +9,8 @@ const assert = require("assert");
 const fs = require("fs");
 const bot = require("./index.js");
 const { esc, quotaOf, isAdmin, PROVIDERS, userMenuRows } = bot;
+// Log console berwarna diuji khusus di bloknya; mock lain tidak perlu spam stdout test.
+bot._setConsoleLogForTest(() => {});
 assert.strictEqual(esc("<b>&"), "&lt;b&gt;&amp;");
 assert.strictEqual(isAdmin(111), true);
 assert.strictEqual(isAdmin(222), false);
@@ -1050,6 +1052,79 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     for (const label of ["Klaim Bonus Harian", "Kode Redeem", "Leaderboard"])
       assert.ok(feat.includes(label), `menu Fitur ada ${label}`);
     bot._setTgForTest(null);
+  }
+
+
+  // --- Log console panel berwarna + rapi, tanpa rahasia ---
+  {
+    const consoleLogs = [];
+    bot._setConsoleLogForTest((text) => consoleLogs.push(text));
+    const calls = [];
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 900 }; });
+    bot.cfg.serviceKey = "KUNCI_RAHASIA_UJI";
+    const realFetchLog = global.fetch;
+    const from = { id: 888001, first_name: "Log Uji", username: "loguji_secret" };
+    await bot.handleText({ from, chat: { id: from.id }, text: "/menu" });
+    const u = bot.db.users["888001"];
+    u.lastGenerateAt = 0; u.usedToday = 0; u.history = [];
+
+    // Generate sukses: proses cyan + sukses hijau, box rapi, metadata lengkap.
+    global.fetch = async () => ({ status: 200, json: async () => ({ success: true, successCount: 1,
+      batch: [{ email: "rahasia@akunlama.com", password: "SANDI_RAHASIA", provider: "akunlama", premium: true }] }) });
+    consoleLogs.length = 0;
+    await bot.doGenerate(from.id, 900, u, "akunlama", 1);
+    let joined = consoleLogs.join("\n");
+    assert.ok(joined.includes("\x1b[36m") && joined.includes("GENERATE AKUN - PROSES"), "log generate proses cyan");
+    assert.ok(joined.includes("\x1b[32m") && joined.includes("GENERATE AKUN - SUKSES"), "log generate sukses hijau");
+    assert.ok(joined.includes("╭") && joined.includes("│") && joined.includes("╰"), "log console bentuk box rapi");
+    assert.ok(joined.includes("WIB") && joined.includes("Log Uji (888001)"), "log waktu WIB + nama/ID user");
+    assert.ok(joined.includes("akunlama") && joined.includes("1 akun") && joined.includes("Durasi") &&
+      joined.includes(" ms") && joined.includes("Sisa limit"), "log provider/jumlah/durasi/sisa limit");
+    for (const secret of ["rahasia@akunlama.com", "SANDI_RAHASIA", "KUNCI_RAHASIA_UJI", "loguji_secret"])
+      assert.ok(!joined.includes(secret), `log console tidak boleh bocor: ${secret}`);
+
+    // Generate gagal: merah, error dibersihkan dari email/link/token.
+    u.lastGenerateAt = 0;
+    global.fetch = async () => ({ status: 502, json: async () => ({ success: false,
+      message: "gagal untuk rahasia@akunlama.com https://contoh.test/rahasia" }) });
+    consoleLogs.length = 0;
+    await bot.doGenerate(from.id, 900, u, "akunlama", 1);
+    joined = consoleLogs.join("\n");
+    assert.ok(joined.includes("\x1b[31m") && joined.includes("GENERATE AKUN - GAGAL"), "log generate gagal merah");
+    assert.ok(!joined.includes("rahasia@akunlama.com") && !joined.includes("contoh.test"),
+      "log gagal membersihkan email/link dari error");
+
+    // Peringatan kuning: limit tidak cukup.
+    u.usedToday = 10; u.lastGenerateAt = 0;
+    consoleLogs.length = 0;
+    await bot.doGenerate(from.id, 900, u, "akunlama", 1);
+    joined = consoleLogs.join("\n");
+    assert.ok(joined.includes("\x1b[33m") && joined.includes("PERINGATAN"), "log peringatan kuning");
+    u.usedToday = 0;
+
+    // Magic link kirim + verifikasi sukses: cyan proses, hijau sukses, tanpa email/link.
+    let fetchStep = 0;
+    global.fetch = async () => { fetchStep++;
+      return { status: 200, json: async () => fetchStep === 1 ? { success: true } :
+        { success: true, userData: { validUntil: "2027-01-01" } } }; };
+    consoleLogs.length = 0;
+    await bot.handleCallback({ id: "cb-log-act", from, message: { chat: { id: from.id }, message_id: 900 }, data: "act" });
+    await bot.handleText({ from, chat: { id: from.id }, text: "pemilik@contoh.com" });
+    await bot.handleText({ from, chat: { id: from.id }, text: "https://contoh.test/aktivasi-rahasia" });
+    joined = consoleLogs.join("\n");
+    assert.ok(joined.includes("MAGIC LINK - PROSES") && joined.includes("MAGIC LINK - SUKSES"),
+      "log magic link proses + sukses");
+    assert.ok(joined.includes("Kirim magic link") && joined.includes("Verifikasi aktivasi"),
+      "log magic link dua tahap");
+    for (const secret of ["pemilik@contoh.com", "aktivasi-rahasia", "KUNCI_RAHASIA_UJI"])
+      assert.ok(!joined.includes(secret), `log magic tidak boleh bocor: ${secret}`);
+
+    // Format langsung: warna per status + sanitasi teks bebas.
+    assert.ok(bot.formatConsoleLog({ title: "UJI", color: "yellow", rows: [["Catatan", "a@b.com"]] })
+      .includes("[email disembunyikan]"), "format console menyembunyikan email");
+    global.fetch = realFetchLog; bot.cfg.serviceKey = "";
+    bot._setTgForTest(null); bot._setConsoleLogForTest(() => {});
+    delete bot.db.users["888001"];
   }
 
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
