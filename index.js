@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.18.0-api-token-settings";
+const BOT_VERSION = "1.19.0-single-instance-restart";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -46,6 +46,9 @@ const cfg = {
   fikKey: cleanSecret(fileCfg.FIKMOTION_API_KEY),
   fikBaseUrl: String(fileCfg.FIKMOTION_BASE_URL || fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id").replace(/\/$/, ""),
   autoUpdate: fileCfg.AUTO_UPDATE !== false && String(fileCfg.AUTO_UPDATE).toLowerCase() !== "false",
+  // Opsional: "" = otomatis (panel exit, terminal spawn), "exit" =
+  // panel auto-restart, "spawn" = terminal spawn proses baru.
+  restartMode: String(fileCfg.RESTART_MODE || "").trim().toLowerCase(),
 };
 // Normalisasi daftar satpam join: terima array objek {id,url,title}
 // atau string "id | url | judul". ID boleh -1001234567890 atau @username.
@@ -90,6 +93,15 @@ function save() {
     fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
     fs.renameSync(tmp, DB_FILE);
   }, 150);
+}
+// Sebelum restart/exit, tulis data.json sekarang juga (jangan tunggu
+// debounce save) supaya proses baru membaca data paling akhir.
+function flushSaveSync() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const tmp = DB_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
+  fs.renameSync(tmp, DB_FILE);
 }
 const todayWIB = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 const nowWIB = (ts) => new Date(ts + 7 * 3600e3).toISOString().replace("T", " ").slice(0, 19) + " WIB";
@@ -272,13 +284,320 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
   }
 }
 const checkForUpdate = (opts = {}) => checkForUpdateUsing(fetch, { dir: updateDir(), ...opts });
-function restartSelf(opts = {}) {
+// ---------- single-instance guard + restart bersih ----------
+// Dulu restartSelf langsung spawn proses baru sementara proses lama
+// masih long-polling getUpdates, jadi dua instance rebutan polling dan
+// Telegram menjawab Conflict. Di terminal proses baru juga detached
+// dengan stdio ignore sehingga tidak terlihat; user menjalankan
+// npm start lagi dan makin bentrok.
+//
+// Urutan sekarang:
+// 1. polling lama dihentikan (getUpdates yang sedang jalan di-abort)
+//    dan handler update yang sedang berjalan ditunggu selesai;
+// 2. terminal/lokal: spawn satu proses baru detached, stdio inherit
+//    (log tetap terlihat), env penanda berisi PID proses lama;
+//    proses baru menunggu PID lama benar-benar exit sebelum mengambil
+//    lock dan mulai polling, lalu proses lama exit;
+// 3. panel Pterodactyl: TIDAK spawn (panel yang auto-restart proses
+//    utama), cukup berhenti polling bersih lalu exit sekali supaya
+//    tidak ada proses yatim + proses panel jalan barengan;
+// 4. spawn gagal: exit dengan pesan jelas, jalankan npm start manual.
+// Lock file PID di folder bot mencegah instance kedua dari folder yang
+// sama ikut polling; instance kedua berhenti dengan pesan jelas.
+const INSTANCE_LOCK_FILE = ".bot-instance.lock";
+const activeLockFiles = new Set();
+let currentInstanceLock = null;
+let pollingController = null;
+let restartInProgress = null;
+
+function isPidAlive(pid, killImpl) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    (killImpl || process.kill.bind(process))(n, 0);
+    return true;
+  } catch (e) {
+    // EPERM = proses ada tapi tidak boleh disinyal; ESRCH = tidak ada.
+    return Boolean(e && e.code === "EPERM");
+  }
+}
+function acquireInstanceLock(opts = {}) {
+  const dir = opts.dir || __dirname;
+  const pid = Number(opts.pid || process.pid);
+  const instanceId = String(opts.instanceId || crypto.randomBytes(8).toString("hex"));
+  const lockFile = path.join(dir, INSTANCE_LOCK_FILE);
+  const aliveImpl = opts.isPidAliveImpl || ((p) => isPidAlive(p, opts.killImpl));
+  if (activeLockFiles.has(lockFile)) {
+    const existing = readJsonSafe(lockFile) || {};
+    return { ok: false, reason: "already-running", lockFile, pid,
+      existingPid: Number(existing.pid || pid), existing };
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockFile, "wx");
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ pid, instanceId, startedAt: Date.now(), version: BOT_VERSION }, null, 1));
+      } finally { fs.closeSync(fd); }
+      activeLockFiles.add(lockFile);
+      return { ok: true, lockFile, pid, instanceId };
+    } catch (e) {
+      if (!e || e.code !== "EEXIST") throw e;
+      const existing = readJsonSafe(lockFile) || {};
+      const existingPid = Number(existing.pid || 0);
+      // PID yang sama persis tidak mungkin proses lain yang hidup
+      // bersamaan: itu lock sisa incarnation sebelumnya (mis. PID
+      // container panel dipakai ulang) dan aman diganti. Lock milik
+      // proses ini sendiri sudah ditolak activeLockFiles di atas.
+      const stale = !existingPid || existingPid === pid || !aliveImpl(existingPid);
+      if (!stale)
+        return { ok: false, reason: "already-running", lockFile, pid, existingPid, existing };
+      try { fs.unlinkSync(lockFile); } catch {}
+    }
+  }
+  return { ok: false, reason: "lock-race", lockFile, pid, existingPid: 0 };
+}
+function releaseInstanceLock(lock) {
+  const target = lock || currentInstanceLock;
+  if (!target || !target.lockFile) return false;
+  activeLockFiles.delete(target.lockFile);
+  if (currentInstanceLock && currentInstanceLock.lockFile === target.lockFile)
+    currentInstanceLock = null;
+  try {
+    const existing = readJsonSafe(target.lockFile) || {};
+    // Hanya hapus lock milik instance ini, jangan hapus lock proses lain.
+    if (existing.instanceId && target.instanceId && existing.instanceId !== target.instanceId)
+      return false;
+    fs.unlinkSync(target.lockFile);
+    return true;
+  } catch { return false; }
+}
+// Proses baru hasil restart menunggu proses lama exit dulu. Selama
+// menunggu ia belum mengambil lock dan belum polling sama sekali.
+async function waitForParentExit(opts = {}) {
+  const env = opts.env || process.env;
+  const parentPid = Number(opts.parentPid ?? env.FIKMOTION_BOT_RESTARTED_FROM_PID ?? 0);
+  const ownPid = Number(opts.pid || process.pid);
+  if (!parentPid || parentPid === ownPid) return { waited: false, parentPid: 0 };
+  const aliveImpl = opts.isPidAliveImpl || ((p) => isPidAlive(p, opts.killImpl));
+  const sleepImpl = opts.sleepImpl || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const timeoutMs = Number(opts.timeoutMs ?? 15000);
+  const intervalMs = Number(opts.intervalMs ?? 100);
+  const started = Date.now();
+  while (aliveImpl(parentPid)) {
+    if (Date.now() - started >= timeoutMs)
+      return { waited: true, parentPid, timeout: true, waitedMs: Date.now() - started };
+    await sleepImpl(intervalMs);
+  }
+  return { waited: true, parentPid, timeout: false, waitedMs: Date.now() - started };
+}
+function detectPanelRuntime(env = process.env) {
+  const e = env || {};
+  return Boolean(
+    e.P_SERVER_UUID || e.P_SERVER_LOCATION || e.PTERODACTYL_SERVER_UUID ||
+    (e.SERVER_MEMORY && e.SERVER_IP && e.SERVER_PORT));
+}
+function restartModeFor(opts = {}) {
+  const env = opts.env || process.env;
+  const forced = String(opts.mode || cfg.restartMode || env.FIKMOTION_BOT_RESTART_MODE || "").trim().toLowerCase();
+  if (forced === "spawn" || forced === "exit") return forced;
+  return detectPanelRuntime(env) ? "exit" : "spawn";
+}
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+// Controller polling yang bisa dihentikan bersih: stop() meng-abort
+// getUpdates yang sedang long-polling dan menunggu loop benar-benar
+// keluar, jadi tidak ada getUpdates kedua dari proses yang sama.
+function createPollingController(opts = {}) {
+  const tgFn = opts.tgFn || ((method, body, callOpts) => tg(method, body, callOpts));
+  const dispatchFn = opts.dispatchFn || ((up) => dispatchUpdate(up));
+  const logError = opts.logError || ((e) => console.error("polling error:", e.message));
+  const state = {
+    running: false, stopping: false, offset: 0, loopPromise: null,
+    abortController: null, sleepResolve: null, sleepTimer: null, conflicts: 0,
+  };
+  const interruptibleSleep = (ms) => new Promise((resolve) => {
+    state.sleepResolve = resolve;
+    state.sleepTimer = setTimeout(() => {
+      state.sleepTimer = null; state.sleepResolve = null; resolve();
+    }, ms);
+  });
+  async function start(initialOffset = 0) {
+    if (state.running) return state.loopPromise;
+    state.stopping = false;
+    state.running = true;
+    state.offset = Number(initialOffset || 0);
+    state.loopPromise = (async () => {
+      try {
+        while (!state.stopping) {
+          const ctrl = new AbortController();
+          state.abortController = ctrl;
+          try {
+            const updates = await tgFn("getUpdates",
+              { offset: state.offset, timeout: 50, allowed_updates: ["message", "callback_query"] },
+              { signal: ctrl.signal });
+            if (state.stopping) break;
+            state.conflicts = 0;
+            for (const up of updates || []) {
+              state.offset = up.update_id + 1;
+              // Jangan await handler: generate satu user tidak boleh
+              // menahan update user lain (lock per-user tetap berlaku).
+              dispatchFn(up);
+            }
+          } catch (e) {
+            if (state.stopping || ctrl.signal.aborted || e?.name === "AbortError") break;
+            const conflict = /conflict|terminated by other getupdates/i.test(String(e?.message || e));
+            if (conflict) state.conflicts++;
+            logError(e, { conflict, conflicts: state.conflicts });
+            // Conflict = instance lain (mis. panel + laptop token sama)
+            // sedang polling. Backoff lebih lama supaya tidak rebutan
+            // tiap 3 detik; lock folder hanya menjaga folder yang sama.
+            await interruptibleSleep(conflict ? 10000 : 3000);
+          } finally {
+            if (state.abortController === ctrl) state.abortController = null;
+          }
+        }
+      } finally {
+        state.running = false;
+        state.abortController = null;
+      }
+      return { offset: state.offset };
+    })();
+    return state.loopPromise;
+  }
+  async function stop() {
+    const wasRunning = state.running;
+    state.stopping = true;
+    try { state.abortController?.abort(); } catch {}
+    if (state.sleepTimer) { clearTimeout(state.sleepTimer); state.sleepTimer = null; }
+    if (state.sleepResolve) { const r = state.sleepResolve; state.sleepResolve = null; r(); }
+    if (state.loopPromise) await state.loopPromise.catch(() => {});
+    return { wasRunning, offset: state.offset };
+  }
+  return { state, start, stop };
+}
+// Tunggu handler update yang sedang jalan (generate/magic/menu) selesai
+// sebelum restart, dengan batas waktu supaya handler yang macet tidak
+// mengunci restart selamanya. Polling sudah berhenti sebelum ini.
+async function waitForInflight(opts = {}) {
+  const pending = opts.pending || [...inflight];
+  if (!pending.length) return { waited: 0, timedOut: false };
+  const timeoutMs = Number(opts.timeoutMs ?? 30000);
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  const done = Promise.allSettled(pending).then(() => "done");
+  const result = await Promise.race([done, timeout]);
+  if (timer) clearTimeout(timer);
+  return { waited: pending.length, timedOut: result === "timeout" };
+}
+async function stopPollingCleanly(opts = {}) {
+  const logStage = opts.logStageImpl || logRestartConsole;
+  const controller = opts.controller || pollingController;
+  logStage("proses", "Menghentikan polling proses lama", [
+    ["Tahap", "Stop getUpdates"], ["PID lama", String(process.pid)],
+  ]);
+  let stopped = { wasRunning: false };
+  if (controller) stopped = await controller.stop();
+  const inflightResult = await waitForInflight({
+    pending: opts.pending, timeoutMs: opts.inflightTimeoutMs,
+  });
+  logStage(inflightResult.timedOut ? "peringatan" : "sukses",
+    inflightResult.timedOut ? "Polling berhenti, handler lama melewati batas tunggu" : "Polling proses lama berhenti bersih", [
+      ["Polling aktif", stopped.wasRunning ? "Ya, sudah dihentikan" : "Tidak sedang polling"],
+      ["Handler ditunggu", String(inflightResult.waited)],
+      ["Status", inflightResult.timedOut ? "Lanjut restart, polling sudah berhenti" : "Siap restart satu instance"],
+    ]);
+  return { ...stopped, inflight: inflightResult };
+}
+function waitForSpawn(child, timeoutMs = 5000) {
+  if (!child || typeof child.once !== "function") return Promise.resolve(child);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("proses baru tidak terkonfirmasi jalan"));
+    }, timeoutMs);
+    child.once("error", (e) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); reject(e);
+    });
+    child.once("spawn", () => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); resolve(child);
+    });
+  });
+}
+async function restartSelfOnce(opts = {}) {
+  const env = opts.env || process.env;
+  const mode = restartModeFor({ ...opts, env });
+  const logStage = opts.logStageImpl || logRestartConsole;
+  const exitImpl = opts.exitImpl || ((code) => process.exit(code));
+  const releaseLock = opts.releaseLockImpl || (() => releaseInstanceLock(opts.lock || currentInstanceLock));
+  const reason = opts.reason || "Update terpasang";
+  logStage("proses", "Restart bot satu instance", [
+    ["Alasan", reason], ["Mode", mode === "exit" ? "Panel (exit, panel auto-restart)" : "Terminal (spawn proses baru)"],
+    ["PID lama", String(process.pid)], ["Versi", BOT_VERSION],
+  ]);
+  try { (opts.flushSaveImpl || flushSaveSync)(); } catch {}
+  // Wajib: polling lama berhenti dulu sebelum proses baru dibuat.
+  await (opts.stopPollingImpl || (() => stopPollingCleanly({ logStageImpl: logStage, inflightTimeoutMs: opts.inflightTimeoutMs })))();
+
+  if (mode === "exit") {
+    releaseLock();
+    logStage("sukses", "Bot berhenti bersih, panel akan auto-restart", [
+      ["Tahap", "Exit sekali"], ["Status", "Tidak spawn proses yatim"],
+    ]);
+    exitImpl(0);
+    return { ok: true, mode, exitCode: 0 };
+  }
+
   const spawnImpl = opts.spawnImpl || require("child_process").spawn;
-  const child = spawnImpl(process.execPath, [path.join(__dirname, "index.js")],
-    { detached: true, stdio: "ignore", cwd: __dirname });
+  const dir = opts.dir || __dirname;
+  const childEnv = {
+    ...env,
+    FIKMOTION_BOT_SINGLE_INSTANCE: "1",
+    FIKMOTION_BOT_RESTARTED_FROM_PID: String(process.pid),
+    FIKMOTION_BOT_RESTART_COUNT: String(Number(env.FIKMOTION_BOT_RESTART_COUNT || 0) + 1),
+  };
+  let child;
+  try {
+    child = spawnImpl(opts.execPath || process.execPath, [path.join(dir, "index.js")], {
+      detached: true,
+      // stdio inherit: log proses baru tetap terlihat di terminal yang
+      // sama, tidak hilang seperti stdio ignore dulu.
+      stdio: "inherit",
+      cwd: dir,
+      env: childEnv,
+    });
+    await waitForSpawn(child, Number(opts.spawnTimeoutMs ?? 5000));
+  } catch (e) {
+    releaseLock();
+    logStage("gagal", "Restart otomatis gagal, jalankan manual", [
+      ["Tahap", "Spawn proses baru gagal"],
+      ["Penyebab", cleanConsoleText(e?.message || e)],
+      ["Tindakan", "Jalankan npm start manual sekali"],
+    ]);
+    console.error("[auto-update] Spawn proses baru gagal: " + String(e?.message || e) +
+      ". Update sudah terpasang, jalankan npm start manual sekali.");
+    exitImpl(1);
+    return { ok: false, mode, exitCode: 1, error: e };
+  }
   if (child && child.unref) child.unref();
-  (opts.exitImpl || (() => setTimeout(() => process.exit(0), 300)))();
-  return child;
+  // Lock dilepas sebelum exit; proses baru tetap menunggu PID lama
+  // exit (env penanda) sebelum mengambil lock dan polling.
+  releaseLock();
+  logStage("sukses", "Proses baru jalan, proses lama exit", [
+    ["PID lama", String(process.pid)], ["PID baru", String(child?.pid || "-")],
+    ["Status", "Satu instance, tidak rebutan polling"],
+  ]);
+  exitImpl(0);
+  return { ok: true, mode, exitCode: 0, child };
+}
+function restartSelf(opts = {}) {
+  if (restartInProgress) return restartInProgress;
+  restartInProgress = restartSelfOnce(opts).finally(() => { restartInProgress = null; });
+  return restartInProgress;
 }
 
 // Penanda notifikasi update manual: ditulis sebelum update dipasang,
@@ -579,17 +898,33 @@ function logMagicConsole(status, u, { tahap = "-", durationMs, remaining, note }
   ] });
 }
 
+// Log console berwarna tahap update/restart/single-instance.
+function logRestartConsole(status, title, rows = []) {
+  const meta = {
+    proses: ["AUTO-UPDATE / RESTART - PROSES", "cyan"],
+    sukses: ["AUTO-UPDATE / RESTART - SUKSES", "green"],
+    gagal: ["AUTO-UPDATE / RESTART - GAGAL", "red"],
+    peringatan: ["AUTO-UPDATE / RESTART - PERINGATAN", "yellow"],
+  }[status] || ["AUTO-UPDATE / RESTART", "blue"];
+  writeConsoleLog({ title: meta[0], color: meta[1], rows: [
+    ["Waktu", nowWIB(Date.now())],
+    ["Tahap", title],
+    ...rows,
+  ] });
+}
+
 // ---------- Telegram ----------
-async function tgReal(method, body = {}) {
+async function tgReal(method, body = {}, opts = {}) {
   const r = await fetch(`https://api.telegram.org/bot${cfg.token}/${method}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    signal: opts.signal,
   });
   const j = await r.json().catch(() => ({}));
   if (!j.ok) throw new Error(`${method}: ${j.description || r.status}`);
   return j.result;
 }
 let tgImpl = tgReal;
-const tg = (method, body) => tgImpl(method, body);
+const tg = (method, body, opts) => tgImpl(method, body, opts);
 const _setTgForTest = (fn) => { tgImpl = fn || tgReal; };
 // Warna tombol resmi Telegram (InlineKeyboardButton.style):
 // primary = biru (aksi utama/navigasi), success = hijau (konfirmasi/
@@ -2634,7 +2969,12 @@ async function handleCallbackInner(cb, answer) {
           richKv([["Versi bot", BOT_VERSION], ["Commit baru", String(res.commit || check.commit).slice(0, 7)], ["Status", "Restart"] ])),
         `<b>Memasang Update</b>\nUpdate terpasang, bot restart sekarang. Pesan sukses update akan dikirim setelah bot versi baru jalan.`,
         [backRow("adm")]);
-      setTimeout(() => (restartImplForTest || restartSelf)(), restartImplForTest ? 0 : 1500);
+      setTimeout(() => {
+        // restartSelf menghentikan polling lama dulu, menunggu handler
+        // selesai, baru spawn/exit satu instance (tanpa Conflict).
+        Promise.resolve((restartImplForTest || (() => restartSelf({ reason: "Update manual admin terpasang" })))())
+          .catch((e) => console.error("[auto-update] restart gagal:", e.message));
+      }, restartImplForTest ? 0 : 1500);
       return out;
     }
     // Gagal memasang: penanda dihapus, admin langsung diberi tahu.
@@ -2953,10 +3293,96 @@ function dispatchUpdate(up) {
   run.finally(() => inflight.delete(run));
   return run;
 }
+pollingController = createPollingController({
+  tgFn: (method, body, opts) => tg(method, body, opts),
+  dispatchFn: dispatchUpdate,
+  logError: (e, info = {}) => {
+    if (info.conflict) {
+      logRestartConsole("peringatan", "Polling Conflict: instance lain sedang jalan", [
+        ["Penyebab", "Bot token sama polling di tempat lain"],
+        ["Tindakan", "Matikan instance lain (panel atau laptop), sisakan satu"],
+        ["Status", "Menunggu 10 detik, tidak rebutan tiap 3 detik"],
+      ]);
+    }
+    console.error("polling error:", e.message);
+  },
+});
+let shutdownStarted = false;
+function installShutdownHandlers() {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    process.once(signal, async () => {
+      if (shutdownStarted) return;
+      shutdownStarted = true;
+      logRestartConsole("peringatan", `Sinyal ${signal} diterima, berhenti bersih`, [
+        ["PID", String(process.pid)], ["Status", "Stop polling lalu exit"],
+      ]);
+      try { await stopPollingCleanly({ inflightTimeoutMs: 10000 }); } catch {}
+      try { flushSaveSync(); } catch {}
+      releaseInstanceLock();
+      process.exit(code);
+    });
+  }
+}
 async function main() {
+  // Proses baru hasil restart: tunggu proses lama exit sebelum lock
+  // dan polling, supaya tidak pernah ada dua getUpdates bersamaan.
+  const parentWait = await waitForParentExit();
+  if (parentWait.waited && parentWait.timeout) {
+    logRestartConsole("gagal", "Proses lama belum exit, bot baru tidak polling", [
+      ["PID lama", String(parentWait.parentPid)], ["PID baru", String(process.pid)],
+      ["Tindakan", "Matikan proses lama, lalu jalankan npm start manual sekali"],
+    ]);
+    console.error("[auto-update] Proses lama PID " + parentWait.parentPid +
+      " belum exit. Bot baru berhenti supaya tidak Conflict; matikan proses lama lalu jalankan npm start manual sekali.");
+    process.exit(1);
+    return;
+  }
+  if (parentWait.waited) {
+    logRestartConsole("sukses", "Proses lama sudah exit, bot baru mengambil alih", [
+      ["PID lama", String(parentWait.parentPid)], ["PID baru", String(process.pid)],
+      ["Status", "Satu instance"],
+    ]);
+    // Beri Telegram sesaat melepas long-polling proses lama.
+    await sleepMs(750);
+  }
+  try {
+    currentInstanceLock = acquireInstanceLock();
+  } catch (e) {
+    logRestartConsole("gagal", "Lock single-instance gagal dibuat", [
+      ["Penyebab", cleanConsoleText(e?.message || e)],
+      ["Tindakan", "Periksa izin folder bot, lalu npm start manual"],
+    ]);
+    process.exit(1);
+    return;
+  }
+  if (!currentInstanceLock.ok) {
+    logRestartConsole("gagal", "Bot sudah jalan di folder ini, instance kedua berhenti", [
+      ["PID instance aktif", String(currentInstanceLock.existingPid || "-")],
+      ["PID instance ini", String(process.pid)],
+      ["Tindakan", "Jangan npm start lagi; pakai instance yang sudah jalan"],
+    ]);
+    console.error("[single-instance] Bot sudah jalan (PID " +
+      (currentInstanceLock.existingPid || "-") + ") di folder ini. Instance kedua berhenti supaya tidak polling Conflict.");
+    currentInstanceLock = null;
+    process.exit(1);
+    return;
+  }
+  installShutdownHandlers();
   const upd = await checkForUpdate().catch((e) => { console.error("[auto-update] " + e.message); return { status: "failed" }; });
-  if (upd.status === "updated") { console.log("[auto-update] Restart bot dengan versi baru..."); restartSelf(); return; }
-  if (!cfg.token) { console.error("BOT_TOKEN belum diisi. Isi di config.js (lihat README)."); process.exit(1); }
+  if (upd.status === "updated") {
+    logRestartConsole("sukses", "Update terpasang, restart satu instance", [
+      ["Commit", String(upd.commit || "-").slice(0, 7)],
+      ["Mode", restartModeFor() === "exit" ? "Panel auto-restart" : "Terminal spawn proses baru"],
+    ]);
+    await restartSelf({ reason: "Auto-update saat start terpasang" });
+    return;
+  }
+  if (!cfg.token) {
+    console.error("BOT_TOKEN belum diisi. Isi di config.js (lihat README).");
+    releaseInstanceLock();
+    process.exit(1);
+    return;
+  }
   if (!cfg.adminIds.length) console.error("Peringatan: ADMIN_IDS kosong, tidak ada admin.");
   if (!serviceConfigured()) console.error("Peringatan: kunci layanan kosong, generate/aktivasi tidak jalan.");
   const me = await tg("getMe");
@@ -2974,22 +3400,7 @@ async function main() {
     { command: "leaderboard", description: "Peringkat referral, generate, magic link, poin" },
     { command: "klaim", description: "Klaim bonus limit harian" },
   ] }).catch(() => {});
-  let offset = 0;
-  for (;;) {
-    try {
-      const updates = await tg("getUpdates", { offset, timeout: 50, allowed_updates: ["message", "callback_query"] });
-      for (const up of updates) {
-        offset = up.update_id + 1;
-        // Jangan await handler: generate satu user (bisa 30-60 dtk/akun)
-        // tidak boleh menahan update user lain. Tiap update jalan sendiri;
-        // lock per-user mencegah dobel proses untuk user yang sama.
-        dispatchUpdate(up);
-      }
-    } catch (e) {
-      console.error("polling error:", e.message);
-      await new Promise((r) => setTimeout(r, 3000));
-    }
-  }
+  await pollingController.start(0);
 }
 if (require.main === module) main();
 module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, userMenuRows, cfg,
@@ -2998,6 +3409,9 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
+  INSTANCE_LOCK_FILE, isPidAlive, acquireInstanceLock, releaseInstanceLock, waitForParentExit,
+  detectPanelRuntime, restartModeFor, createPollingController, waitForInflight, stopPollingCleanly,
+  logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
   channelLogRow, validLogChannelUrl, generateNowRows, redeemDeepLink, redeemNowRows, setBotUsername, ensureBotUsername,

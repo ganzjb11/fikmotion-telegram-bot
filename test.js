@@ -385,6 +385,172 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.ok(bot.validateBotFile("index.js", newIndex) === "");
   assert.ok(bot.validateBotFile("index.js", "pendek") !== "");
 
+  // --- Restart bersih single-instance: stop polling sebelum spawn ---
+  {
+    const { EventEmitter } = require("events");
+    assert.strictEqual(bot.BOT_VERSION, "1.19.0-single-instance-restart");
+
+    // Polling controller: getUpdates long-polling di-abort saat stop,
+    // loop keluar dan tidak ada getUpdates kedua.
+    {
+      const order = [];
+      let calls = 0;
+      const controller = bot.createPollingController({
+        tgFn: async (method, body, opts) => {
+          calls++; order.push(method);
+          assert.strictEqual(method, "getUpdates");
+          return new Promise((resolve, reject) => {
+            opts.signal.addEventListener("abort", () => {
+              order.push("abort");
+              const e = new Error("aborted"); e.name = "AbortError"; reject(e);
+            }, { once: true });
+          });
+        },
+        dispatchFn: () => order.push("dispatch"),
+        logError: () => order.push("error"),
+      });
+      const loop = controller.start(0);
+      await new Promise((r) => setTimeout(r, 10));
+      const stopped = await controller.stop();
+      await loop;
+      assert.strictEqual(stopped.wasRunning, true);
+      assert.strictEqual(calls, 1, "stop polling tidak boleh memicu getUpdates kedua");
+      assert.deepStrictEqual(order, ["getUpdates", "abort"]);
+      assert.strictEqual(controller.state.running, false);
+    }
+
+    // Terminal: urutan wajib stop polling -> spawn detached stdio
+    // inherit env penanda -> release lock -> exit proses lama.
+    {
+      const order = [];
+      const stages = [];
+      let spawnArgs = null;
+      const child = new EventEmitter();
+      child.pid = 424242;
+      child.unref = () => order.push("unref");
+      const res = await bot.restartSelf({
+        env: {}, mode: "spawn", reason: "uji update",
+        flushSaveImpl: () => order.push("flush"),
+        stopPollingImpl: async () => { order.push("stop-polling"); },
+        spawnImpl: (execPath, args, opts) => {
+          order.push("spawn"); spawnArgs = { execPath, args, opts };
+          process.nextTick(() => child.emit("spawn"));
+          return child;
+        },
+        releaseLockImpl: () => order.push("release-lock"),
+        exitImpl: (code) => order.push("exit:" + code),
+        logStageImpl: (status, title) => stages.push(status + ":" + title),
+      });
+      assert.strictEqual(res.ok, true);
+      assert.deepStrictEqual(order, ["flush", "stop-polling", "spawn", "unref", "release-lock", "exit:0"],
+        "polling lama wajib berhenti sebelum spawn, proses lama exit sesudah spawn");
+      assert.strictEqual(spawnArgs.opts.detached, true);
+      assert.strictEqual(spawnArgs.opts.stdio, "inherit", "log proses baru wajib terlihat di terminal");
+      assert.strictEqual(spawnArgs.opts.env.FIKMOTION_BOT_SINGLE_INSTANCE, "1");
+      assert.strictEqual(spawnArgs.opts.env.FIKMOTION_BOT_RESTARTED_FROM_PID, String(process.pid));
+      assert.ok(stages.some((x) => x.startsWith("proses:Restart bot")));
+      assert.ok(stages.some((x) => x.startsWith("sukses:Proses baru jalan")));
+    }
+
+    // Spawn gagal: tetap stop polling dulu, lalu exit 1 pesan manual.
+    {
+      const order = [];
+      const stages = [];
+      const child = new EventEmitter();
+      child.pid = 0; child.unref = () => order.push("unref");
+      const res = await bot.restartSelf({
+        env: {}, mode: "spawn",
+        flushSaveImpl: () => {},
+        stopPollingImpl: async () => { order.push("stop-polling"); },
+        spawnImpl: () => {
+          order.push("spawn");
+          process.nextTick(() => child.emit("error", new Error("spawn gagal uji")));
+          return child;
+        },
+        releaseLockImpl: () => order.push("release-lock"),
+        exitImpl: (code) => order.push("exit:" + code),
+        logStageImpl: (status, title, rows) => stages.push({ status, title, rows }),
+      });
+      assert.strictEqual(res.ok, false);
+      assert.deepStrictEqual(order, ["stop-polling", "spawn", "release-lock", "exit:1"]);
+      assert.ok(stages.some((x) => x.status === "gagal" &&
+        JSON.stringify(x.rows).includes("npm start manual")));
+    }
+
+    // Panel Pterodactyl: deteksi env panel -> mode exit, tidak spawn
+    // proses yatim; panel auto-restart proses utama sekali.
+    {
+      assert.strictEqual(bot.detectPanelRuntime({ P_SERVER_UUID: "uji" }), true);
+      assert.strictEqual(bot.detectPanelRuntime({ SERVER_MEMORY: "1024", SERVER_IP: "127.0.0.1", SERVER_PORT: "1234" }), true);
+      assert.strictEqual(bot.detectPanelRuntime({}), false);
+      assert.strictEqual(bot.restartModeFor({ env: { P_SERVER_UUID: "uji" } }), "exit");
+      assert.strictEqual(bot.restartModeFor({ env: {} }), "spawn");
+      const order = [];
+      const res = await bot.restartSelf({
+        env: { P_SERVER_UUID: "uji" },
+        flushSaveImpl: () => order.push("flush"),
+        stopPollingImpl: async () => { order.push("stop-polling"); },
+        spawnImpl: () => { order.push("spawn"); throw new Error("panel tidak boleh spawn"); },
+        releaseLockImpl: () => order.push("release-lock"),
+        exitImpl: (code) => order.push("exit:" + code),
+        logStageImpl: () => {},
+      });
+      assert.strictEqual(res.ok, true); assert.strictEqual(res.mode, "exit");
+      assert.deepStrictEqual(order, ["flush", "stop-polling", "release-lock", "exit:0"]);
+    }
+
+    // Lock PID: instance kedua folder sama ditolak saat PID aktif,
+    // lock stale PID mati diganti, release hanya lock milik sendiri.
+    {
+      const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "fikbot-lock-"));
+      const alive = new Set([1111]);
+      const aliveImpl = (pid) => alive.has(Number(pid));
+      const first = bot.acquireInstanceLock({ dir, pid: 1111, instanceId: "satu", isPidAliveImpl: aliveImpl });
+      assert.strictEqual(first.ok, true);
+      const second = bot.acquireInstanceLock({ dir, pid: 2222, instanceId: "dua", isPidAliveImpl: aliveImpl });
+      assert.strictEqual(second.ok, false, "instance kedua wajib berhenti, bukan rebutan polling");
+      assert.strictEqual(second.existingPid, 1111);
+      assert.strictEqual(bot.releaseInstanceLock({ lockFile: first.lockFile, instanceId: "bukan-milik" }), false);
+      assert.ok(fs.existsSync(first.lockFile), "lock orang lain tidak boleh dihapus");
+      assert.strictEqual(bot.releaseInstanceLock(first), true);
+      // Lock stale: PID pemilik sudah mati.
+      fs.writeFileSync(pathMod.join(dir, bot.INSTANCE_LOCK_FILE),
+        JSON.stringify({ pid: 9999, instanceId: "stale", startedAt: 1 }));
+      const third = bot.acquireInstanceLock({ dir, pid: 2222, instanceId: "tiga", isPidAliveImpl: aliveImpl });
+      assert.strictEqual(third.ok, true, "lock stale wajib bisa diganti");
+      assert.strictEqual(bot.releaseInstanceLock(third), true);
+    }
+
+    // Proses baru menunggu PID lama exit sebelum polling/lock.
+    {
+      let checks = 0;
+      const waited = await bot.waitForParentExit({
+        parentPid: 1111, pid: 2222, intervalMs: 1, timeoutMs: 1000,
+        isPidAliveImpl: () => ++checks < 3,
+        sleepImpl: async () => {},
+      });
+      assert.strictEqual(waited.waited, true);
+      assert.strictEqual(waited.timeout, false);
+      const timedOut = await bot.waitForParentExit({
+        parentPid: 1111, pid: 2222, intervalMs: 1, timeoutMs: 0,
+        isPidAliveImpl: () => true,
+        sleepImpl: async () => {},
+      });
+      assert.strictEqual(timedOut.timeout, true, "proses lama belum exit = bot baru tidak boleh polling");
+    }
+
+    // Log restart berwarna memakai box console yang sama.
+    {
+      const logs = [];
+      bot._setConsoleLogForTest((text) => logs.push(text));
+      bot.logRestartConsole("sukses", "Uji restart", [["Status", "Satu instance"]]);
+      bot._setConsoleLogForTest(null);
+      assert.ok(logs[0].includes("\x1b[32m"), "log sukses restart wajib hijau");
+      assert.ok(logs[0].includes("AUTO-UPDATE / RESTART - SUKSES"));
+      assert.ok(logs[0].includes("Satu instance"));
+    }
+  }
+
 
   // --- /start: draft Almost Ready -> draft Menu Ready -> dashboard ---
   {
@@ -1417,7 +1583,13 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
-  assert.ok(!src.includes("process.env"), "tidak boleh pakai env");
+  // Config/token tetap config.js saja. Env hanya penanda internal
+  // restart single-instance + deteksi runtime panel, bukan konfigurasi.
+  assert.ok(!/process\.env\.(BOT_TOKEN|ADMIN_IDS|DSMOTION|GITHUB|FIKMOTION_API_KEY|AUTO_UPDATE)/.test(src),
+    "config/token tidak boleh dari env");
+  for (const label of ["FIKMOTION_BOT_RESTARTED_FROM_PID", "FIKMOTION_BOT_SINGLE_INSTANCE",
+    ".bot-instance.lock", "stopPollingCleanly", "acquireInstanceLock", "detectPanelRuntime"])
+    assert.ok(src.includes(label), `restart single-instance ${label} wajib`);
   assert.ok(src.includes('parse_mode: "HTML"'), "fallback HTML lama wajib ada");
   assert.ok(src.includes('"sendRichMessage"') && src.includes("rich_message"), "sendRichMessage wajib");
   assert.ok(src.includes("<blockquote>") && src.includes("<b>") && src.includes("<code>"), "blockquote/bold/code wajib");
