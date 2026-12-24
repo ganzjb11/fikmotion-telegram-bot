@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.16.0-redeem-broadcast";
+const BOT_VERSION = "1.17.0-redeem-deeplink";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -334,22 +334,37 @@ async function ensureBotUsername() {
 const generateNowRows = () => botUsername
   ? [[urlBtn("Generate Sekarang", `https://t.me/${botUsername}`, "success")]]
   : undefined;
+// Deep link redeem untuk log channel Kode Redeem Baru: tap button
+// langsung membuka bot dengan payload /start redeem_<KODE>, lalu bot
+// menukar kode itu untuk user tersebut (validasi sekali per user,
+// kuota, kedaluwarsa, dan satpam join tetap berlaku).
+const redeemDeepLink = (code) => botUsername
+  ? `https://t.me/${botUsername}?start=redeem_${encodeURIComponent(String(code || "").trim().toUpperCase())}`
+  : "";
+const redeemNowRows = (code) => {
+  const link = redeemDeepLink(code);
+  return link ? [[urlBtn("Redeem Sekarang", link, "success")]] : generateNowRows();
+};
 // Button ke channel log (menu utama + hasil generate). Hanya tampil bila
 // LOG_CHANNEL_URL diisi link https://t.me/... yang valid di config.
 const validLogChannelUrl = (url) => /^https:\/\/t\.me\/[A-Za-z0-9_+\/-]+$/.test(String(url || "").trim());
 const channelLogRow = () => validLogChannelUrl(cfg.logChannelUrl)
   ? [urlBtn("Channel Log", String(cfg.logChannelUrl).trim())]
   : null;
-// Log channel: WAJIB rich message + button Generate Sekarang ke bot.
-// Kosong di config = mati. Gagal kirim hanya dicatat di console, tidak
-// pernah memblokir/menggagalkan pengguna.
+// Log channel: WAJIB rich message + button ke bot. Default button
+// Generate Sekarang; khusus Kode Redeem Baru button Redeem Sekarang
+// deep link langsung redeem. Rows boleh berupa fungsi supaya button
+// dibangun setelah username bot diketahui (getMe). Kosong di config =
+// mati. Gagal kirim hanya dicatat di console, tidak pernah
+// memblokir/menggagalkan pengguna.
 async function sendLogChannelRich(richHtml, rows) {
   if (!cfg.logChannelId) return null;
   try {
-    if (!rows && !botUsername) await ensureBotUsername();
+    if ((!rows || typeof rows === "function") && !botUsername) await ensureBotUsername();
+    const finalRows = typeof rows === "function" ? rows() : (rows || generateNowRows());
     return await tg("sendRichMessage", {
       chat_id: cfg.logChannelId, rich_message: richMessage(cleanDisplay(richHtml)),
-      reply_markup: (rows || generateNowRows()) ? kb(rows || generateNowRows()) : undefined,
+      reply_markup: finalRows ? kb(finalRows) : undefined,
     });
   } catch (e) {
     console.error("[log-channel] gagal kirim log:", e.message);
@@ -377,10 +392,10 @@ function getUser(from) {
       lastGenerateAt: 0, history: [], createdAt: Date.now(), lastSeen: Date.now(),
     };
     save();
+    // Pengguna baru hanya dinotifikasi ke admin, TIDAK masuk log channel.
     notifyAdminsRich(
       userEventLog("Pengguna Baru", db.users[id]),
       `<b>Pengguna baru</b>\n${mentionLink(from.id, db.users[id].name, from.username)}\nID: <code>${from.id}</code>`);
-    logChannelBg(userEventLog("Pengguna Baru", db.users[id]));
   }
   const u = db.users[id];
   u.refPoints = u.refPoints || 0; u.refCount = u.refCount || 0;
@@ -1179,14 +1194,16 @@ async function showForceJoin(chatId, msgId, u, result) {
     : sendRich(chatId, rich, text, forceJoinRows(result));
 }
 // Gerbang satpam: true = boleh lanjut, false = tertahan (layar satpam
-// sudah ditampilkan). User yang tadinya tertahan lalu lolos dicatat ke
-// log channel sebagai pengguna bergabung.
+// sudah ditampilkan). User yang tadinya tertahan lalu lolos hanya
+// dinotifikasi ke admin sebagai pengguna bergabung, TIDAK masuk log
+// channel.
 async function gateForceJoin(chatId, msgId, u) {
   const result = await checkForceJoin(u);
   if (!result.ok) { await showForceJoin(chatId, msgId, u, result); return false; }
   if (u.fjBlocked) {
     u.fjBlocked = false; save();
-    logChannelBg(userEventLog("Pengguna Bergabung", u, [["Status", "Lolos satpam join"]]));
+    notifyAdminsBg(userEventLog("Pengguna Bergabung", u, [["Status", "Lolos satpam join"]]),
+      `<b>Pengguna bergabung</b>\n${esc(u.name)} lolos satpam join.\nID: <code>${u.id}</code>`);
   }
   return true;
 }
@@ -1878,9 +1895,18 @@ async function handleText(msg) {
     if (cmd === "/start" || cmd === "/menu") {
       if (!db.settings.registrationOpen && !isAdmin(u.id) && u.totalUsed === 0 && u.history.length === 0)
         return send(chatId, `Pendaftaran pengguna baru sedang ditutup admin.`);
+      const payload = text.split(/\s+/)[1] || "";
       // Referral hanya untuk user baru pada /start pertamanya.
-      if (cmd === "/start" && isNewUser) processReferral(u, text.split(/\s+/)[1] || "");
-      if (!(await gateForceJoin(chatId, null, u))) return;
+      if (cmd === "/start" && isNewUser) processReferral(u, payload);
+      // Deep link redeem dari log channel: /start redeem_<KODE> langsung
+      // menukar kode itu. Satpam join tetap berlaku; bila tertahan, kode
+      // disimpan dan otomatis ditukar setelah user lolos satpam.
+      const redeemMatch = cmd === "/start" ? /^redeem_([A-Za-z0-9_-]{3,32})$/.exec(payload) : null;
+      if (!(await gateForceJoin(chatId, null, u))) {
+        if (redeemMatch) { u.pendingRedeemCode = redeemMatch[1].toUpperCase(); save(); }
+        return;
+      }
+      if (redeemMatch) return redeemCodeForUser(chatId, null, u, redeemMatch[1]);
       if (cmd === "/start") return showStartAnimation(chatId, u);
       return sendDashboard(chatId, u);
     }
@@ -2050,7 +2076,11 @@ async function handleText(msg) {
     parsed.createdBy = u.id;
     db.redeemCodes = [...(db.redeemCodes || []), parsed]; save();
     logAct(u, "admin:redeem-add", `${parsed.code} ${redeemRewardLabel(parsed)} kuota ${parsed.quota}`);
-    logChannelBg(userEventLog("Kode Redeem Baru", u, [["Kode", parsed.code], ["Hadiah", redeemRewardLabel(parsed)], ["Kuota", String(parsed.quota)]]));
+    // Log channel Kode Redeem Baru: button Redeem Sekarang deep link
+    // langsung redeem kode ini, bukan Generate Sekarang ke bot polos.
+    logChannelBg(userEventLog("Kode Redeem Baru", u, [["Kode", parsed.code], ["Hadiah", redeemRewardLabel(parsed)],
+      ["Kuota", String(parsed.quota)], ["Kedaluwarsa", redeemExpiryLabel(parsed)]]),
+      () => redeemNowRows(parsed.code));
     // Broadcast rich message ke semua user terdaftar (tidak diblokir)
     // jalan di latar: admin langsung dapat konfirmasi, ringkasan
     // terkirim/gagal menyusul sebagai pesan rich setelah broadcast selesai.
@@ -2181,7 +2211,16 @@ async function handleCallbackInner(cb, answer) {
     await answer("Sudah join. Selamat memakai FIKMOTION.");
     if (u.fjBlocked) {
       u.fjBlocked = false; save();
-      logChannelBg(userEventLog("Pengguna Bergabung", u, [["Status", "Lolos satpam join"]]));
+      // Pengguna bergabung hanya ke admin, tidak masuk log channel.
+      notifyAdminsBg(userEventLog("Pengguna Bergabung", u, [["Status", "Lolos satpam join"]]),
+        `<b>Pengguna bergabung</b>\n${esc(u.name)} lolos satpam join.\nID: <code>${u.id}</code>`);
+    }
+    // Deep link redeem yang tertahan satpam: setelah lolos langsung
+    // ditukar, user tidak perlu tap link log channel lagi.
+    if (u.pendingRedeemCode) {
+      const pendingCode = u.pendingRedeemCode;
+      u.pendingRedeemCode = ""; save();
+      return redeemCodeForUser(chatId, msgId, u, pendingCode);
     }
     return showMenu(chatId, msgId, u);
   }
@@ -2721,7 +2760,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
-  channelLogRow, validLogChannelUrl, generateNowRows, setBotUsername, ensureBotUsername,
+  channelLogRow, validLogChannelUrl, generateNowRows, redeemDeepLink, redeemNowRows, setBotUsername, ensureBotUsername,
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
   normalizeRedeemCode, parseRedeemCreate, redeemStatus, showAdminRedeem, redeemCodeForUser,

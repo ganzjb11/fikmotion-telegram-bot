@@ -690,14 +690,17 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(logBtns.some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
       "log channel ada button Generate Sekarang ke bot");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(calls[0][1].rich_message.html), "log bersih");
-    // User baru join otomatis log ke channel (bg, tidak memblokir).
+    // User baru: TIDAK masuk log channel, tapi admin tetap dapat notif rich.
     calls.length = 0;
     await bot.handleText({ from: { id: 777002, first_name: "Join Uji", username: "joinuji" },
       chat: { id: 777002 }, text: "/menu" });
     await new Promise((r) => setTimeout(r, 30));
-    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+    assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
+      String(b.rich_message?.html || "").includes("Pengguna Baru")),
+      "user baru tidak boleh masuk log channel");
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
       b.rich_message.html.includes("Pengguna Baru") && b.rich_message.html.includes("tg://user?id=777002")),
-      "user baru join log rich ke channel");
+      "admin tetap dapat notifikasi pengguna baru");
     // Button Channel Log di menu utama bila LOG_CHANNEL_URL diisi.
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     const menuBtns = bot.userMenuRows(uLog).flat();
@@ -780,15 +783,20 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     calls.length = 0;
     await clickAs("gen", fSatpam);
     assert.ok(JSON.stringify(calls).includes("Satpam Join"), "callback user belum join tertahan");
-    // Sudah join -> Cek Lagi lolos ke menu + log bergabung ke channel.
+    // Sudah join -> Cek Lagi lolos ke menu. Pengguna bergabung TIDAK
+    // masuk log channel, tapi admin tetap dapat notifikasi rich.
     memberStatus = "member";
     calls.length = 0;
     await clickAs("fj:check", fSatpam);
     await new Promise((r) => setTimeout(r, 30));
     html = JSON.stringify(calls);
     assert.ok(html.includes('"Generate"'), "sudah join lolos ke menu utama");
-    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
-      b.rich_message.html.includes("Pengguna Bergabung")), "lolos satpam log rich ke log channel");
+    assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
+      String(b.rich_message?.html || "").includes("Pengguna Bergabung")),
+      "pengguna bergabung tidak boleh masuk log channel");
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
+      b.rich_message.html.includes("Pengguna Bergabung")),
+      "admin tetap dapat notifikasi pengguna bergabung");
     // Out channel setelah lolos: langsung tertahan lagi (tidak ada cache lolos).
     memberStatus = "left";
     calls.length = 0;
@@ -1057,11 +1065,14 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
 
 
   // --- Broadcast kode redeem: auto rich message + button Redeem Sekarang ---
+  // --- Log channel Kode Redeem Baru: button deep link langsung redeem ---
   {
     const calls = [];
     const FAIL_ID = 779003, BANNED_ID = 779004;
+    let memberStatus = "left";
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
+      if (method === "getChatMember") return { status: memberStatus };
       if (body && body.chat_id === FAIL_ID) throw new Error("Forbidden: bot was blocked by the user");
       return { message_id: 4321 };
     });
@@ -1081,7 +1092,15 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       [String(FAIL_ID)]: mkUser(FAIL_ID, "Target Gagal"),
       [String(BANNED_ID)]: mkUser(BANNED_ID, "Target Blokir", true),
     };
+    bot.cfg.logChannelId = "-100999888";
     try {
+      // Deep link redeem: URL persis https://t.me/<bot>?start=redeem_<KODE>.
+      assert.strictEqual(bot.redeemDeepLink("bcst10"),
+        "https://t.me/fikmotionbot?start=redeem_BCST10", "deep link redeem persis");
+      const dlBtn = bot.redeemNowRows("BCST10")[0][0];
+      assert.strictEqual(dlBtn.text, "Redeem Sekarang");
+      assert.strictEqual(dlBtn.url, "https://t.me/fikmotionbot?start=redeem_BCST10");
+      assert.strictEqual(dlBtn.style, "success", "button deep link redeem hijau");
       // Builder pesan: kode tap-copy, hadiah, kuota, tanpa kedaluwarsa, button hijau.
       const noExpiry = bot.redeemBroadcastMessage({ code: "TANPABATAS", rewardType: "limit", amount: 5, quota: 50, expiresAt: 0 });
       assert.ok(noExpiry.rich.includes("<code>TANPABATAS</code>"), "broadcast kode tap-copy");
@@ -1104,6 +1123,19 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       for (const id of [111, 779001, 779002, FAIL_ID])
         assert.strictEqual(broadcastTo(id).length, 1, `broadcast terkirim ke ${id}`);
       assert.strictEqual(broadcastTo(BANNED_ID).length, 0, "user diblokir tidak menerima broadcast");
+      // Log channel Kode Redeem Baru: button Redeem Sekarang deep link
+      // langsung redeem, BUKAN Generate Sekarang ke bot polos.
+      await new Promise((r) => setTimeout(r, 30));
+      const logBaru = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+        String(b.rich_message?.html || "").includes("Kode Redeem Baru") &&
+        String(b.rich_message?.html || "").includes("BCST10"));
+      assert.ok(logBaru, "log channel Kode Redeem Baru terkirim rich");
+      const logBaruBtns = logBaru[1].reply_markup.inline_keyboard.flat();
+      assert.ok(logBaruBtns.some((b) => b.text === "Redeem Sekarang" &&
+        b.url === "https://t.me/fikmotionbot?start=redeem_BCST10" && b.style === "success"),
+        "log Kode Redeem Baru button deep link langsung redeem");
+      assert.ok(!logBaruBtns.some((b) => b.text === "Generate Sekarang"),
+        "log Kode Redeem Baru tidak ada button Generate Sekarang");
       const sample = broadcastTo(779001)[0][1];
       assert.ok(sample.rich_message.html.includes("<code>BCST10</code>"), "broadcast berisi kode tap-copy");
       assert.ok(sample.rich_message.html.includes("3 poin") && sample.rich_message.html.includes("10 user") &&
@@ -1133,7 +1165,53 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       await clickAs("redeem:use:BCST10", aFrom);
       assert.strictEqual(bot.db.users["779001"].refPoints, 3, "redeem satu tap dobel ditolak");
       assert.ok(JSON.stringify(calls).includes("Kode Sudah Dipakai"), "dobel tampil rich sudah dipakai");
+      // Deep link /start redeem_<KODE>: user baru langsung menukar,
+      // hasil rich, dobel ditolak, log Ditukar tetap Generate Sekarang.
+      const dlFrom = { id: 779005, first_name: "Deep Link" };
+      calls.length = 0;
+      await textAs("/start redeem_BCST10", dlFrom);
+      await new Promise((r) => setTimeout(r, 30));
+      assert.strictEqual(bot.db.users["779005"].refPoints, 3, "deep link /start langsung redeem poin");
+      assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 779005 &&
+        b.rich_message.html.includes("Redeem Berhasil")), "hasil deep link redeem rich");
+      assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
+        String(b.rich_message?.html || "").includes("Pengguna Baru")),
+        "user baru deep link tidak masuk log channel");
+      assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
+        b.rich_message.html.includes("Pengguna Baru")),
+        "admin tetap dapat notif user baru deep link");
+      const logDitukar = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
+        String(b.rich_message?.html || "").includes("Kode Redeem Ditukar"));
+      assert.ok(logDitukar, "log Kode Redeem Ditukar terkirim");
+      assert.ok(logDitukar[1].reply_markup.inline_keyboard.flat()
+        .some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
+        "log Kode Redeem Ditukar tetap button Generate Sekarang");
+      await textAs("/start redeem_BCST10", dlFrom);
+      assert.strictEqual(bot.db.users["779005"].refPoints, 3, "deep link redeem dobel ditolak");
+      // Deep link tertahan satpam: belum join tidak redeem; setelah join
+      // + Cek Lagi, kode pending langsung ditukar tanpa tap link lagi.
+      bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
+      memberStatus = "left";
+      const fjFrom = { id: 779006, first_name: "Satpam Redeem" };
+      calls.length = 0;
+      await textAs("/start redeem_BCST10", fjFrom);
+      assert.ok(JSON.stringify(calls).includes("Satpam Join"), "deep link redeem tertahan satpam");
+      assert.strictEqual(bot.db.users["779006"].refPoints || 0, 0, "belum join deep link belum redeem");
+      memberStatus = "member";
+      calls.length = 0;
+      await clickAs("fj:check", fjFrom);
+      await new Promise((r) => setTimeout(r, 30));
+      assert.strictEqual(bot.db.users["779006"].refPoints, 3, "lolos satpam kode pending langsung redeem");
+      assert.ok(JSON.stringify(calls).includes("Redeem Berhasil"), "redeem setelah satpam hasil rich");
+      assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
+        String(b.rich_message?.html || "").includes("Pengguna Bergabung")),
+        "pengguna bergabung deep link tidak masuk log channel");
+      assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
+        b.rich_message.html.includes("Pengguna Bergabung")),
+        "admin tetap dapat notif pengguna bergabung deep link");
     } finally {
+      bot.cfg.forceJoin = [];
+      bot.cfg.logChannelId = "";
       bot.db.users = originalUsers;
       bot._setTgForTest(null);
     }
