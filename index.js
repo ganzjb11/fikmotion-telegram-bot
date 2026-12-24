@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.17.0-redeem-deeplink";
+const BOT_VERSION = "1.18.0-api-token-settings";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -43,6 +43,8 @@ const cfg = {
   githubRepo: String(fileCfg.GITHUB_REPO || "").trim(),
   githubBranch: String(fileCfg.GITHUB_BRANCH || "main").trim() || "main",
   githubToken: cleanSecret(fileCfg.GITHUB_TOKEN),
+  fikKey: cleanSecret(fileCfg.FIKMOTION_API_KEY),
+  fikBaseUrl: String(fileCfg.FIKMOTION_BASE_URL || fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id").replace(/\/$/, ""),
   autoUpdate: fileCfg.AUTO_UPDATE !== false && String(fileCfg.AUTO_UPDATE).toLowerCase() !== "false",
 };
 // Normalisasi daftar satpam join: terima array objek {id,url,title}
@@ -73,11 +75,12 @@ const MAX_BULK = 5;
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [] }, requests: [], redeemCodes: [] };
+let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {} }, requests: [], redeemCodes: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
 db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
 db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
+db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
 db.redeemCodes = Array.isArray(db.redeemCodes) ? db.redeemCodes : [];
 let saveTimer = null;
 function save() {
@@ -93,12 +96,63 @@ const nowWIB = (ts) => new Date(ts + 7 * 3600e3).toISOString().replace("T", " ")
 // Tampilan bot tidak pernah menyebut nama layanan upstream atau istilah
 // teknisnya, termasuk bila teks lama tersimpan di log/pengumuman. Alamat
 // email yang kebetulan mengandung kata tersebut tidak diubah.
-const cleanDisplay = (s) => String(s ?? "")
-  .replace(/dsmotion/gi, "layanan")
-  .replace(/(?<![\w@.-])api(?![\w@])/gi, "layanan")
-  .replace(/\blayanan\s+layanan\b/gi, "layanan");
+const cleanDisplay = (s) => {
+  // Label menu admin saja yang boleh menyebut istilah ini persis;
+  // tampilan user biasa tetap dibersihkan total.
+  const keep = [];
+  let out = String(s ?? "").replace(/FIKMOTION API|Pengaturan API (?:&|&amp;) Token/g, (m) => {
+    keep.push(m); return `\uE000${keep.length - 1}\uE001`;
+  });
+  out = out.replace(/dsmotion/gi, "layanan")
+    .replace(/(?<![\w@.-])api(?![\w@])/gi, "layanan")
+    .replace(/\blayanan\s+layanan\b/gi, "layanan");
+  return out.replace(/\uE000(\d+)\uE001/g, (_, i) => keep[Number(i)] || "");
+};
 const esc = (s) => cleanDisplay(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const isAdmin = (id) => cfg.adminIds.includes(Number(id));
+
+// ---------- Pengaturan API & Token (admin, tersimpan di data.json) ----------
+// Override dari bot mengalahkan config.js. Nilai penuh tidak pernah
+// ditampilkan: menu admin hanya hint 4 karakter terakhir + sumbernya.
+function normalizeApiSettings(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const clean = (v) => { const x = String(v || "").trim(); return x.startsWith("ISI_") ? "" : x.slice(0, 500); };
+  let fikBaseUrl = clean(r.fikBaseUrl).replace(/\/$/, "");
+  if (fikBaseUrl && !/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/.test(fikBaseUrl)) fikBaseUrl = "";
+  return {
+    mode: r.mode === "fikmotion" ? "fikmotion" : "direct",
+    githubToken: clean(r.githubToken),
+    serviceKey: clean(r.serviceKey),
+    fikKey: clean(r.fikKey),
+    fikBaseUrl,
+  };
+}
+function apiSettings() {
+  db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
+  return db.settings.apiSettings;
+}
+const secretHint = (v) => { const x = String(v || "").trim(); return x ? `****${x.slice(-4)}` : "belum diisi"; };
+function resolveServiceConfig(rawSettings, cfgLike) {
+  const st = normalizeApiSettings(rawSettings === undefined ? db.settings.apiSettings : rawSettings);
+  const c = cfgLike || cfg;
+  return {
+    mode: st.mode,
+    githubToken: st.githubToken || c.githubToken || "",
+    githubTokenSource: st.githubToken ? "bot" : (c.githubToken ? "config" : "-"),
+    serviceKey: st.serviceKey || c.serviceKey || "",
+    serviceKeySource: st.serviceKey ? "bot" : (c.serviceKey ? "config" : "-"),
+    fikKey: st.fikKey || c.fikKey || "",
+    fikKeySource: st.fikKey ? "bot" : (c.fikKey ? "config" : "-"),
+    fikBaseUrl: (st.fikBaseUrl || c.fikBaseUrl || "https://fikmotion.my.id").replace(/\/$/, ""),
+    fikBaseUrlSource: st.fikBaseUrl ? "bot" : "config",
+    overrides: st,
+  };
+}
+const effGithubToken = () => resolveServiceConfig().githubToken;
+const serviceConfigured = (conf) => {
+  const c = conf || resolveServiceConfig();
+  return c.mode === "fikmotion" ? Boolean(c.fikKey) : Boolean(c.serviceKey);
+};
 
 // ---------- auto-update dari GitHub ----------
 // Saat bot start (mis. panel di-restart), cek repo di config.js. Bila
@@ -140,7 +194,7 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
   const dir = opts.dir || __dirname;
   const repo = String(opts.repo ?? cfg.githubRepo ?? "").trim();
   const branch = String(opts.branch ?? cfg.githubBranch ?? "main").trim() || "main";
-  const token = String(opts.token ?? cfg.githubToken ?? "").trim();
+  const token = String(opts.token ?? effGithubToken() ?? "").trim();
   const log = opts.log || ((m) => console.log(m));
   const markerFile = path.join(dir, ".autoupdate-marker.json");
   const versionFile = path.join(dir, ".bot-version.json");
@@ -665,7 +719,43 @@ async function upstreamCallUsing(fetchFn, serviceKey, baseUrl, method, route, bo
     retryAfter: Number(data?.retry_after) || 0 };
 }
 const upstreamCall = (method, route, body, timeoutMs) =>
-  upstreamCallUsing(fetch, cfg.serviceKey, cfg.serviceBaseUrl, method, route, body, timeoutMs);
+  upstreamCallUsing(fetch, resolveServiceConfig().serviceKey, cfg.serviceBaseUrl, method, route, body, timeoutMs);
+// ---------- lapisan layanan: mode Langsung vs FIKMOTION API ----------
+// Mode Langsung (bawaan): route upstream sekarang.
+// Mode FIKMOTION API: endpoint REST v1 web FIKMOTION sendiri dengan
+// header x-apikey yang sama. Respons generate dinormalisasi ke bentuk
+// batch supaya handler bot tidak berubah. Inbox tetap parser provider
+// langsung di bot pada kedua mode (web tidak punya endpoint inbox
+// berbasis kunci; endpoint inbox web khusus sesi login).
+const SERVICE_ROUTES = {
+  direct: { generate: ["POST", "/api/bulk"], send: ["POST", "/api/send"],
+    verify: ["POST", "/api/verif"], limit: ["GET", "/api/limit"], checkEmail: null },
+  fikmotion: { generate: ["POST", "/api/v1/generate"], send: ["POST", "/api/v1/activate/send"],
+    verify: ["POST", "/api/v1/activate/verify"], limit: ["GET", "/api/v1/limit"],
+    checkEmail: ["POST", "/api/public/check-email"] },
+};
+async function serviceRequestUsing(fetchFn, conf, action, payload = {}, timeoutMs = 120000) {
+  const c = conf && conf.mode ? conf : resolveServiceConfig(conf);
+  const routeDef = (SERVICE_ROUTES[c.mode] || SERVICE_ROUTES.direct)[action];
+  if (!routeDef) return { status: 0, data: {}, ok: false, error: "Permintaan tidak bisa diproses. Coba lagi nanti.", retryAfter: 0, mode: c.mode, route: "" };
+  const [method, route] = routeDef;
+  let body = null;
+  if (action === "generate") body = { total: payload.total, provider: payload.provider };
+  else if (action === "send") body = c.mode === "fikmotion" ? { email: payload.email } : { gmail: payload.email };
+  else if (action === "verify") body = c.mode === "fikmotion"
+    ? { email: payload.email, link: payload.link } : { gmail: payload.email, link: payload.link };
+  else if (action === "checkEmail") body = { email: payload.email };
+  const baseUrl = c.mode === "fikmotion" ? c.fikBaseUrl : cfg.serviceBaseUrl;
+  const key = c.mode === "fikmotion" ? c.fikKey : c.serviceKey;
+  const res = await upstreamCallUsing(fetchFn, key, baseUrl, method, route, body, timeoutMs);
+  const data = res.data && typeof res.data === "object" ? { ...res.data } : {};
+  // FIKMOTION API generate: accounts[] -> batch[] (bentuk handler lama).
+  if (action === "generate" && c.mode === "fikmotion" && !Array.isArray(data.batch) && Array.isArray(data.accounts))
+    data.batch = data.accounts;
+  return { ...res, data, mode: c.mode, route };
+}
+const serviceRequest = (action, payload, timeoutMs) =>
+  serviceRequestUsing(fetch, resolveServiceConfig(), action, payload, timeoutMs);
 // Link inbox cadangan dari pola provider yang terkonfirmasi, bila batch
 // Upstream tidak selalu mengirim inbox_link.
 function inboxLinkFor(email, provider) {
@@ -698,6 +788,12 @@ function parseBulk(status, data, provider) {
     error: ok ? "" : upstreamErrorMessage(status === 200 ? 502 : status, data) };
 }
 function limitText(data) {
+  const quota = data?.quota;
+  if (quota && typeof quota === "object") {
+    if (quota.unlimited) return "Limit layanan: tanpa batas";
+    if (quota.remainingToday != null)
+      return `Limit layanan: sisa ${quota.remainingToday}/${quota.dailyQuota ?? "-"} hari ini`;
+  }
   const limit = data?.limit ?? data?.data ?? {};
   if (limit.unlimited) return "Limit layanan: tanpa batas";
   const parts = [];
@@ -1594,7 +1690,7 @@ function adminMenuRows() {
     [btn("Log Aktivitas", "adm:logs")],
     [btn("Provider On/Off", "adm:providers"), btn("Pengaturan", "adm:settings")],
     [btn("Broadcast", "adm:broadcast"), btn("Satpam Join", "adm:fj")],
-    [btn("Kode Redeem", "adm:redeem", "success")],
+    [btn("Kode Redeem", "adm:redeem", "success"), btn("Pengaturan API & Token", "adm:api", "success")],
     [btn("Export Data", "adm:export"), btn("Cek Update GitHub", "adm:update", "success")],
     [btn("Menu User", "menu", "danger")],
   ];
@@ -1815,7 +1911,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
     return edit(chatId, msgId, `Tunggu <b>${wait} detik</b> sebelum generate lagi.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
   if (!q.unlimited && total > q.remaining) { genWarn("Limit hari ini tidak cukup");
     return edit(chatId, msgId, `Limit tidak cukup. Sisa hari ini <b>${q.remaining}</b>, kamu meminta <b>${total}</b>.`, [backRow()]); }
-  if (!cfg.serviceKey) { genWarn("Layanan belum dikonfigurasi admin");
+  if (!serviceConfigured()) { genWarn("Layanan belum dikonfigurasi admin");
     return edit(chatId, msgId, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
   // "random" diwujudkan lokal dari provider konkret yang aktif, supaya
   // provider yang dimatikan admin tidak pernah kepilih upstream.
@@ -1834,7 +1930,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   logGenerateConsole("proses", u, { provider: actualProvider, total, remaining: remainingText(q) });
   // Log channel generate hanya saat BERHASIL; proses/gagal tidak masuk log.
   let res;
-  try { res = await upstreamCall("POST", "/api/bulk", { total, provider: actualProvider }, 330000); }
+  try { res = await serviceRequest("generate", { total, provider: actualProvider }, 330000); }
   catch { logAct(u, "generate", `${actualProvider} x${total} timeout`, false, { provider: actualProvider });
     logGenerateConsole("gagal", u, { provider: actualProvider, total, successCount: 0,
       durationMs: Date.now() - genStartedAt, remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
@@ -1946,12 +2042,12 @@ async function handleText(msg) {
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Maintenance aktif" });
       return replyEdit(`Sedang maintenance. Coba lagi nanti.`, [backRow()]); }
     const m = { message_id: await progressId(`<b>Mengirim Magic Link</b>\n<blockquote>${esc(text)}</blockquote>`) };
-    if (!cfg.serviceKey) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+    if (!serviceConfigured()) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Layanan belum dikonfigurasi admin" });
       return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
     logMagicConsole("proses", u, { tahap: "Kirim magic link", remaining: remainingText(quotaOf(u)) });
     try {
-      const res = await upstreamCall("POST", "/api/send", { gmail: text });
+      const res = await serviceRequest("send", { email: text });
       if (!res.ok) { logAct(u, "activate/send", text, false);
         logMagicConsole("gagal", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
           remaining: remainingText(quotaOf(u)), note: res.error });
@@ -1982,12 +2078,12 @@ async function handleText(msg) {
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(q), note: "Limit hari ini habis" });
       return replyEdit(`Limit hari ini habis. Reset 00.00 WIB.`, [backRow()]); }
     const m = { message_id: await progressId(`<b>Memverifikasi Aktivasi</b>\n<blockquote>${esc(p.email)}</blockquote>`) };
-    if (!cfg.serviceKey) { logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi",
+    if (!serviceConfigured()) { logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(q), note: "Layanan belum dikonfigurasi admin" });
       return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
     logMagicConsole("proses", u, { tahap: "Verifikasi aktivasi", remaining: remainingText(q) });
     try {
-      const res = await upstreamCall("POST", "/api/verif", { gmail: p.email, link: text });
+      const res = await serviceRequest("verify", { email: p.email, link: text });
       const d = res.data || {};
       if (!res.ok) { logAct(u, "activate/verify", p.email, false);
         logMagicConsole("gagal", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
@@ -2013,6 +2109,25 @@ async function handleText(msg) {
   if (p.type === "redeem_code") return redeemCodeForUser(chatId, promptMsgId, u, text);
   if (p.type === "check_email") {
     if (!emailOk) return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "check")], backRow()]);
+    // Mode FIKMOTION API: status dari data web FIKMOTION sendiri.
+    // Gagal koneksi = jatuh ke riwayat bot lokal di bawah.
+    if (resolveServiceConfig().mode === "fikmotion") {
+      try {
+        const res = await serviceRequest("checkEmail", { email: text }, 30000);
+        if (res.ok && res.data && typeof res.data.found === "boolean") {
+          const d = res.data;
+          const note = d.message || (d.premium ? "Premium tercatat aktif." : "Premium tidak tercatat aktif.");
+          return replyRich(
+            richDoc(richTitle("Status Premium"), richKv([["Email", text],
+              ["Tercatat", d.found ? "Ya" : "Tidak"],
+              ["Premium", d.premium ? "Aktif" : "Tidak aktif"],
+              ...(d.validUntil ? [["Berlaku sampai", String(d.validUntil)]] : [])]),
+              richQuote(note), richFooter(nowWIB(Date.now()))),
+            `<b>Status Premium</b>\nEmail: <b>${esc(text)}</b>\nTercatat: <b>${d.found ? "Ya" : "Tidak"}</b>\nPremium: <b>${d.premium ? "Aktif" : "Tidak aktif"}</b>\n\n${esc(note)}`,
+            [[btn("Cek Email Lain", "check")], backRow("features")]);
+        }
+      } catch { /* lanjut riwayat lokal */ }
+    }
     // Yang diperiksa hanya riwayat akun milik pengguna ini di bot.
     const found = u.history.find((h) => h.email.toLowerCase() === text.toLowerCase());
     const note = found
@@ -2028,6 +2143,29 @@ async function handleText(msg) {
   }
   // ---- input admin ----
   if (!isAdmin(u.id)) return showMenu(chatId, null, u);
+  if (p.type === "adm_api_input") {
+    // Pesan berisi rahasia langsung dihapus bot bila bisa, sebelum
+    // validasi/simpan, supaya tidak tertinggal di riwayat chat.
+    try { await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id }); } catch {}
+    const field = p.field;
+    const label = API_FIELD_LABEL[field] || "Nilai";
+    let value = text.trim();
+    let valid = value.length >= 8 && value.length <= 500 && !/\s/.test(value);
+    if (field === "fikBaseUrl") {
+      value = value.replace(/\/$/, "");
+      valid = /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/.test(value);
+    }
+    if (!valid) return replyRich(
+      richDoc(richTitle("Pengaturan API & Token"), richQuote(`${label} tidak valid. Pesan kamu sudah dihapus bot. Coba lagi, kirim satu baris tanpa spasi${field === "fikBaseUrl" ? ", alamat harus diawali https://" : ""}.`)),
+      `<b>${esc(label)} tidak valid.</b> Pesan kamu sudah dihapus bot. Coba lagi.`,
+      [[btn("Coba Lagi", `adm:api:set:${field}`, "success")], [btn("Pengaturan API & Token", "adm:api")], backRow("adm")]);
+    const st = apiSettings();
+    st[field] = value;
+    db.settings.apiSettings = normalizeApiSettings(st);
+    save(); logAct(u, "admin:api-settings", `${field} diganti dari bot`);
+    return showAdminApiSettings(chatId, promptMsgId,
+      `${label} tersimpan dari bot (${field === "fikBaseUrl" ? value : secretHint(value)}). Pesan berisi nilai penuh sudah dihapus bot.`);
+  }
   if (p.type === "adm_broadcast") {
     const targets = Object.values(db.users).filter((x) => !x.banned);
     let ok = 0, fail = 0;
@@ -2182,6 +2320,41 @@ async function showAdminProviders(chatId, msgId) {
       richTable(["Provider", "Status"], PROVIDERS.map((x) => [x, db.settings.providers[x] === false ? "OFF" : "ON"]))),
     `<b>Provider On/Off</b>\nTekan untuk mengubah. Provider OFF tidak bisa dipilih user.`, [...rows, backRow("adm")]);
 }
+const API_FIELD_LABEL = { githubToken: "Token GitHub", serviceKey: "Kunci Layanan",
+  fikKey: "Kunci FIKMOTION API", fikBaseUrl: "Alamat FIKMOTION API" };
+const apiModeLabel = (mode) => mode === "fikmotion" ? "FIKMOTION API" : "Langsung";
+async function showAdminApiSettings(chatId, msgId, note) {
+  const c = resolveServiceConfig();
+  const rows = [
+    [btn(`Mode Langsung${c.mode === "direct" ? " (aktif)" : ""}`, "adm:api:mode:direct", c.mode === "direct" ? "success" : "primary"),
+     btn(`Mode FIKMOTION API${c.mode === "fikmotion" ? " (aktif)" : ""}`, "adm:api:mode:fikmotion", c.mode === "fikmotion" ? "success" : "primary")],
+    [btn("Tes Koneksi", "adm:api:test", "success")],
+    [btn("Ganti Token GitHub", "adm:api:set:githubToken"), btn("Hapus Token GitHub", "adm:api:del:githubToken")],
+    [btn("Ganti Kunci Layanan", "adm:api:set:serviceKey"), btn("Hapus Kunci Layanan", "adm:api:del:serviceKey")],
+    [btn("Ganti Kunci FIKMOTION API", "adm:api:set:fikKey"), btn("Hapus Kunci FIKMOTION API", "adm:api:del:fikKey")],
+    [btn("Ganti Alamat FIKMOTION API", "adm:api:set:fikBaseUrl"), btn("Reset Alamat FIKMOTION API", "adm:api:del:fikBaseUrl")],
+    backRow("adm"),
+  ];
+  const kv = [["Mode aktif", apiModeLabel(c.mode)],
+    ["Token GitHub", `${secretHint(c.githubToken)} (sumber: ${c.githubTokenSource})`],
+    ["Kunci Layanan", `${secretHint(c.serviceKey)} (sumber: ${c.serviceKeySource})`],
+    ["Kunci FIKMOTION API", `${secretHint(c.fikKey)} (sumber: ${c.fikKeySource})`],
+    ["Alamat FIKMOTION API", `${c.fikBaseUrl} (sumber: ${c.fikBaseUrlSource})`]];
+  const rich = richDoc(richTitle("Pengaturan API & Token"),
+    richQuote("Hanya admin. Nilai penuh tidak pernah ditampilkan, hanya 4 karakter terakhir. Nilai dari bot mengalahkan config.js; hapus untuk kembali ke config."),
+    ...(note ? [richP(note)] : []),
+    richKv(kv, "Status sekarang"),
+    richDetails("Cara kerja mode",
+      richList(["Langsung: generate, magic link, dan status memakai layanan sekarang.",
+        "FIKMOTION API: generate, magic link, status, dan cek premium memakai web FIKMOTION sendiri.",
+        "Inbox tetap dibaca langsung dari provider email di bot pada kedua mode.",
+        "Token GitHub dipakai Cek Update dan auto-update saat restart.",
+        "Pesan admin berisi token/kunci dihapus bot setelah diterima."])),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Pengaturan API & Token</b>\n${note ? esc(note) + "\n" : ""}` +
+    kv.map(([k, v]) => `${esc(k)}: <b>${esc(v)}</b>`).join("\n");
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
 async function showAdminSettings(chatId, msgId) {
   const st = db.settings;
   return editRich(chatId, msgId,
@@ -2319,10 +2492,10 @@ async function handleCallbackInner(cb, answer) {
     const gagal = () => editRich(chatId, msgId,
       richDoc(richTitle("Status Server"), richKv([["Server", "gangguan"]]), richP("Coba lagi nanti.")),
       `<b>Server gangguan</b>\nCoba lagi nanti.`, rows);
-    if (!cfg.serviceKey) return gagal();
+    if (!serviceConfigured()) return gagal();
     const mulai = Date.now();
     try {
-      const res = await upstreamCall("GET", "/api/limit", null, 30000);
+      const res = await serviceRequest("limit", {}, 30000);
       const ms = Math.max(1, Math.round(Date.now() - mulai));
       if (!res.ok) return gagal();
       return editRich(chatId, msgId,
@@ -2478,8 +2651,8 @@ async function handleCallbackInner(cb, answer) {
     await answer("Memuat...");
     const s = stats();
     let upstream = "Layanan belum dikonfigurasi.";
-    if (cfg.serviceKey) {
-      try { const res = await upstreamCall("GET", "/api/limit", null, 30000); upstream = res.ok ? limitText(res.data) : res.error; }
+    if (serviceConfigured()) {
+      try { const res = await serviceRequest("limit", {}, 30000); upstream = res.ok ? limitText(res.data) : res.error; }
       catch { upstream = "Server gangguan. Coba lagi nanti."; }
     }
     const prov = Object.entries(s.byProvider).sort((a, b) => b[1] - a[1]).map(([p, n]) => `${p}: ${n}`).join("\n") || "-";
@@ -2628,6 +2801,73 @@ async function handleCallbackInner(cb, answer) {
     await answer("Kode redeem dihapus.");
     return showAdminRedeem(chatId, msgId);
   }
+  if (data === "adm:api") { await answer(); return showAdminApiSettings(chatId, msgId); }
+  if (data.startsWith("adm:api:mode:")) {
+    const mode = data.slice(13) === "fikmotion" ? "fikmotion" : "direct";
+    const st = apiSettings(); st.mode = mode; db.settings.apiSettings = normalizeApiSettings(st);
+    save(); logAct(u, "admin:api-mode", mode); await answer(`Mode ${apiModeLabel(mode)} aktif.`);
+    const c = resolveServiceConfig();
+    return showAdminApiSettings(chatId, msgId, serviceConfigured(c)
+      ? `Mode aktif sekarang: ${apiModeLabel(mode)}.`
+      : `Mode aktif sekarang: ${apiModeLabel(mode)}, tapi kuncinya belum diisi. Isi kuncinya dulu sebelum user generate.`);
+  }
+  if (data.startsWith("adm:api:set:")) {
+    const field = data.slice(12);
+    if (!API_FIELD_LABEL[field]) { await answer(); return showAdminApiSettings(chatId, msgId); }
+    await answer();
+    const isUrl = field === "fikBaseUrl";
+    const m = await editRich(chatId, msgId,
+      richDoc(richTitle("Pengaturan API & Token"),
+        richP(isUrl
+          ? "Kirim alamat dasar FIKMOTION API satu baris. Contoh: https://fikmotion.my.id"
+          : `Kirim ${API_FIELD_LABEL[field]} baru satu baris tanpa spasi. Pesan kamu akan langsung dihapus bot setelah diterima, dan yang tampil hanya 4 karakter terakhir.`),
+        richFooter(nowWIB(Date.now()))),
+      isUrl ? "Kirim alamat dasar FIKMOTION API. Contoh: https://fikmotion.my.id"
+        : `Kirim ${esc(API_FIELD_LABEL[field])} baru satu baris tanpa spasi. Pesan kamu akan langsung dihapus bot.`,
+      [[btn("Batal", "adm:api")]]);
+    pending.set(u.id, { type: "adm_api_input", field, msgId: m?.message_id || msgId }); return m;
+  }
+  if (data.startsWith("adm:api:del:")) {
+    const field = data.slice(12);
+    if (!API_FIELD_LABEL[field]) { await answer(); return showAdminApiSettings(chatId, msgId); }
+    const st = apiSettings(); const had = Boolean(st[field]); st[field] = "";
+    db.settings.apiSettings = normalizeApiSettings(st); save();
+    if (had) logAct(u, "admin:api-settings", `${field} dihapus dari bot, kembali ke config`);
+    await answer(had ? "Dihapus, kembali ke config." : "Tidak ada nilai dari bot.");
+    return showAdminApiSettings(chatId, msgId, had
+      ? `${API_FIELD_LABEL[field]} dari bot dihapus. Sekarang kembali memakai config.js.`
+      : `${API_FIELD_LABEL[field]} memang belum ada nilai dari bot, tetap memakai config.js.`);
+  }
+  if (data === "adm:api:test") {
+    await answer("Mengetes koneksi...");
+    const c = resolveServiceConfig();
+    const rows = [[btn("Tes Lagi", "adm:api:test", "success")], [btn("Pengaturan API & Token", "adm:api")], backRow("adm")];
+    if (!serviceConfigured(c)) return editRich(chatId, msgId,
+      richDoc(richTitle("Tes Koneksi"), richQuote(`Mode ${apiModeLabel(c.mode)} belum punya kunci. Isi kuncinya dulu.`),
+        richKv([["Mode aktif", apiModeLabel(c.mode)], ["Status", "Kunci belum diisi"]]), richFooter(nowWIB(Date.now()))),
+      `<b>Tes Koneksi</b>\nMode ${esc(apiModeLabel(c.mode))} belum punya kunci.`, rows);
+    const mulai = Date.now();
+    try {
+      const res = await serviceRequest("limit", {}, 30000);
+      const ms = Math.max(1, Math.round(Date.now() - mulai));
+      const ok = Boolean(res.ok);
+      logAct(u, "admin:api-test", `${c.mode} ${ok ? "ok" : "gagal"} ${ms}ms`);
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Tes Koneksi"),
+          richQuote(ok ? "Koneksi normal. Tes ini hanya cek limit, tidak generate akun." : "Koneksi gagal. Periksa kunci dan alamatnya."),
+          richKv([["Mode aktif", apiModeLabel(c.mode)], ["Status", ok ? "Normal" : "Gagal"],
+            ["Up time", `${ms}ms`], ["Limit", ok ? limitText(res.data) : res.error],
+            ["Kunci aktif", secretHint(c.mode === "fikmotion" ? c.fikKey : c.serviceKey)]]),
+          richFooter(nowWIB(Date.now()))),
+        `<b>Tes Koneksi</b>\nMode: <b>${esc(apiModeLabel(c.mode))}</b>\nStatus: <b>${ok ? "Normal" : "Gagal"}</b>\nUp time ${ms}ms\n${esc(ok ? limitText(res.data) : res.error)}`, rows);
+    } catch {
+      logAct(u, "admin:api-test", `${c.mode} timeout`);
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Tes Koneksi"), richQuote("Koneksi timeout. Coba lagi nanti."),
+          richKv([["Mode aktif", apiModeLabel(c.mode)], ["Status", "Timeout"]]), richFooter(nowWIB(Date.now()))),
+        `<b>Tes Koneksi</b>\nMode ${esc(apiModeLabel(c.mode))} timeout.`, rows);
+    }
+  }
   if (data === "adm:providers") { await answer(); return showAdminProviders(chatId, msgId); }
   if (data.startsWith("adm:prov:")) {
     const pr = data.slice(9);
@@ -2718,7 +2958,7 @@ async function main() {
   if (upd.status === "updated") { console.log("[auto-update] Restart bot dengan versi baru..."); restartSelf(); return; }
   if (!cfg.token) { console.error("BOT_TOKEN belum diisi. Isi di config.js (lihat README)."); process.exit(1); }
   if (!cfg.adminIds.length) console.error("Peringatan: ADMIN_IDS kosong, tidak ada admin.");
-  if (!cfg.serviceKey) console.error("Peringatan: kunci layanan kosong, generate/aktivasi tidak jalan.");
+  if (!serviceConfigured()) console.error("Peringatan: kunci layanan kosong, generate/aktivasi tidak jalan.");
   const me = await tg("getMe");
   setBotUsername(me.username);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
@@ -2769,5 +3009,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,
   CONSOLE_COLORS, cleanConsoleText, formatConsoleLog, logGenerateConsole, logMagicConsole, _setConsoleLogForTest,
+  normalizeApiSettings, apiSettings, secretHint, resolveServiceConfig, effGithubToken, serviceConfigured,
+  SERVICE_ROUTES, serviceRequestUsing, serviceRequest, API_FIELD_LABEL, apiModeLabel, showAdminApiSettings,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

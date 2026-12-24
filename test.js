@@ -172,7 +172,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     "setiap klik dijawab tepat sekali");
   for (const [m, b] of navCalls) if (m === "editMessageText") assert.strictEqual(b.message_id, 42, "edit pesan yang sama");
   const navText = JSON.stringify(navCalls);
-  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(navText), "payload navigasi harus bersih");
+  // Label menu admin "Pengaturan API & Token" memang boleh untuk admin;
+  // selain label itu payload navigasi tetap bersih istilah upstream.
+  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(navText.replace(/Pengaturan API & Token/g, "").replace(/adm:api/g, "")),
+    "payload navigasi harus bersih");
   assert.ok(navText.includes("Server") && navText.includes("gangguan"), "status tanpa kunci = Server gangguan");
 
   // --- Status server normal: latensi terukur, format sederhana ---
@@ -1290,6 +1293,127 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     delete bot.db.users["888001"];
   }
 
+  // --- Pengaturan API & Token admin: ganti token, toggle mode, hint ---
+  {
+    // Lapisan layanan: route/body/header kedua mode persis kontrak web.
+    const svcCalls = [];
+    const svcFetch = async (url, opts) => {
+      svcCalls.push([url, opts]);
+      const isGen = url.includes("generate") || url.includes("bulk");
+      return { status: 200, json: async () => isGen
+        ? { success: true, successCount: 1, accounts: [{ email: "mode@akunlama.com", provider: "akunlama", premium: true }] }
+        : url.includes("check-email")
+          ? { success: true, found: true, premium: true, validUntil: "2027-01-01" }
+          : { success: true, quota: { unlimited: true, remainingToday: 999999, dailyQuota: 999999 } } };
+    };
+    const fikConf = bot.resolveServiceConfig(
+      { mode: "fikmotion", fikKey: "fik_RAHASIAFIK1234", fikBaseUrl: "https://fikmotion.my.id" },
+      { githubToken: "", serviceKey: "svcconfig", fikKey: "", fikBaseUrl: "https://fikmotion.my.id" });
+    assert.strictEqual(fikConf.mode, "fikmotion");
+    assert.strictEqual(bot.secretHint(fikConf.fikKey), "****1234", "hint hanya 4 terakhir");
+    assert.strictEqual(bot.secretHint(""), "belum diisi");
+    const gen = await bot.serviceRequestUsing(svcFetch, fikConf, "generate", { total: 1, provider: "akunlama" });
+    assert.strictEqual(svcCalls.at(-1)[0], "https://fikmotion.my.id/api/v1/generate");
+    assert.strictEqual(svcCalls.at(-1)[1].headers["x-apikey"], "fik_RAHASIAFIK1234");
+    assert.deepStrictEqual(JSON.parse(svcCalls.at(-1)[1].body), { total: 1, provider: "akunlama" });
+    assert.strictEqual(gen.data.batch[0].email, "mode@akunlama.com", "accounts dinormalisasi ke batch");
+    await bot.serviceRequestUsing(svcFetch, fikConf, "send", { email: "a@b.com" });
+    assert.strictEqual(svcCalls.at(-1)[0], "https://fikmotion.my.id/api/v1/activate/send");
+    assert.deepStrictEqual(JSON.parse(svcCalls.at(-1)[1].body), { email: "a@b.com" });
+    await bot.serviceRequestUsing(svcFetch, fikConf, "verify", { email: "a@b.com", link: "https://x.test/m" });
+    assert.strictEqual(svcCalls.at(-1)[0], "https://fikmotion.my.id/api/v1/activate/verify");
+    assert.deepStrictEqual(JSON.parse(svcCalls.at(-1)[1].body), { email: "a@b.com", link: "https://x.test/m" });
+    const lim = await bot.serviceRequestUsing(svcFetch, fikConf, "limit", {});
+    assert.strictEqual(svcCalls.at(-1)[0], "https://fikmotion.my.id/api/v1/limit");
+    assert.strictEqual(bot.limitText(lim.data), "Limit layanan: tanpa batas", "quota FIKMOTION terbaca");
+    await bot.serviceRequestUsing(svcFetch, fikConf, "checkEmail", { email: "a@b.com" });
+    assert.strictEqual(svcCalls.at(-1)[0], "https://fikmotion.my.id/api/public/check-email");
+    const directConf = bot.resolveServiceConfig({ mode: "direct", serviceKey: "svc_RAHASIASVC9876" },
+      { githubToken: "", serviceKey: "", fikKey: "", fikBaseUrl: "https://fikmotion.my.id" });
+    await bot.serviceRequestUsing(svcFetch, directConf, "send", { email: "a@b.com" });
+    assert.ok(svcCalls.at(-1)[0].endsWith("/api/send"), "mode langsung route lama");
+    assert.deepStrictEqual(JSON.parse(svcCalls.at(-1)[1].body), { gmail: "a@b.com" });
+    assert.strictEqual(svcCalls.at(-1)[1].headers["x-apikey"], "svc_RAHASIASVC9876", "override kunci layanan dipakai");
+
+    // UI admin: menu tampil, input dihapus, hint saja, toggle, tes, hapus.
+    const calls = [];
+    const adminFrom = { id: 111, first_name: "Admin" };
+    const userFrom = { id: 222, first_name: "Pengguna" };
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 9100 }; });
+    const clickAs = (data, from) => bot.handleCallback({ id: "cba-" + data + "-" + from.id, from,
+      message: { chat: { id: from.id }, message_id: 9100 }, data });
+    const savedSettings = JSON.parse(JSON.stringify(bot.db.settings.apiSettings || {}));
+    const savedCfg = { serviceKey: bot.cfg.serviceKey, githubToken: bot.cfg.githubToken,
+      fikKey: bot.cfg.fikKey, fikBaseUrl: bot.cfg.fikBaseUrl };
+    const realFetchApi = global.fetch;
+    try {
+      bot.db.settings.apiSettings = {};
+      bot.cfg.githubToken = "ghp_CONFIGGH1111"; bot.cfg.serviceKey = "svc_CONFIGSVC2222";
+      bot.cfg.fikKey = ""; bot.cfg.fikBaseUrl = "https://fikmotion.my.id";
+      assert.ok(JSON.stringify(bot.adminMenuRows()).includes("Pengaturan API & Token"), "menu admin ada Pengaturan API & Token");
+      // Non-admin senyap: tidak ada pesan menu yang terkirim.
+      calls.length = 0;
+      await clickAs("adm:api", userFrom);
+      assert.ok(!JSON.stringify(calls).includes("Pengaturan API"), "non-admin senyap menu API");
+      await clickAs("adm:api:mode:fikmotion", userFrom);
+      assert.strictEqual(bot.apiSettings().mode, "direct", "non-admin tidak bisa toggle mode");
+      // Admin buka menu: hint config, tanpa nilai penuh.
+      calls.length = 0;
+      await clickAs("adm:api", adminFrom);
+      let html = JSON.stringify(calls);
+      assert.ok(html.includes("Pengaturan API") && html.includes("Mode Langsung") &&
+        html.includes("Mode FIKMOTION API") && html.includes("Tes Koneksi"), "menu API rich + tombol mode/tes");
+      assert.ok(html.includes("****1111") && html.includes("****2222"), "hint config tampil");
+      assert.ok(!html.includes("ghp_CONFIGGH1111") && !html.includes("svc_CONFIGSVC2222"), "nilai penuh config tidak tampil");
+      // Ganti token GitHub dari bot: pesan input dihapus, hint baru.
+      await clickAs("adm:api:set:githubToken", adminFrom);
+      calls.length = 0;
+      await bot.handleText({ from: adminFrom, chat: { id: 111 }, message_id: 777001, text: "ghp_RAHASIABOT3333" });
+      assert.ok(calls.some(([m, b]) => m === "deleteMessage" && b.message_id === 777001),
+        "pesan input token dihapus bot");
+      assert.strictEqual(bot.effGithubToken(), "ghp_RAHASIABOT3333", "token GitHub dari bot dipakai auto-update");
+      html = JSON.stringify(calls);
+      assert.ok(html.includes("****3333") && !html.includes("ghp_RAHASIABOT3333"), "hasil ganti token hint saja, tidak bocor");
+      assert.ok(!JSON.stringify(bot.db.logs).includes("ghp_RAHASIABOT3333"), "token tidak masuk log aktivitas");
+      // Ganti kunci FIKMOTION + toggle mode + tes koneksi (mock fetch limit).
+      await clickAs("adm:api:set:fikKey", adminFrom);
+      await bot.handleText({ from: adminFrom, chat: { id: 111 }, message_id: 777002, text: "fik_RAHASIAFIK4444" });
+      calls.length = 0;
+      await clickAs("adm:api:mode:fikmotion", adminFrom);
+      assert.strictEqual(bot.apiSettings().mode, "fikmotion", "toggle ke FIKMOTION API");
+      assert.ok(JSON.stringify(calls).includes("FIKMOTION API (aktif)"), "mode aktif tampil");
+      const testCalls = [];
+      global.fetch = async (url, opts) => { testCalls.push([url, opts]);
+        return { status: 200, json: async () => ({ success: true, quota: { unlimited: true } }) }; };
+      calls.length = 0;
+      await clickAs("adm:api:test", adminFrom);
+      global.fetch = realFetchApi;
+      assert.strictEqual(testCalls[0][0], "https://fikmotion.my.id/api/v1/limit", "tes koneksi cek limit FIKMOTION");
+      assert.strictEqual(testCalls[0][1].headers["x-apikey"], "fik_RAHASIAFIK4444");
+      html = JSON.stringify(calls);
+      assert.ok(html.includes("Tes Koneksi") && html.includes("Normal") && html.includes("****4444"),
+        "hasil tes rich + hint");
+      assert.ok(!html.includes("fik_RAHASIAFIK4444"), "tes koneksi tidak membocorkan kunci");
+      // Hapus override: kembali ke config.
+      await clickAs("adm:api:del:githubToken", adminFrom);
+      assert.strictEqual(bot.effGithubToken(), "ghp_CONFIGGH1111", "hapus token bot kembali ke config");
+      await clickAs("adm:api:mode:direct", adminFrom);
+      assert.strictEqual(bot.apiSettings().mode, "direct", "toggle balik Langsung");
+      // Input tidak valid ditolak + pesan tetap dihapus.
+      await clickAs("adm:api:set:serviceKey", adminFrom);
+      calls.length = 0;
+      await bot.handleText({ from: adminFrom, chat: { id: 111 }, message_id: 777003, text: "ada spasi" });
+      assert.ok(calls.some(([m, b]) => m === "deleteMessage" && b.message_id === 777003),
+        "input tidak valid pun dihapus");
+      assert.ok(JSON.stringify(calls).includes("tidak valid"), "input tidak valid ditolak rich");
+    } finally {
+      global.fetch = realFetchApi;
+      bot.db.settings.apiSettings = savedSettings;
+      Object.assign(bot.cfg, savedCfg);
+      bot._setTgForTest(null);
+    }
+  }
+
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
@@ -1302,7 +1426,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   for (const route of ["/api/limit", "/api/bulk", "/api/send", "/api/verif"])
     assert.ok(src.includes(route), `route upstream ${route} wajib`);
   assert.ok(src.includes("DSMOTION_API_KEY"), "config DSMOTION_API_KEY wajib");
-  assert.ok(!src.includes("FIKMOTION_API_KEY") && !src.includes("/api/v1/generate") && !src.includes("/api/v1/activate"), "tidak boleh lewat perantara lagi");
+  for (const route of ["/api/v1/generate", "/api/v1/activate/send", "/api/v1/activate/verify", "/api/v1/limit", "/api/public/check-email"])
+    assert.ok(src.includes(route), `route FIKMOTION API ${route} wajib (mode admin)`);
+  assert.ok(src.includes("FIKMOTION_API_KEY") && src.includes("Pengaturan API & Token") && src.includes("adm:api"), "menu Pengaturan API & Token wajib");
   assert.ok(src.includes("FIKMOTION PREMIUM"), "template 2 dark premium wajib");
   for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update", "adm:update:apply", "Update Sekarang", "Generate Sekarang", "Channel Log", "LOG_CHANNEL_URL", "FORCE_JOIN", "Satpam Join", "Sudah Join / Cek Lagi", "Referral", "ref:buy:", "getChatMember"])
     assert.ok(src.includes(label), `auto-update ${label} wajib`);
@@ -1322,6 +1448,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     !line.includes("/dsmotion/") && !line.includes(".replace(/") && !line.includes("api.telegram.org") &&
     !/\/api\/(limit|bulk|send|verif)/.test(line) &&
     !/(akunlama|inboxkitten|generator\.email|emailnator|tmailcloud|emailqu)\./.test(line) &&
+    !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
+    !line.includes("FIKMOTION_API") && !/\/api\/v1\//.test(line) && !line.includes("/api/public/") &&
     !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line));
   const displaySrc = displayLines.join("\n");
   assert.ok(!/dsmotion/i.test(displaySrc), "tampilan tidak boleh menyebut nama upstream");
