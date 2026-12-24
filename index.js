@@ -9,7 +9,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.20.0-terminal-supervisor";
+const zlib = require("zlib");
+const BOT_VERSION = "1.21.0-auto-backup";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -79,12 +80,13 @@ const MAX_BULK = 5;
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {} }, requests: [], redeemCodes: [] };
+let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
 db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
 db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
 db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
+db.settings.backup = normalizeBackupSettings(db.settings.backup);
 db.redeemCodes = Array.isArray(db.redeemCodes) ? db.redeemCodes : [];
 let saveTimer = null;
 function save() {
@@ -933,6 +935,286 @@ function logRestartConsole(status, title, rows = []) {
     ["Tahap", title],
     ...rows,
   ] });
+}
+
+
+// ---------- auto backup (khusus admin) ----------
+// Setiap 1 jam bot membuat zip semua file penting di folder bot
+// (index.js, test.js, start.js, package.json, config.js, data.json,
+// README.md, dan file lain di folder bot) kecuali node_modules,
+// folder backups itu sendiri, file .bak, lock single-instance, dan
+// file sementara. Zip disimpan di backups/ (retensi 24 terakhir)
+// lalu dikirim HANYA ke admin ID config, tidak pernah ke log
+// channel/user/broadcast, karena config.js/data.json berisi rahasia.
+// Caption hanya metadata: waktu, ukuran, daftar nama file, versi.
+const BACKUP_INTERVAL_MS = 3600e3;
+const BACKUP_RETENTION = 24;
+const BACKUP_PAGE_SIZE = 5;
+let backupBaseDir = __dirname;
+const _setBackupDirForTest = (dir) => { backupBaseDir = dir || __dirname; };
+function normalizeBackupSettings(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: r.enabled !== false,
+    lastAt: Number(r.lastAt) || 0,
+    lastFile: /^[A-Za-z0-9._-]+\.zip$/.test(String(r.lastFile || "")) ? String(r.lastFile) : "",
+    lastSize: Number(r.lastSize) || 0,
+    lastError: String(r.lastError || "").slice(0, 200),
+    nextAt: Number(r.nextAt) || 0,
+  };
+}
+function backupSettings() {
+  db.settings.backup = normalizeBackupSettings(db.settings.backup);
+  return db.settings.backup;
+}
+const backupDir = (dir) => path.join(dir || backupBaseDir, "backups");
+const formatBytes = (n) => {
+  const x = Number(n) || 0;
+  if (x < 1024) return `${x} B`;
+  if (x < 1024 * 1024) return `${(x / 1024).toFixed(1)} KB`;
+  return `${(x / 1024 / 1024).toFixed(2)} MB`;
+};
+function backupFileName(ts) {
+  const d = new Date(ts + 7 * 3600e3);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `fikmotion-backup-${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}` +
+    `-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}-WIB.zip`;
+}
+const BACKUP_PRIORITY = ["index.js", "test.js", "start.js", "package.json", "config.js", "data.json", "README.md"];
+function collectBackupFiles(dir) {
+  const base = dir || backupBaseDir;
+  const found = [];
+  const skipDir = new Set(["node_modules", "backups", ".git"]);
+  const skipFile = (name) => name.endsWith(".bak") || name.endsWith(".tmp") ||
+    name.endsWith(".update-tmp") || name === ".bot-instance.lock" ||
+    /^fikmotion-backup-.*\.zip$/.test(name);
+  const walk = (cur, rel) => {
+    let entries = [];
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { if (!skipDir.has(e.name)) walk(path.join(cur, e.name), relPath); }
+      else if (e.isFile() && !skipFile(e.name)) found.push(relPath);
+    }
+  };
+  walk(base, "");
+  const rank = (name) => { const i = BACKUP_PRIORITY.indexOf(name); return i < 0 ? 99 : i; };
+  return found.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+// Zip tanpa dependency: deflate bawaan Node + CRC32.
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function createZipBuffer(entries) {
+  const chunks = [], central = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data ?? ""), "utf8");
+    const compressed = zlib.deflateRawSync(data, { level: 9 });
+    const crc = crc32(data);
+    const d = new Date(entry.mtime || Date.now());
+    const dosTime = ((d.getHours() & 31) << 11) | ((d.getMinutes() & 63) << 5) | ((Math.floor(d.getSeconds() / 2)) & 31);
+    const dosDate = (((Math.max(1980, d.getFullYear()) - 1980) & 127) << 9) | (((d.getMonth() + 1) & 15) << 5) | (d.getDate() & 31);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBuf.length, 26);
+    chunks.push(local, nameBuf, compressed);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6);
+    cen.writeUInt16LE(0x0800, 8); cen.writeUInt16LE(8, 10);
+    cen.writeUInt16LE(dosTime, 12); cen.writeUInt16LE(dosDate, 14);
+    cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(compressed.length, 20);
+    cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(nameBuf.length, 28);
+    cen.writeUInt32LE(offset, 42);
+    central.push(cen, nameBuf);
+    offset += local.length + nameBuf.length + compressed.length;
+  }
+  const centralSize = central.reduce((sum, b) => sum + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, ...central, end]);
+}
+function listBackups(dir) {
+  const folder = backupDir(dir);
+  let names = [];
+  try { names = fs.readdirSync(folder); } catch { return []; }
+  return names.filter((n) => /^fikmotion-backup-.*\.zip$/.test(n))
+    .map((name) => {
+      try { const st = fs.statSync(path.join(folder, name)); return { name, size: st.size, mtime: st.mtimeMs }; }
+      catch { return null; }
+    }).filter(Boolean)
+    .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+}
+function pruneBackups(dir, retention = BACKUP_RETENTION) {
+  const all = listBackups(dir);
+  const removed = [];
+  for (const old of all.slice(Math.max(1, retention))) {
+    try { fs.unlinkSync(path.join(backupDir(dir), old.name)); removed.push(old.name); } catch {}
+  }
+  return removed;
+}
+function createBackup(opts = {}) {
+  const dir = opts.dir || backupBaseDir;
+  const now = opts.now || Date.now();
+  if (!opts.dir || path.resolve(dir) === path.resolve(__dirname)) {
+    try { flushSaveSync(); } catch {}
+  }
+  const files = collectBackupFiles(dir);
+  if (!files.length) throw new Error("Tidak ada file bot untuk di-backup.");
+  const entries = files.map((name) => {
+    const full = path.join(dir, name);
+    return { name, data: fs.readFileSync(full), mtime: fs.statSync(full).mtimeMs };
+  });
+  const zip = createZipBuffer(entries);
+  const folder = backupDir(dir);
+  fs.mkdirSync(folder, { recursive: true });
+  const name = backupFileName(now);
+  const filePath = path.join(folder, name);
+  const tmp = filePath + ".tmp";
+  fs.writeFileSync(tmp, zip);
+  fs.renameSync(tmp, filePath);
+  const removed = pruneBackups(dir, opts.retention || BACKUP_RETENTION);
+  return { name, path: filePath, size: zip.length, files, createdAt: now, removed };
+}
+function backupCaption(info, kind = "Auto Backup") {
+  return `<b>${esc(kind)} FIKMOTION</b>\n` +
+    `Waktu: <b>${esc(nowWIB(info.createdAt || info.mtime || Date.now()))}</b>\n` +
+    `Ukuran: <b>${esc(formatBytes(info.size))}</b>\n` +
+    `Versi bot: <b>${esc(BOT_VERSION)}</b>\n` +
+    `Isi: ${esc((info.files || [info.name]).join(", "))}\n` +
+    `Simpan file ini baik-baik, isinya termasuk config dan data bot.`;
+}
+async function sendBackupFile(chatId, info, kind, sendDocumentFn) {
+  const send = sendDocumentFn || sendDocument;
+  const content = info.buffer || fs.readFileSync(info.path);
+  return send(chatId, info.name, content, backupCaption(info, kind), "application/zip");
+}
+async function sendBackupToAdmins(info, opts = {}) {
+  const adminIds = opts.adminIds || cfg.adminIds;
+  let ok = 0, fail = 0;
+  for (const id of adminIds) {
+    try { await sendBackupFile(id, info, opts.kind || "Auto Backup", opts.sendDocumentFn); ok++; }
+    catch { fail++; }
+  }
+  return { ok, fail, targets: adminIds.length };
+}
+function logBackupConsole(status, rows = []) {
+  const meta = {
+    proses: ["BACKUP - PROSES", "cyan"], sukses: ["BACKUP - SUKSES", "green"],
+    gagal: ["BACKUP - GAGAL", "red"], peringatan: ["BACKUP - PERINGATAN", "yellow"],
+  }[status] || ["BACKUP", "blue"];
+  writeConsoleLog({ title: meta[0], color: meta[1], rows: [["Waktu", nowWIB(Date.now())], ...rows] });
+}
+let backupTimer = null;
+let backupRunning = false;
+async function runAutoBackup(opts = {}) {
+  const st = backupSettings();
+  if (!st.enabled && !opts.force) return { skipped: true, reason: "off" };
+  if (backupRunning) return { skipped: true, reason: "running" };
+  backupRunning = true;
+  const mulai = Date.now();
+  try {
+    logBackupConsole("proses", [["Jenis", opts.kind || "Auto Backup"], ["Status", "Membuat zip semua file bot"]]);
+    const info = createBackup(opts);
+    st.lastAt = info.createdAt; st.lastFile = info.name; st.lastSize = info.size;
+    st.lastError = ""; st.nextAt = info.createdAt + BACKUP_INTERVAL_MS;
+    db.settings.backup = normalizeBackupSettings(st); save();
+    const sent = await sendBackupToAdmins(info, { ...opts, kind: opts.kind || "Auto Backup" });
+    if (sent.fail) {
+      st.lastError = `Kirim ke admin gagal ${sent.fail}/${sent.targets}, zip tersimpan lokal.`;
+      db.settings.backup = normalizeBackupSettings(st); save();
+    }
+    logBackupConsole(sent.fail ? "peringatan" : "sukses", [
+      ["File", info.name], ["Ukuran", formatBytes(info.size)],
+      ["Isi", `${info.files.length} file`],
+      ["Terkirim admin", `${sent.ok}/${sent.targets}`],
+      ["Durasi", `${Date.now() - mulai} ms`],
+      ["Catatan", sent.fail ? "Kirim gagal, zip aman tersimpan lokal" : undefined],
+    ]);
+    return { info, sent };
+  } catch (e) {
+    st.lastError = cleanConsoleText(e?.message || e, 160);
+    db.settings.backup = normalizeBackupSettings(st); save();
+    logBackupConsole("gagal", [["Penyebab", st.lastError], ["Status", "Backup gagal, coba lagi jadwal berikutnya"]]);
+    if (opts.throwOnError) throw e;
+    return { error: e };
+  } finally { backupRunning = false; }
+}
+function scheduleNextBackup(delayMs) {
+  clearTimeout(backupTimer);
+  backupTimer = null;
+  const st = backupSettings();
+  if (!st.enabled) { st.nextAt = 0; db.settings.backup = normalizeBackupSettings(st); return 0; }
+  const now = Date.now();
+  let next = delayMs !== undefined ? now + delayMs
+    : (st.nextAt > now ? st.nextAt : (st.lastAt ? st.lastAt + BACKUP_INTERVAL_MS : now + BACKUP_INTERVAL_MS));
+  if (next <= now) next = now + 30000; // sudah lewat jadwal: jalan sebentar lagi setelah start
+  st.nextAt = next;
+  db.settings.backup = normalizeBackupSettings(st); save();
+  backupTimer = setTimeout(async () => {
+    await runAutoBackup().catch(() => {});
+    scheduleNextBackup(BACKUP_INTERVAL_MS);
+  }, Math.max(1000, next - now));
+  if (backupTimer.unref) backupTimer.unref();
+  return next;
+}
+function startAutoBackupScheduler() {
+  const next = scheduleNextBackup();
+  if (next) logBackupConsole("proses", [
+    ["Jenis", "Auto Backup tiap 1 jam"], ["Berikutnya", nowWIB(next)],
+    ["Retensi", `${BACKUP_RETENTION} backup terakhir`],
+  ]);
+  return next;
+}
+function stopAutoBackupScheduler() { clearTimeout(backupTimer); backupTimer = null; }
+async function showAdminBackup(chatId, msgId, page = 0, note) {
+  const st = backupSettings();
+  const all = listBackups();
+  const pages = Math.max(1, Math.ceil(all.length / BACKUP_PAGE_SIZE));
+  const cur = Math.min(Math.max(0, page), pages - 1);
+  const slice = all.slice(cur * BACKUP_PAGE_SIZE, cur * BACKUP_PAGE_SIZE + BACKUP_PAGE_SIZE);
+  const rows = [
+    [btn("Backup Sekarang", "adm:backup:now", "success"), btn("Backup Terakhir", "adm:backup:last")],
+    [btn(st.enabled ? "Matikan Auto Backup" : "Aktifkan Auto Backup", "adm:backup:toggle", st.enabled ? "danger" : "success")],
+  ];
+  for (const b of slice)
+    rows.push([btn(`Kirim ${nowWIB(b.mtime).slice(5, 16)} (${formatBytes(b.size)})`, `adm:backup:send:${b.name}`)]);
+  if (pages > 1) rows.push([
+    btn("Back", `adm:backup:list:${Math.max(0, cur - 1)}`),
+    btn(`Halaman ${cur + 1}/${pages}`, `adm:backup:list:${cur}`),
+    btn("Next", `adm:backup:list:${Math.min(pages - 1, cur + 1)}`),
+  ]);
+  rows.push(backRow("adm"));
+  const kv = [["Auto backup", st.enabled ? "Aktif, tiap 1 jam" : "Mati"],
+    ["Terakhir", st.lastAt ? nowWIB(st.lastAt) : "Belum pernah"],
+    ["File terakhir", st.lastFile || "-"],
+    ["Ukuran terakhir", st.lastSize ? formatBytes(st.lastSize) : "-"],
+    ["Berikutnya", st.enabled && st.nextAt ? nowWIB(st.nextAt) : "-"],
+    ["Tersimpan lokal", `${all.length} backup (retensi ${BACKUP_RETENTION})`],
+    ...(st.lastError ? [["Catatan terakhir", st.lastError]] : [])];
+  const rich = richDoc(richTitle("Backup Bot"),
+    richQuote("Zip semua file bot dikirim hanya ke admin. Isinya termasuk config dan data, simpan baik-baik dan jangan diteruskan ke user."),
+    ...(note ? [richP(note)] : []),
+    richKv(kv, "Status backup"),
+    slice.length ? richTable(["File backup", "Ukuran", "Waktu"],
+      slice.map((b) => [b.name, formatBytes(b.size), nowWIB(b.mtime)]), "Backup tersimpan") : richP("Belum ada backup tersimpan. Tap Backup Sekarang."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Backup Bot</b>\n${note ? esc(note) + "\n" : ""}` +
+    kv.map(([k, v]) => `${esc(k)}: <b>${esc(v)}</b>`).join("\n");
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 
 // ---------- Telegram ----------
@@ -2048,7 +2330,8 @@ function adminMenuRows() {
     [btn("Provider On/Off", "adm:providers"), btn("Pengaturan", "adm:settings")],
     [btn("Broadcast", "adm:broadcast"), btn("Satpam Join", "adm:fj")],
     [btn("Kode Redeem", "adm:redeem", "success"), btn("Pengaturan API & Token", "adm:api", "success")],
-    [btn("Export Data", "adm:export"), btn("Cek Update GitHub", "adm:update", "success")],
+    [btn("Backup", "adm:backup", "success"), btn("Cek Update GitHub", "adm:update", "success")],
+    [btn("Export Data", "adm:export")],
     [btn("Menu User", "menu", "danger")],
   ];
 }
@@ -3230,6 +3513,54 @@ async function handleCallbackInner(cb, answer) {
         `<b>Tes Koneksi</b>\nMode ${esc(apiModeLabel(c.mode))} timeout.`, rows);
     }
   }
+  if (data === "adm:backup" || data.startsWith("adm:backup:list:")) {
+    await answer();
+    return showAdminBackup(chatId, msgId, data.startsWith("adm:backup:list:") ? Number(data.slice(16)) || 0 : 0);
+  }
+  if (data === "adm:backup:toggle") {
+    const st = backupSettings();
+    st.enabled = !st.enabled;
+    db.settings.backup = normalizeBackupSettings(st); save();
+    logAct(u, "admin:backup-toggle", st.enabled ? "on" : "off");
+    if (st.enabled) scheduleNextBackup(BACKUP_INTERVAL_MS); else stopAutoBackupScheduler();
+    await answer(st.enabled ? "Auto backup aktif." : "Auto backup mati.");
+    return showAdminBackup(chatId, msgId, 0, st.enabled
+      ? "Auto backup aktif. Backup berikutnya 1 jam lagi, atau tap Backup Sekarang."
+      : "Auto backup dimatikan. Backup manual tetap bisa kapan pun.");
+  }
+  if (data === "adm:backup:now") {
+    await answer("Membuat backup...");
+    try {
+      const info = createBackup();
+      const st = backupSettings();
+      st.lastAt = info.createdAt; st.lastFile = info.name; st.lastSize = info.size; st.lastError = "";
+      if (st.enabled) st.nextAt = info.createdAt + BACKUP_INTERVAL_MS;
+      db.settings.backup = normalizeBackupSettings(st); save();
+      if (st.enabled) scheduleNextBackup(BACKUP_INTERVAL_MS);
+      await sendBackupFile(chatId, info, "Backup Manual");
+      logAct(u, "admin:backup-now", `${info.name} ${formatBytes(info.size)}`);
+      logBackupConsole("sukses", [["Jenis", "Backup Manual"], ["File", info.name],
+        ["Ukuran", formatBytes(info.size)], ["Isi", `${info.files.length} file`], ["Terkirim admin", "1/1"]]);
+      return showAdminBackup(chatId, msgId, 0, `Backup ${info.name} (${formatBytes(info.size)}) sudah dikirim ke chat ini.`);
+    } catch (e) {
+      logBackupConsole("gagal", [["Jenis", "Backup Manual"], ["Penyebab", cleanConsoleText(e?.message || e, 160)]]);
+      return showAdminBackup(chatId, msgId, 0, "Backup gagal dibuat atau dikirim. Cek console panel/laptop, lalu coba lagi.");
+    }
+  }
+  if (data === "adm:backup:last" || data.startsWith("adm:backup:send:")) {
+    const wanted = data === "adm:backup:last" ? (listBackups()[0]?.name || "") : data.slice(16);
+    const found = listBackups().find((b) => b.name === wanted);
+    if (!found) { await answer("Belum ada backup."); return showAdminBackup(chatId, msgId, 0, "Belum ada backup tersimpan. Tap Backup Sekarang dulu."); }
+    await answer("Mengirim backup...");
+    try {
+      await sendBackupFile(chatId, { ...found, path: path.join(backupDir(), found.name), createdAt: found.mtime, files: collectBackupFiles() }, "Backup Tersimpan");
+      logAct(u, "admin:backup-get", found.name);
+      return showAdminBackup(chatId, msgId, 0, `Backup ${found.name} (${formatBytes(found.size)}) sudah dikirim ke chat ini.`);
+    } catch (e) {
+      logBackupConsole("gagal", [["Jenis", "Kirim Backup Tersimpan"], ["File", found.name], ["Penyebab", cleanConsoleText(e?.message || e, 160)]]);
+      return showAdminBackup(chatId, msgId, 0, "Backup gagal dikirim. File tetap tersimpan lokal, coba lagi nanti.");
+    }
+  }
   if (data === "adm:providers") { await answer(); return showAdminProviders(chatId, msgId); }
   if (data.startsWith("adm:prov:")) {
     const pr = data.slice(9);
@@ -3293,11 +3624,12 @@ async function handleCallback(cb) {
     try { await showMenu(cb.message.chat.id, null, getUser(cb.from)); } catch {}
   } finally { await answer(); }
 }
-async function sendDocument(chatId, filename, content, caption) {
+async function sendDocument(chatId, filename, content, caption, mimeType = "text/plain") {
   const form = new FormData();
   form.append("chat_id", String(chatId));
   form.append("caption", caption);
-  form.append("document", new Blob([content], { type: "text/plain" }), filename);
+  form.append("parse_mode", "HTML");
+  form.append("document", new Blob([content], { type: mimeType }), filename);
   const r = await fetch(`https://api.telegram.org/bot${cfg.token}/sendDocument`, { method: "POST", body: form });
   const j = await r.json().catch(() => ({}));
   if (!j.ok) throw new Error("sendDocument: " + (j.description || r.status));
@@ -3338,6 +3670,7 @@ function installShutdownHandlers() {
       logRestartConsole("peringatan", `Sinyal ${signal} diterima, berhenti bersih`, [
         ["PID", String(process.pid)], ["Status", "Stop polling lalu exit"],
       ]);
+      stopAutoBackupScheduler();
       try { await stopPollingCleanly({ inflightTimeoutMs: 10000 }); } catch {}
       try { flushSaveSync(); } catch {}
       releaseInstanceLock();
@@ -3410,6 +3743,7 @@ async function main() {
   const me = await tg("getMe");
   setBotUsername(me.username);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
+  startAutoBackupScheduler();
   // Update manual dari admin: kirim pesan sukses/gagal sekali setelah
   // bot versi baru jalan, lalu penanda dihapus.
   await notifyPendingUpdate().catch((e) => console.error("[auto-update] gagal kirim notifikasi update:", e.message));
@@ -3447,5 +3781,10 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   CONSOLE_COLORS, cleanConsoleText, formatConsoleLog, logGenerateConsole, logMagicConsole, _setConsoleLogForTest,
   normalizeApiSettings, apiSettings, secretHint, resolveServiceConfig, effGithubToken, serviceConfigured,
   SERVICE_ROUTES, serviceRequestUsing, serviceRequest, API_FIELD_LABEL, apiModeLabel, showAdminApiSettings,
+  normalizeBackupSettings, backupSettings, BACKUP_INTERVAL_MS, BACKUP_RETENTION, BACKUP_PAGE_SIZE,
+  backupDir, formatBytes, backupFileName, collectBackupFiles, crc32, createZipBuffer,
+  listBackups, pruneBackups, createBackup, backupCaption, sendBackupFile, sendBackupToAdmins,
+  logBackupConsole, runAutoBackup, scheduleNextBackup, startAutoBackupScheduler, stopAutoBackupScheduler,
+  showAdminBackup, sendDocument, _setBackupDirForTest,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

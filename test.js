@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.20.0-terminal-supervisor");
+    assert.strictEqual(bot.BOT_VERSION, "1.21.0-auto-backup");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1707,6 +1707,91 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     }
   }
 
+
+  // --- Auto backup: zip semua file, retensi, kirim admin saja, toggle ---
+  {
+    const os = require("os"), path = require("path"), zlib = require("zlib");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fikmotion-backup-"));
+    const savedBackup = JSON.parse(JSON.stringify(bot.db.settings.backup || {}));
+    try {
+      for (const [name, body] of [["index.js", "// bot"], ["test.js", "// test"], ["start.js", "// start"],
+        ["package.json", "{}"], ["config.js", "module.exports={RAHASIA:'jangan-tampil'}"],
+        ["data.json", "{}"], ["README.md", "# bot"], ["index.js.bak", "lama"],
+        [".bot-instance.lock", "{}"]])
+        fs.writeFileSync(path.join(dir, name), body);
+      fs.mkdirSync(path.join(dir, "node_modules", "x"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "node_modules", "x", "a.js"), "x");
+      fs.mkdirSync(path.join(dir, "backups"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "backups", "fikmotion-backup-lama.zip"), "lama");
+      const info = bot.createBackup({ dir, now: Date.UTC(2026, 11, 24, 4, 37, 0) });
+      assert.ok(/^fikmotion-backup-20261224-113700-WIB\.zip$/.test(info.name), "nama zip timestamp WIB");
+      for (const f of ["index.js", "test.js", "start.js", "package.json", "config.js", "data.json", "README.md"])
+        assert.ok(info.files.includes(f), `backup wajib isi ${f}`);
+      assert.ok(!info.files.some((f) => f.includes("node_modules") || f.endsWith(".bak") ||
+        f.includes("lock") || f.startsWith("backups/")), "backup tidak boleh isi node_modules/.bak/lock/backups");
+      const zipBuf = fs.readFileSync(info.path);
+      assert.strictEqual(zipBuf.readUInt32LE(0), 0x04034b50, "zip local header");
+      assert.strictEqual(zipBuf.readUInt32LE(zipBuf.length - 22), 0x06054b50, "zip end record");
+      assert.strictEqual(zipBuf.readUInt16LE(zipBuf.length - 22 + 10), info.files.length, "zip jumlah entry");
+      // Entry config.js bisa di-inflate dan isinya utuh di dalam zip saja.
+      let off = 0, configBody = "";
+      while (zipBuf.readUInt32LE(off) === 0x04034b50) {
+        const nameLen = zipBuf.readUInt16LE(off + 26), extraLen = zipBuf.readUInt16LE(off + 28);
+        const compLen = zipBuf.readUInt32LE(off + 18);
+        const name = zipBuf.slice(off + 30, off + 30 + nameLen).toString();
+        const data = zlib.inflateRawSync(zipBuf.slice(off + 30 + nameLen + extraLen, off + 30 + nameLen + extraLen + compLen));
+        if (name === "config.js") configBody = data.toString();
+        off += 30 + nameLen + extraLen + compLen;
+      }
+      assert.ok(configBody.includes("jangan-tampil"), "isi config utuh di dalam zip");
+      // Caption metadata saja, rahasia tidak tampil.
+      const caption = bot.backupCaption(info, "Auto Backup");
+      assert.ok(caption.includes("config.js") && caption.includes(bot.BOT_VERSION), "caption isi file + versi");
+      assert.ok(!caption.includes("jangan-tampil"), "caption tidak boleh isi rahasia");
+      // Kirim hanya ke admin ID config.
+      const sentDocs = [];
+      const sent = await bot.sendBackupToAdmins(info, { adminIds: [111],
+        sendDocumentFn: async (chatId, filename, content, cap, mime) => { sentDocs.push([chatId, filename, cap, mime]); } });
+      assert.deepStrictEqual([sent.ok, sent.fail, sent.targets], [1, 0, 1], "backup terkirim ke admin");
+      assert.strictEqual(sentDocs[0][0], 111, "backup hanya chat admin");
+      assert.strictEqual(sentDocs[0][3], "application/zip", "mime zip");
+      assert.ok(!sentDocs[0][2].includes("jangan-tampil"), "caption kirim tanpa rahasia");
+      // Retensi 24 terakhir.
+      for (let i = 1; i <= 26; i++)
+        bot.createBackup({ dir, now: Date.UTC(2026, 11, 24, 5, 0, 0) + i * 60000 });
+      assert.strictEqual(bot.listBackups(dir).length, 24, "retensi 24 backup terakhir");
+      // Menu Backup admin + toggle + non-admin senyap.
+      bot._setBackupDirForTest(dir);
+      bot.db.settings.backup = bot.normalizeBackupSettings({ enabled: true, lastAt: info.createdAt, lastFile: info.name, lastSize: info.size });
+      const calls = [];
+      bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 4242 }; });
+      const adminFrom = { id: 111, first_name: "Admin" };
+      const clickAs = (data, from) => bot.handleCallback({ id: "cb-backup-" + data, from,
+        message: { chat: { id: from.id }, message_id: 4242 }, data });
+      await clickAs("adm:backup", adminFrom);
+      const menuJson = JSON.stringify(calls);
+      for (const label of ["Backup Sekarang", "Backup Terakhir", "Matikan Auto Backup", "adm:backup:send:"])
+        assert.ok(menuJson.includes(label), `menu backup wajib ${label}`);
+      await clickAs("adm:backup:toggle", adminFrom);
+      assert.strictEqual(bot.backupSettings().enabled, false, "toggle auto backup mati");
+      await clickAs("adm:backup:toggle", adminFrom);
+      assert.strictEqual(bot.backupSettings().enabled, true, "toggle auto backup aktif lagi");
+      bot.stopAutoBackupScheduler();
+      calls.length = 0;
+      await clickAs("adm:backup", { id: 222, first_name: "User" });
+      assert.ok(!JSON.stringify(calls).includes("Backup Sekarang"), "non-admin senyap, tidak lihat menu backup");
+      assert.ok(calls.every(([m]) => m === "answerCallbackQuery"), "non-admin hanya answer kosong");
+      // Interval 1 jam.
+      assert.strictEqual(bot.BACKUP_INTERVAL_MS, 3600e3, "auto backup tiap 1 jam");
+    } finally {
+      bot.stopAutoBackupScheduler();
+      bot._setBackupDirForTest(null);
+      bot._setTgForTest(null);
+      bot.db.settings.backup = savedBackup;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
@@ -1729,6 +1814,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(src.includes(route), `route FIKMOTION API ${route} wajib (mode admin)`);
   assert.ok(src.includes("FIKMOTION_API_KEY") && src.includes("Pengaturan API & Token") && src.includes("adm:api"), "menu Pengaturan API & Token wajib");
   assert.ok(src.includes("FIKMOTION PREMIUM"), "template 2 dark premium wajib");
+  for (const label of ["adm:backup", "Backup Sekarang", "Backup Terakhir", "Auto Backup", "BACKUP_INTERVAL_MS", "createBackup", "sendBackupToAdmins", "backups"])
+    assert.ok(src.includes(label), `auto backup ${label} wajib`);
   for (const label of ["GITHUB_REPO", "GITHUB_BRANCH", "GITHUB_TOKEN", "AUTO_UPDATE", "checkForUpdateUsing", "Cek Update GitHub", "adm:update", "adm:update:apply", "Update Sekarang", "Generate Sekarang", "Channel Log", "LOG_CHANNEL_URL", "FORCE_JOIN", "Satpam Join", "Sudah Join / Cek Lagi", "Referral", "ref:buy:", "getChatMember"])
     assert.ok(src.includes(label), `auto-update ${label} wajib`);
   const cfgBody = fs.readFileSync(__dirname + "/config.js", "utf8");
