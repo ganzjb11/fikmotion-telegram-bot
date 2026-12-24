@@ -8,6 +8,7 @@ require.cache[configPath] = {
 const assert = require("assert");
 const fs = require("fs");
 const bot = require("./index.js");
+const supervisor = require("./start.js");
 const { esc, quotaOf, isAdmin, PROVIDERS, userMenuRows } = bot;
 // Log console berwarna diuji khusus di bloknya; mock lain tidak perlu spam stdout test.
 bot._setConsoleLogForTest(() => {});
@@ -388,7 +389,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.19.0-single-instance-restart");
+    assert.strictEqual(bot.BOT_VERSION, "1.20.0-terminal-supervisor");
+    assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
+    assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
     // Polling controller: getUpdates long-polling di-abort saat stop,
     // loop keluar dan tidak ada getUpdates kedua.
@@ -419,17 +422,127 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.strictEqual(controller.state.running, false);
     }
 
-    // Terminal: urutan wajib stop polling -> spawn detached stdio
-    // inherit env penanda -> release lock -> exit proses lama.
+    // Terminal npm start (supervisor): index.js TIDAK spawn detached.
+    // Urutan wajib flush -> stop polling -> release lock -> exit 75,
+    // supervisor yang spawn ulang di terminal yang sama.
     {
       const order = [];
       const stages = [];
+      const res = await bot.restartSelf({
+        env: { FIKMOTION_BOT_SUPERVISOR: "1" }, reason: "uji update",
+        flushSaveImpl: () => order.push("flush"),
+        stopPollingImpl: async () => { order.push("stop-polling"); },
+        spawnImpl: () => { order.push("spawn"); throw new Error("supervisor mode tidak boleh spawn detached"); },
+        releaseLockImpl: () => order.push("release-lock"),
+        exitImpl: (code) => order.push("exit:" + code),
+        logStageImpl: (status, title) => stages.push(status + ":" + title),
+      });
+      assert.strictEqual(res.ok, true);
+      assert.strictEqual(res.mode, "supervisor");
+      assert.strictEqual(res.exitCode, 75);
+      assert.deepStrictEqual(order, ["flush", "stop-polling", "release-lock", "exit:75"],
+        "polling lama wajib berhenti, lalu exit 75 tanpa spawn detached");
+      assert.ok(stages.some((x) => x.startsWith("proses:Restart bot")));
+      assert.ok(stages.some((x) => x.includes("supervisor spawn ulang di terminal sama")));
+    }
+
+    // Supervisor start.js: spawn index.js stdio inherit terminal sama,
+    // exit 75 -> spawn ulang, exit normal -> berhenti. Log inherit.
+    {
+      const spawns = [];
+      const logs = [];
+      const exits = [75, 0];
+      const code = await supervisor.runSupervisor({
+        dir: "/tmp/fikbot-supervisor-uji",
+        execPath: "/usr/bin/node-uji",
+        env: {},
+        args: [],
+        signalTarget: new EventEmitter(),
+        log: (m) => logs.push(m),
+        logError: (m) => logs.push("ERR:" + m),
+        spawnImpl: (execPath, args, opts) => {
+          spawns.push({ execPath, args, opts });
+          const child = new EventEmitter();
+          child.pid = 5000 + spawns.length;
+          child.kill = () => {};
+          const exitCode = exits.shift();
+          process.nextTick(() => child.emit("exit", exitCode, null));
+          return child;
+        },
+      });
+      assert.strictEqual(code, 0);
+      assert.strictEqual(spawns.length, 2, "exit 75 wajib spawn ulang sekali");
+      for (const spawn of spawns) {
+        assert.strictEqual(spawn.execPath, "/usr/bin/node-uji");
+        assert.ok(spawn.args[0].endsWith("index.js"));
+        assert.strictEqual(spawn.opts.stdio, "inherit", "log wajib mengalir di terminal sama");
+        assert.strictEqual(spawn.opts.detached, false, "supervisor tidak boleh detached");
+        assert.strictEqual(spawn.opts.env.FIKMOTION_BOT_SUPERVISOR, "1");
+      }
+      assert.strictEqual(spawns[1].opts.env.FIKMOTION_BOT_RESTART_COUNT, "1");
+      assert.ok(logs.some((x) => x.includes("terminal yang sama")));
+    }
+
+    // Supervisor Ctrl+C: sinyal diteruskan ke child, supervisor
+    // berhenti 130 dan tidak spawn ulang walau child exit 75.
+    {
+      const signalTarget = new EventEmitter();
+      const order = [];
+      let childRef = null;
+      const run = supervisor.runSupervisor({
+        dir: "/tmp/fikbot-supervisor-uji", env: {}, args: [], signalTarget,
+        log: () => {}, logError: () => {},
+        spawnImpl: () => {
+          order.push("spawn");
+          const child = new EventEmitter();
+          child.pid = 6001;
+          child.kill = (signal) => {
+            order.push("kill:" + signal);
+            process.nextTick(() => child.emit("exit", 75, null));
+          };
+          childRef = child;
+          return child;
+        },
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      assert.ok(childRef, "child supervisor wajib jalan");
+      signalTarget.emit("SIGINT");
+      assert.strictEqual(await run, 130);
+      assert.deepStrictEqual(order, ["spawn", "kill:SIGINT"], "Ctrl+C tidak boleh restart");
+    }
+
+    // Supervisor crash lain: berhenti dengan pesan, tidak loop.
+    {
+      let spawns = 0;
+      const errors = [];
+      const code = await supervisor.runSupervisor({
+        dir: "/tmp/fikbot-supervisor-uji", env: {}, args: [],
+        signalTarget: new EventEmitter(), log: () => {},
+        logError: (m) => errors.push(m),
+        spawnImpl: () => {
+          spawns++;
+          const child = new EventEmitter();
+          child.pid = 6002; child.kill = () => {};
+          process.nextTick(() => child.emit("exit", 1, null));
+          return child;
+        },
+      });
+      assert.strictEqual(code, 1);
+      assert.strictEqual(spawns, 1, "crash tidak boleh restart loop");
+      assert.ok(errors.some((x) => x.includes("npm start")));
+    }
+
+    // index.js langsung Windows tanpa supervisor: fallback jendela
+    // terminal baru cmd start yang terlihat, bukan detached tanpa log.
+    {
+      const order = [];
       let spawnArgs = null;
       const child = new EventEmitter();
       child.pid = 424242;
       child.unref = () => order.push("unref");
       const res = await bot.restartSelf({
-        env: {}, mode: "spawn", reason: "uji update",
+        env: {}, platform: "win32", dir: "C:\\Users\\Uji\\Documents\\on",
+        execPath: "C:\\Program Files\\nodejs\\node.exe",
         flushSaveImpl: () => order.push("flush"),
         stopPollingImpl: async () => { order.push("stop-polling"); },
         spawnImpl: (execPath, args, opts) => {
@@ -439,27 +552,26 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
         },
         releaseLockImpl: () => order.push("release-lock"),
         exitImpl: (code) => order.push("exit:" + code),
-        logStageImpl: (status, title) => stages.push(status + ":" + title),
+        logStageImpl: () => {},
       });
       assert.strictEqual(res.ok, true);
-      assert.deepStrictEqual(order, ["flush", "stop-polling", "spawn", "unref", "release-lock", "exit:0"],
-        "polling lama wajib berhenti sebelum spawn, proses lama exit sesudah spawn");
-      assert.strictEqual(spawnArgs.opts.detached, true);
-      assert.strictEqual(spawnArgs.opts.stdio, "inherit", "log proses baru wajib terlihat di terminal");
-      assert.strictEqual(spawnArgs.opts.env.FIKMOTION_BOT_SINGLE_INSTANCE, "1");
-      assert.strictEqual(spawnArgs.opts.env.FIKMOTION_BOT_RESTARTED_FROM_PID, String(process.pid));
-      assert.ok(stages.some((x) => x.startsWith("proses:Restart bot")));
-      assert.ok(stages.some((x) => x.startsWith("sukses:Proses baru jalan")));
+      assert.strictEqual(res.mode, "terminal");
+      assert.deepStrictEqual(order, ["flush", "stop-polling", "spawn", "unref", "release-lock", "exit:0"]);
+      assert.strictEqual(spawnArgs.execPath, "cmd.exe");
+      assert.deepStrictEqual(spawnArgs.args.slice(0, 4), ["/c", "start", "FIKMOTION Bot", "/D"]);
+      assert.ok(spawnArgs.args.some((x) => String(x).endsWith("index.js")));
+      assert.strictEqual(spawnArgs.opts.windowsHide, false, "jendela terminal fallback wajib terlihat");
+      assert.strictEqual(spawnArgs.opts.env.FIKMOTION_BOT_SUPERVISOR, undefined);
     }
 
-    // Spawn gagal: tetap stop polling dulu, lalu exit 1 pesan manual.
+    // Fallback Windows gagal / platform lain: pesan npm start manual.
     {
       const order = [];
       const stages = [];
       const child = new EventEmitter();
       child.pid = 0; child.unref = () => order.push("unref");
       const res = await bot.restartSelf({
-        env: {}, mode: "spawn",
+        env: {}, platform: "win32",
         flushSaveImpl: () => {},
         stopPollingImpl: async () => { order.push("stop-polling"); },
         spawnImpl: () => {
@@ -475,6 +587,19 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.deepStrictEqual(order, ["stop-polling", "spawn", "release-lock", "exit:1"]);
       assert.ok(stages.some((x) => x.status === "gagal" &&
         JSON.stringify(x.rows).includes("npm start manual")));
+
+      const order2 = [];
+      const res2 = await bot.restartSelf({
+        env: {}, platform: "linux",
+        flushSaveImpl: () => {},
+        stopPollingImpl: async () => { order2.push("stop-polling"); },
+        spawnImpl: () => { order2.push("spawn"); throw new Error("linux langsung tidak spawn"); },
+        releaseLockImpl: () => order2.push("release-lock"),
+        exitImpl: (code) => order2.push("exit:" + code),
+        logStageImpl: () => {},
+      });
+      assert.strictEqual(res2.manual, true);
+      assert.deepStrictEqual(order2, ["stop-polling", "release-lock", "exit:1"]);
     }
 
     // Panel Pterodactyl: deteksi env panel -> mode exit, tidak spawn
@@ -484,7 +609,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.strictEqual(bot.detectPanelRuntime({ SERVER_MEMORY: "1024", SERVER_IP: "127.0.0.1", SERVER_PORT: "1234" }), true);
       assert.strictEqual(bot.detectPanelRuntime({}), false);
       assert.strictEqual(bot.restartModeFor({ env: { P_SERVER_UUID: "uji" } }), "exit");
-      assert.strictEqual(bot.restartModeFor({ env: {} }), "spawn");
+      assert.strictEqual(bot.restartModeFor({ env: {} }), "terminal");
+      assert.strictEqual(bot.restartModeFor({ env: { FIKMOTION_BOT_SUPERVISOR: "1" } }), "supervisor");
+      assert.strictEqual(bot.restartModeFor({ env: {}, mode: "spawn" }), "terminal", "config lama spawn tetap kompatibel");
       const order = [];
       const res = await bot.restartSelf({
         env: { P_SERVER_UUID: "uji" },
@@ -1587,7 +1714,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // restart single-instance + deteksi runtime panel, bukan konfigurasi.
   assert.ok(!/process\.env\.(BOT_TOKEN|ADMIN_IDS|DSMOTION|GITHUB|FIKMOTION_API_KEY|AUTO_UPDATE)/.test(src),
     "config/token tidak boleh dari env");
-  for (const label of ["FIKMOTION_BOT_RESTARTED_FROM_PID", "FIKMOTION_BOT_SINGLE_INSTANCE",
+  for (const label of ["FIKMOTION_BOT_RESTARTED_FROM_PID", "FIKMOTION_BOT_SUPERVISOR", "RESTART_EXIT_CODE",
     ".bot-instance.lock", "stopPollingCleanly", "acquireInstanceLock", "detectPanelRuntime"])
     assert.ok(src.includes(label), `restart single-instance ${label} wajib`);
   assert.ok(src.includes('parse_mode: "HTML"'), "fallback HTML lama wajib ada");
@@ -1626,8 +1753,14 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   const displaySrc = displayLines.join("\n");
   assert.ok(!/dsmotion/i.test(displaySrc), "tampilan tidak boleh menyebut nama upstream");
   assert.ok(!/(?<![\w@.-])api(?![\w@])/i.test(displaySrc), "tampilan tidak boleh menyebut istilah teknis upstream");
+  const startSrc = fs.readFileSync(__dirname + "/start.js", "utf8");
+  assert.ok(startSrc.includes('stdio: "inherit"') && startSrc.includes("RESTART_EXIT_CODE = 75"),
+    "supervisor wajib stdio inherit + exit 75");
+  const pkg = JSON.parse(fs.readFileSync(__dirname + "/package.json", "utf8"));
+  assert.strictEqual(pkg.main, "index.js", "panel MAIN_FILE tetap index.js");
+  assert.strictEqual(pkg.scripts.start, "node start.js", "npm start wajib supervisor");
   // Tidak ada token bot asli (pola token Telegram) di source/config/README/test
-  for (const f of ["index.js", "config.js", "README.md", "test.js", "package.json"]) {
+  for (const f of ["index.js", "start.js", "config.js", "README.md", "test.js", "package.json"]) {
     const body = fs.readFileSync(__dirname + "/" + f, "utf8");
     assert.ok(!/\b\d{6,}:[A-Za-z0-9_-]{30,}\b/.test(body), `token asli terdeteksi di ${f}`);
   }

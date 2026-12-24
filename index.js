@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.19.0-single-instance-restart";
+const BOT_VERSION = "1.20.0-terminal-supervisor";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -46,8 +46,9 @@ const cfg = {
   fikKey: cleanSecret(fileCfg.FIKMOTION_API_KEY),
   fikBaseUrl: String(fileCfg.FIKMOTION_BASE_URL || fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id").replace(/\/$/, ""),
   autoUpdate: fileCfg.AUTO_UPDATE !== false && String(fileCfg.AUTO_UPDATE).toLowerCase() !== "false",
-  // Opsional: "" = otomatis (panel exit, terminal spawn), "exit" =
-  // panel auto-restart, "spawn" = terminal spawn proses baru.
+  // Opsional: "" = otomatis (panel exit, npm start supervisor exit 75,
+  // index.js langsung fallback terminal), "exit" = panel auto-restart,
+  // "supervisor" = exit kode restart, "terminal"/"spawn" = fallback.
   restartMode: String(fileCfg.RESTART_MODE || "").trim().toLowerCase(),
 };
 // Normalisasi daftar satpam join: terima array objek {id,url,title}
@@ -285,26 +286,27 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
 }
 const checkForUpdate = (opts = {}) => checkForUpdateUsing(fetch, { dir: updateDir(), ...opts });
 // ---------- single-instance guard + restart bersih ----------
-// Dulu restartSelf langsung spawn proses baru sementara proses lama
-// masih long-polling getUpdates, jadi dua instance rebutan polling dan
-// Telegram menjawab Conflict. Di terminal proses baru juga detached
-// dengan stdio ignore sehingga tidak terlihat; user menjalankan
-// npm start lagi dan makin bentrok.
+// Restart setelah update tidak boleh spawn detached dari terminal:
+// di Windows PowerShell prompt langsung kembali sementara bot jalan
+// detached, log proses baru tidak mengalir di terminal yang sama dan
+// user mengira bot mati / menjalankan npm start lagi.
 //
-// Urutan sekarang:
-// 1. polling lama dihentikan (getUpdates yang sedang jalan di-abort)
-//    dan handler update yang sedang berjalan ditunggu selesai;
-// 2. terminal/lokal: spawn satu proses baru detached, stdio inherit
-//    (log tetap terlihat), env penanda berisi PID proses lama;
-//    proses baru menunggu PID lama benar-benar exit sebelum mengambil
-//    lock dan mulai polling, lalu proses lama exit;
-// 3. panel Pterodactyl: TIDAK spawn (panel yang auto-restart proses
-//    utama), cukup berhenti polling bersih lalu exit sekali supaya
-//    tidak ada proses yatim + proses panel jalan barengan;
-// 4. spawn gagal: exit dengan pesan jelas, jalankan npm start manual.
+// Mode sekarang:
+// 1. npm start di terminal menjalankan supervisor start.js. Supervisor
+//    spawn index.js stdio inherit di terminal yang sama dan menunggu.
+//    Setelah update index.js berhenti polling bersih, simpan data,
+//    lepas lock, lalu exit kode khusus 75. Supervisor langsung spawn
+//    ulang index.js di terminal yang sama, log tetap mengalir.
+// 2. Panel Pterodactyl MAIN_FILE index.js: tidak spawn, berhenti
+//    polling bersih lalu exit 0 sekali supaya panel auto-restart.
+// 3. index.js dijalankan langsung tanpa supervisor di Windows:
+//    fallback membuka jendela terminal baru (cmd start) untuk proses
+//    baru; di platform lain berhenti dengan pesan npm start manual.
 // Lock file PID di folder bot mencegah instance kedua dari folder yang
 // sama ikut polling; instance kedua berhenti dengan pesan jelas.
 const INSTANCE_LOCK_FILE = ".bot-instance.lock";
+const RESTART_EXIT_CODE = 75;
+const SUPERVISOR_ENV = "FIKMOTION_BOT_SUPERVISOR";
 const activeLockFiles = new Set();
 let currentInstanceLock = null;
 let pollingController = null;
@@ -344,10 +346,6 @@ function acquireInstanceLock(opts = {}) {
       if (!e || e.code !== "EEXIST") throw e;
       const existing = readJsonSafe(lockFile) || {};
       const existingPid = Number(existing.pid || 0);
-      // PID yang sama persis tidak mungkin proses lain yang hidup
-      // bersamaan: itu lock sisa incarnation sebelumnya (mis. PID
-      // container panel dipakai ulang) dan aman diganti. Lock milik
-      // proses ini sendiri sudah ditolak activeLockFiles di atas.
       const stale = !existingPid || existingPid === pid || !aliveImpl(existingPid);
       if (!stale)
         return { ok: false, reason: "already-running", lockFile, pid, existingPid, existing };
@@ -364,15 +362,14 @@ function releaseInstanceLock(lock) {
     currentInstanceLock = null;
   try {
     const existing = readJsonSafe(target.lockFile) || {};
-    // Hanya hapus lock milik instance ini, jangan hapus lock proses lain.
     if (existing.instanceId && target.instanceId && existing.instanceId !== target.instanceId)
       return false;
     fs.unlinkSync(target.lockFile);
     return true;
   } catch { return false; }
 }
-// Proses baru hasil restart menunggu proses lama exit dulu. Selama
-// menunggu ia belum mengambil lock dan belum polling sama sekali.
+// Kompatibilitas proses lama hasil restart detached v1.19: proses baru
+// menunggu proses lama exit dulu sebelum lock dan polling.
 async function waitForParentExit(opts = {}) {
   const env = opts.env || process.env;
   const parentPid = Number(opts.parentPid ?? env.FIKMOTION_BOT_RESTARTED_FROM_PID ?? 0);
@@ -399,15 +396,25 @@ function detectPanelRuntime(env = process.env) {
 function restartModeFor(opts = {}) {
   const env = opts.env || process.env;
   const forced = String(opts.mode || cfg.restartMode || env.FIKMOTION_BOT_RESTART_MODE || "").trim().toLowerCase();
-  if (forced === "spawn" || forced === "exit") return forced;
-  return detectPanelRuntime(env) ? "exit" : "spawn";
+  if (forced === "exit" || forced === "supervisor") return forced;
+  if (forced === "terminal" || forced === "spawn") return "terminal";
+  if (detectPanelRuntime(env)) return "exit";
+  if (String(env[SUPERVISOR_ENV] || "") === "1") return "supervisor";
+  return "terminal";
+}
+function restartModeLabel(mode) {
+  return {
+    exit: "Panel (exit, panel auto-restart)",
+    supervisor: "Terminal supervisor (exit 75, log terminal sama)",
+    terminal: "Terminal langsung (fallback jendela baru/manual)",
+  }[mode] || mode;
 }
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 // Controller polling yang bisa dihentikan bersih: stop() meng-abort
 // getUpdates yang sedang long-polling dan menunggu loop benar-benar
 // keluar, jadi tidak ada getUpdates kedua dari proses yang sama.
 function createPollingController(opts = {}) {
-  const tgFn = opts.tgFn || ((method, body, callOpts) => tg(method, body, callOpts));
+  const tgFn = opts.tgFn || ((method, body, opts) => tg(method, body, opts));
   const dispatchFn = opts.dispatchFn || ((up) => dispatchUpdate(up));
   const logError = opts.logError || ((e) => console.error("polling error:", e.message));
   const state = {
@@ -438,8 +445,6 @@ function createPollingController(opts = {}) {
             state.conflicts = 0;
             for (const up of updates || []) {
               state.offset = up.update_id + 1;
-              // Jangan await handler: generate satu user tidak boleh
-              // menahan update user lain (lock per-user tetap berlaku).
               dispatchFn(up);
             }
           } catch (e) {
@@ -447,9 +452,6 @@ function createPollingController(opts = {}) {
             const conflict = /conflict|terminated by other getupdates/i.test(String(e?.message || e));
             if (conflict) state.conflicts++;
             logError(e, { conflict, conflicts: state.conflicts });
-            // Conflict = instance lain (mis. panel + laptop token sama)
-            // sedang polling. Backoff lebih lama supaya tidak rebutan
-            // tiap 3 detik; lock folder hanya menjaga folder yang sama.
             await interruptibleSleep(conflict ? 10000 : 3000);
           } finally {
             if (state.abortController === ctrl) state.abortController = null;
@@ -474,9 +476,6 @@ function createPollingController(opts = {}) {
   }
   return { state, start, stop };
 }
-// Tunggu handler update yang sedang jalan (generate/magic/menu) selesai
-// sebelum restart, dengan batas waktu supaya handler yang macet tidak
-// mengunci restart selamanya. Polling sudah berhenti sebelum ini.
 async function waitForInflight(opts = {}) {
   const pending = opts.pending || [...inflight];
   if (!pending.length) return { waited: 0, timedOut: false };
@@ -536,11 +535,11 @@ async function restartSelfOnce(opts = {}) {
   const releaseLock = opts.releaseLockImpl || (() => releaseInstanceLock(opts.lock || currentInstanceLock));
   const reason = opts.reason || "Update terpasang";
   logStage("proses", "Restart bot satu instance", [
-    ["Alasan", reason], ["Mode", mode === "exit" ? "Panel (exit, panel auto-restart)" : "Terminal (spawn proses baru)"],
+    ["Alasan", reason], ["Mode", restartModeLabel(mode)],
     ["PID lama", String(process.pid)], ["Versi", BOT_VERSION],
   ]);
   try { (opts.flushSaveImpl || flushSaveSync)(); } catch {}
-  // Wajib: polling lama berhenti dulu sebelum proses baru dibuat.
+  // Wajib: polling lama berhenti dulu sebelum exit/spawn apa pun.
   await (opts.stopPollingImpl || (() => stopPollingCleanly({ logStageImpl: logStage, inflightTimeoutMs: opts.inflightTimeoutMs })))();
 
   if (mode === "exit") {
@@ -552,44 +551,67 @@ async function restartSelfOnce(opts = {}) {
     return { ok: true, mode, exitCode: 0 };
   }
 
-  const spawnImpl = opts.spawnImpl || require("child_process").spawn;
+  if (mode === "supervisor") {
+    releaseLock();
+    logStage("sukses", "Exit kode restart, supervisor spawn ulang di terminal sama", [
+      ["Tahap", "Exit " + RESTART_EXIT_CODE],
+      ["Status", "Log proses baru tetap mengalir di terminal ini"],
+    ]);
+    exitImpl(RESTART_EXIT_CODE);
+    return { ok: true, mode, exitCode: RESTART_EXIT_CODE };
+  }
+
+  // index.js langsung tanpa supervisor. Di Windows buka jendela
+  // terminal baru yang terlihat; jangan detached tanpa jendela.
+  const platform = opts.platform || process.platform;
   const dir = opts.dir || __dirname;
+  if (platform !== "win32") {
+    releaseLock();
+    logStage("peringatan", "Update terpasang, jalankan npm start manual", [
+      ["Tahap", "Tanpa supervisor"],
+      ["Tindakan", "Jalankan npm start supaya restart berikutnya otomatis di terminal sama"],
+    ]);
+    console.error("[auto-update] Update sudah terpasang. Jalankan npm start manual sekali; sesudah itu restart update otomatis di terminal yang sama.");
+    exitImpl(1);
+    return { ok: false, mode, exitCode: 1, manual: true };
+  }
+  const spawnImpl = opts.spawnImpl || require("child_process").spawn;
   const childEnv = {
     ...env,
     FIKMOTION_BOT_SINGLE_INSTANCE: "1",
     FIKMOTION_BOT_RESTARTED_FROM_PID: String(process.pid),
     FIKMOTION_BOT_RESTART_COUNT: String(Number(env.FIKMOTION_BOT_RESTART_COUNT || 0) + 1),
   };
+  delete childEnv[SUPERVISOR_ENV];
   let child;
   try {
-    child = spawnImpl(opts.execPath || process.execPath, [path.join(dir, "index.js")], {
-      detached: true,
-      // stdio inherit: log proses baru tetap terlihat di terminal yang
-      // sama, tidak hilang seperti stdio ignore dulu.
-      stdio: "inherit",
-      cwd: dir,
-      env: childEnv,
-    });
+    child = spawnImpl("cmd.exe",
+      ["/c", "start", "FIKMOTION Bot", "/D", dir, opts.execPath || process.execPath, path.join(dir, "index.js")],
+      {
+        detached: true,
+        stdio: "ignore",
+        cwd: dir,
+        env: childEnv,
+        windowsHide: false,
+      });
     await waitForSpawn(child, Number(opts.spawnTimeoutMs ?? 5000));
   } catch (e) {
     releaseLock();
     logStage("gagal", "Restart otomatis gagal, jalankan manual", [
-      ["Tahap", "Spawn proses baru gagal"],
+      ["Tahap", "Buka jendela terminal baru gagal"],
       ["Penyebab", cleanConsoleText(e?.message || e)],
       ["Tindakan", "Jalankan npm start manual sekali"],
     ]);
-    console.error("[auto-update] Spawn proses baru gagal: " + String(e?.message || e) +
+    console.error("[auto-update] Buka terminal baru gagal: " + String(e?.message || e) +
       ". Update sudah terpasang, jalankan npm start manual sekali.");
     exitImpl(1);
     return { ok: false, mode, exitCode: 1, error: e };
   }
   if (child && child.unref) child.unref();
-  // Lock dilepas sebelum exit; proses baru tetap menunggu PID lama
-  // exit (env penanda) sebelum mengambil lock dan polling.
   releaseLock();
-  logStage("sukses", "Proses baru jalan, proses lama exit", [
-    ["PID lama", String(process.pid)], ["PID baru", String(child?.pid || "-")],
-    ["Status", "Satu instance, tidak rebutan polling"],
+  logStage("sukses", "Jendela terminal baru dibuka, proses lama exit", [
+    ["PID lama", String(process.pid)],
+    ["Status", "Log bot lanjut di jendela FIKMOTION Bot; berikutnya pakai npm start"],
   ]);
   exitImpl(0);
   return { ok: true, mode, exitCode: 0, child };
@@ -3372,7 +3394,7 @@ async function main() {
   if (upd.status === "updated") {
     logRestartConsole("sukses", "Update terpasang, restart satu instance", [
       ["Commit", String(upd.commit || "-").slice(0, 7)],
-      ["Mode", restartModeFor() === "exit" ? "Panel auto-restart" : "Terminal spawn proses baru"],
+      ["Mode", restartModeLabel(restartModeFor())],
     ]);
     await restartSelf({ reason: "Auto-update saat start terpasang" });
     return;
@@ -3410,7 +3432,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   INSTANCE_LOCK_FILE, isPidAlive, acquireInstanceLock, releaseInstanceLock, waitForParentExit,
-  detectPanelRuntime, restartModeFor, createPollingController, waitForInflight, stopPollingCleanly,
+  detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
