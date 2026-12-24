@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.15.0-console-log";
+const BOT_VERSION = "1.16.0-redeem-broadcast";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1309,7 +1309,7 @@ async function showAdminRedeem(chatId, msgId) {
       c.expiresAt ? nowWIB(c.expiresAt) : "Tanpa batas", redeemStatus(c)]), "Daftar kode redeem")
     : richP("Belum ada kode redeem. Buat dari tombol di bawah.");
   const rich = richDoc(richTitle("Kode Redeem"),
-    richQuote("Kode bisa ditukar user di menu Fitur. Sekali per user per kode."),
+    richQuote("Kode baru otomatis di-broadcast rich message ke semua user terdaftar yang tidak diblokir, lengkap dengan button Redeem Sekarang satu tap. Sekali per user per kode."),
     table, richP("Format buat kode: KODE | poin atau limit | jumlah | kuota pakai | hari berlaku (opsional, 0 = tanpa batas)."),
     richFooter(nowWIB(Date.now())));
   const text = `<b>Kode Redeem</b>\n` + (list.length
@@ -1348,6 +1348,65 @@ async function redeemCodeForUser(chatId, msgId, u, rawCode) {
     `<b>Redeem Berhasil</b>\nHadiah <b>${esc(redeemRewardLabel(c))}</b> ditambahkan.\nPoin kamu: <b>${u.refPoints || 0}</b>\nSisa limit hari ini: <b>${q.unlimited ? "Tanpa batas" : q.remaining}</b>`,
     [[btn("Generate Sekarang", "gen", "success")], [btn("Menu Referral", "referral")], backRow("features")]);
 }
+// ---------- broadcast kode redeem baru ----------
+// Saat admin berhasil membuat kode, semua user terdaftar yang tidak
+// diblokir menerima rich message berisi kode (tap-copy), hadiah, kuota,
+// dan kedaluwarsa, plus button hijau "Redeem Sekarang" yang langsung
+// menukar kode itu untuk user tersebut dalam satu tap (pesan broadcast
+// yang sama diedit jadi hasil redeem). Broadcast jalan di latar dengan
+// batch terbatas supaya tidak memblokir admin maupun user lain; ringkasan
+// terkirim/gagal dikirim ke admin pembuat setelah selesai.
+const redeemExpiryLabel = (c) => c.expiresAt ? nowWIB(c.expiresAt) : "Tanpa batas";
+function redeemBroadcastMessage(c) {
+  const rich = richDoc(richTitle("Kode Redeem Baru"),
+    richQuote(`Admin membagikan kode redeem baru. Tekan button Redeem Sekarang di bawah untuk langsung menukar hadiah ${redeemRewardLabel(c)}, atau ketuk kodenya untuk menyalin.`),
+    `<p>Kode redeem: <code>${esc(c.code)}</code></p>`,
+    richKv([["Kode", c.code], ["Hadiah", redeemRewardLabel(c)],
+      ["Kuota pakai", `${c.quota} user`], ["Kedaluwarsa", redeemExpiryLabel(c)]]),
+    richP("Sekali per user per kode. Kuota terbatas, siapa cepat dia dapat."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Kode Redeem Baru</b>\nAdmin membagikan kode redeem baru.\n` +
+    `Kode: <code>${esc(c.code)}</code>\nHadiah: <b>${esc(redeemRewardLabel(c))}</b>\n` +
+    `Kuota pakai: <b>${c.quota} user</b>\nKedaluwarsa: <b>${esc(redeemExpiryLabel(c))}</b>\n` +
+    `Tekan Redeem Sekarang untuk langsung menukar. Sekali per user per kode.`;
+  const rows = [
+    [btn("Redeem Sekarang", `redeem:use:${c.code}`, "success")],
+    [copyBtn("Salin Kode", c.code), btn("Menu Utama", "menu")],
+  ];
+  return { rich, text, rows };
+}
+async function broadcastRedeemCode(c, adminUser, opts = {}) {
+  const sendFn = opts.sendRichFn || sendRich;
+  const targets = (opts.targets || Object.values(db.users)).filter((x) => x && !x.banned);
+  const msg = redeemBroadcastMessage(c);
+  let ok = 0, fail = 0;
+  // Batch 20 paralel: cukup cepat, tidak membanjiri Telegram, dan
+  // handler admin/user lain tetap jalan (concurrency per update utuh).
+  for (let i = 0; i < targets.length; i += 20) {
+    const batch = await Promise.allSettled(targets.slice(i, i + 20)
+      .map((t) => sendFn(t.id, msg.rich, msg.text, msg.rows)));
+    for (const r of batch) r.status === "fulfilled" ? ok++ : fail++;
+  }
+  if (adminUser) {
+    logAct(adminUser, "admin:redeem-broadcast", `${c.code} ${ok} terkirim, ${fail} gagal dari ${targets.length} user`);
+    try {
+      await sendFn(adminUser.id,
+        richDoc(richTitle("Broadcast Kode Redeem Selesai"),
+          richQuote(`Broadcast kode ${c.code} selesai dikirim ke user terdaftar yang tidak diblokir.`),
+          richKv([["Kode", c.code], ["Hadiah", redeemRewardLabel(c)],
+            ["Target", `${targets.length} user`], ["Terkirim", String(ok)], ["Gagal", String(fail)]]),
+          richFooter(nowWIB(Date.now()))),
+        `<b>Broadcast Kode Redeem Selesai</b>\nKode: <code>${esc(c.code)}</code>\nTarget: <b>${targets.length} user</b>\nTerkirim: <b>${ok}</b>\nGagal: <b>${fail}</b>`,
+        [[btn("Daftar Kode Redeem", "adm:redeem", "success")], backRow("adm")]);
+    } catch { /* ringkasan gagal kirim tidak boleh menggagalkan broadcast */ }
+  }
+  return { ok, fail, total: targets.length };
+}
+const broadcastRedeemBg = (c, adminUser) => {
+  const promise = broadcastRedeemCode(c, adminUser);
+  promise.catch(() => {});
+  return promise;
+};
 const yesterdayWIB = () => new Date(Date.now() + 7 * 3600e3 - 86400e3).toISOString().slice(0, 10);
 const dailyClaimAmount = (streak) => streak > 0 && streak % 7 === 0 ? 5 : 2;
 async function showDailyClaim(chatId, msgId, u, justClaimed = 0) {
@@ -1673,7 +1732,7 @@ Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka i
 Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 
 <b>4. Bonus Harian, Redeem, Leaderboard</b>
-Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit, dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
+Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -1992,7 +2051,20 @@ async function handleText(msg) {
     db.redeemCodes = [...(db.redeemCodes || []), parsed]; save();
     logAct(u, "admin:redeem-add", `${parsed.code} ${redeemRewardLabel(parsed)} kuota ${parsed.quota}`);
     logChannelBg(userEventLog("Kode Redeem Baru", u, [["Kode", parsed.code], ["Hadiah", redeemRewardLabel(parsed)], ["Kuota", String(parsed.quota)]]));
-    return showAdminRedeem(chatId, promptMsgId);
+    // Broadcast rich message ke semua user terdaftar (tidak diblokir)
+    // jalan di latar: admin langsung dapat konfirmasi, ringkasan
+    // terkirim/gagal menyusul sebagai pesan rich setelah broadcast selesai.
+    const broadcastTargets = Object.values(db.users).filter((x) => !x.banned).length;
+    broadcastRedeemBg(parsed, u);
+    return replyRich(
+      richDoc(richTitle("Kode Redeem Dibuat"),
+        richQuote(`Kode ${parsed.code} berhasil dibuat dan sedang di-broadcast ke ${broadcastTargets} user terdaftar yang tidak diblokir, lengkap dengan button Redeem Sekarang. Ringkasan terkirim/gagal menyusul.`),
+        richKv([["Kode", parsed.code], ["Hadiah", redeemRewardLabel(parsed)],
+          ["Kuota pakai", `${parsed.quota} user`], ["Kedaluwarsa", redeemExpiryLabel(parsed)],
+          ["Target broadcast", `${broadcastTargets} user`]]),
+        richFooter(nowWIB(Date.now()))),
+      `<b>Kode Redeem Dibuat</b>\nKode: <code>${esc(parsed.code)}</code>\nHadiah: <b>${esc(redeemRewardLabel(parsed))}</b>\nKuota: <b>${parsed.quota} user</b>\nBroadcast ke <b>${broadcastTargets} user</b> sedang dikirim, ringkasan terkirim/gagal menyusul.`,
+      [[btn("Buat Kode Lagi", "adm:redeem:add", "success")], [btn("Daftar Kode Redeem", "adm:redeem")], backRow("adm")]);
   }
   if (p.type === "adm_bonus") {
     const t = db.users[String(p.target)]; if (!t) return replyEdit(`Pengguna tidak ditemukan.`, [backRow("adm")]);
@@ -2122,6 +2194,7 @@ async function handleCallbackInner(cb, answer) {
   if (data.startsWith("ref:buy:")) { await answer(); return buyReferralPackage(chatId, msgId, u, parseInt(data.slice(8)) || 0); }
   if (data === "daily") { await answer(); return showDailyClaim(chatId, msgId, u); }
   if (data === "daily:claim") { await answer("Mengklaim bonus..."); return claimDaily(chatId, msgId, u); }
+  if (data.startsWith("redeem:use:")) { await answer("Menukar kode..."); return redeemCodeForUser(chatId, msgId, u, data.slice(11)); }
   if (data === "redeem") { await answer(); const m = await editRich(chatId, msgId,
     richDoc(richTitle("Kode Redeem"), richP("Kirim kode redeem kamu ke chat ini. Hadiah poin atau bonus limit langsung ditambahkan bila kode valid."), richFooter(nowWIB(Date.now()))),
     `<b>Kode Redeem</b>\nKirim kode redeem kamu ke chat ini.`, [[btn("Batal", "features")]]);
@@ -2228,7 +2301,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem, dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -2502,7 +2575,7 @@ async function handleCallbackInner(cb, answer) {
   if (data === "adm:redeem") { await answer(); return showAdminRedeem(chatId, msgId); }
   if (data === "adm:redeem:add") { await answer(); const m = await editRich(chatId, msgId,
     richDoc(richTitle("Buat Kode Redeem"),
-      richP("Kirim satu baris format: KODE | poin atau limit | jumlah | kuota pakai | hari berlaku (opsional)."),
+      richP("Kirim satu baris format: KODE | poin atau limit | jumlah | kuota pakai | hari berlaku (opsional). Kode yang berhasil dibuat otomatis di-broadcast ke semua user dengan button Redeem Sekarang."),
       richCode("FIK10 | poin | 5 | 100 | 7"),
       richCode("BONUS5 | limit | 5 | 50")),
     `<b>Buat Kode Redeem</b>\nKirim format:\n<code>FIK10 | poin | 5 | 100 | 7</code>\natau\n<code>BONUS5 | limit | 5 | 50</code>`,
@@ -2652,6 +2725,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
   normalizeRedeemCode, parseRedeemCreate, redeemStatus, showAdminRedeem, redeemCodeForUser,
+  redeemExpiryLabel, redeemBroadcastMessage, broadcastRedeemCode, broadcastRedeemBg,
   dailyClaimAmount, showDailyClaim, claimDaily, LB_CATEGORIES, LB_PAGE_SIZE, leaderboardData, showLeaderboard,
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,

@@ -1055,6 +1055,91 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   }
 
 
+
+  // --- Broadcast kode redeem: auto rich message + button Redeem Sekarang ---
+  {
+    const calls = [];
+    const FAIL_ID = 779003, BANNED_ID = 779004;
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (body && body.chat_id === FAIL_ID) throw new Error("Forbidden: bot was blocked by the user");
+      return { message_id: 4321 };
+    });
+    const adminFrom = { id: 111, first_name: "Admin" };
+    const clickAs = (data, from) => bot.handleCallback({ id: "cbb-" + data + "-" + from.id, from,
+      message: { chat: { id: from.id }, message_id: 4321 }, data });
+    const textAs = (text, from) => bot.handleText({ from, chat: { id: from.id }, text });
+    const mkUser = (id, name, banned = false) => ({ id, name, username: "", role: "user", banned,
+      bonus: 0, usedToday: 0, quotaDate: "", totalUsed: 0, history: [], createdAt: Date.now(), lastSeen: Date.now(),
+      refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
+      generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "",
+      redeemBonus: 0, redeemBonusDate: "" });
+    const originalUsers = bot.db.users;
+    bot.db.users = {
+      "779001": mkUser(779001, "Target A"),
+      "779002": mkUser(779002, "Target B"),
+      [String(FAIL_ID)]: mkUser(FAIL_ID, "Target Gagal"),
+      [String(BANNED_ID)]: mkUser(BANNED_ID, "Target Blokir", true),
+    };
+    try {
+      // Builder pesan: kode tap-copy, hadiah, kuota, tanpa kedaluwarsa, button hijau.
+      const noExpiry = bot.redeemBroadcastMessage({ code: "TANPABATAS", rewardType: "limit", amount: 5, quota: 50, expiresAt: 0 });
+      assert.ok(noExpiry.rich.includes("<code>TANPABATAS</code>"), "broadcast kode tap-copy");
+      assert.ok(noExpiry.rich.includes("5 bonus limit hari ini") && noExpiry.rich.includes("50 user") &&
+        noExpiry.rich.includes("Tanpa batas"), "broadcast hadiah/kuota/kedaluwarsa");
+      assert.strictEqual(noExpiry.rows[0][0].text, "Redeem Sekarang");
+      assert.strictEqual(noExpiry.rows[0][0].callback_data, "redeem:use:TANPABATAS");
+      assert.strictEqual(noExpiry.rows[0][0].style, "success", "button Redeem Sekarang hijau");
+      assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(noExpiry.rich + noExpiry.text), "broadcast bersih dari istilah upstream");
+      // Admin buat kode -> konfirmasi langsung + broadcast latar ke semua
+      // user terdaftar tidak diblokir (admin ikut), yang gagal dicatat.
+      await clickAs("adm:redeem:add", adminFrom);
+      calls.length = 0;
+      await textAs("BCST10 | poin | 3 | 10 | 7", adminFrom);
+      let html = JSON.stringify(calls);
+      assert.ok(html.includes("Kode Redeem Dibuat") && html.includes("Target broadcast"),
+        "admin dapat konfirmasi rich kode dibuat + target broadcast");
+      const broadcastTo = (id) => calls.filter(([m, b]) => m === "sendRichMessage" && b.chat_id === id &&
+        String(b.rich_message?.html || "").includes("BCST10"));
+      for (const id of [111, 779001, 779002, FAIL_ID])
+        assert.strictEqual(broadcastTo(id).length, 1, `broadcast terkirim ke ${id}`);
+      assert.strictEqual(broadcastTo(BANNED_ID).length, 0, "user diblokir tidak menerima broadcast");
+      const sample = broadcastTo(779001)[0][1];
+      assert.ok(sample.rich_message.html.includes("<code>BCST10</code>"), "broadcast berisi kode tap-copy");
+      assert.ok(sample.rich_message.html.includes("3 poin") && sample.rich_message.html.includes("10 user") &&
+        sample.rich_message.html.includes("WIB"), "broadcast hadiah/kuota/kedaluwarsa tampil");
+      const flatBtns = sample.reply_markup.inline_keyboard.flat();
+      const redeemBtn = flatBtns.find((b) => b.text === "Redeem Sekarang");
+      assert.ok(redeemBtn && redeemBtn.callback_data === "redeem:use:BCST10" && redeemBtn.style === "success",
+        "button Redeem Sekarang berwarna langsung redeem");
+      assert.ok(flatBtns.some((b) => b.copy_text && b.copy_text.text === "BCST10"), "button Salin Kode");
+      // Ringkasan terkirim/gagal menyusul ke admin (broadcast latar).
+      let summary = null;
+      for (let i = 0; i < 50 && !summary; i++) {
+        summary = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
+          String(b.rich_message?.html || "").includes("Broadcast Kode Redeem Selesai") &&
+          String(b.rich_message?.html || "").includes("BCST10"));
+        if (!summary) await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.ok(summary, "admin menerima ringkasan broadcast");
+      assert.ok(summary[1].rich_message.html.includes("Terkirim") && summary[1].rich_message.html.includes(">3<") &&
+        summary[1].rich_message.html.includes("Gagal") && summary[1].rich_message.html.includes(">1<"),
+        "ringkasan broadcast terkirim 3 gagal 1");
+      // Button satu tap langsung menukar untuk user itu; tap kedua ditolak.
+      const aFrom = { id: 779001, first_name: "Target A" };
+      await clickAs("redeem:use:BCST10", aFrom);
+      assert.strictEqual(bot.db.users["779001"].refPoints, 3, "button Redeem Sekarang langsung menukar poin");
+      calls.length = 0;
+      await clickAs("redeem:use:BCST10", aFrom);
+      assert.strictEqual(bot.db.users["779001"].refPoints, 3, "redeem satu tap dobel ditolak");
+      assert.ok(JSON.stringify(calls).includes("Kode Sudah Dipakai"), "dobel tampil rich sudah dipakai");
+    } finally {
+      bot.db.users = originalUsers;
+      bot._setTgForTest(null);
+    }
+  }
+
+
   // --- Log console panel berwarna + rapi, tanpa rahasia ---
   {
     const consoleLogs = [];
