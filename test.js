@@ -960,6 +960,98 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot._setUpdateDirForTest(null); bot._setRestartForTest(null); bot._setTgForTest(null);
   }
 
+
+  // --- Kode redeem, klaim harian, leaderboard ---
+  {
+    const calls = [];
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 1234 }; });
+    const adminFrom = { id: 111, first_name: "Admin" };
+    const userFrom = { id: 777001, first_name: "Redeemer", username: "redeemer_secret" };
+    const clickAs = (data, from) => bot.handleCallback({ id: "cbn-" + data + "-" + from.id, from,
+      message: { chat: { id: from.id }, message_id: 1234 }, data });
+    const textAs = (text, from) => bot.handleText({ from, chat: { id: from.id }, text });
+    bot.db.redeemCodes = [];
+    // Admin buat kode poin + kode limit lewat menu admin.
+    await clickAs("adm:redeem:add", adminFrom);
+    await textAs("FIKPOIN | poin | 7 | 2 | 7", adminFrom);
+    assert.ok(bot.db.redeemCodes.some((c) => c.code === "FIKPOIN" && c.rewardType === "points" && c.amount === 7 && c.quota === 2), "admin buat kode poin");
+    await clickAs("adm:redeem:add", adminFrom);
+    await textAs("FIKLIMIT | limit | 4 | 1", adminFrom);
+    assert.ok(bot.db.redeemCodes.some((c) => c.code === "FIKLIMIT" && c.rewardType === "limit" && !c.expiresAt), "admin buat kode limit tanpa kedaluwarsa");
+    // List admin tampil rich + tombol hapus berwarna danger.
+    calls.length = 0;
+    await clickAs("adm:redeem", adminFrom);
+    let html = JSON.stringify(calls);
+    assert.ok(html.includes("Kode Redeem") && html.includes("FIKPOIN") && html.includes("adm:redeem:del:FIKPOIN"), "list kode redeem admin");
+    // User tukar kode poin, dobel ditolak, kuota limit habis untuk user lain.
+    await clickAs("redeem", userFrom);
+    await textAs("fikpoin", userFrom);
+    const redeemer = bot.db.users["777001"];
+    assert.strictEqual(redeemer.refPoints, 7, "redeem poin menambah poin");
+    await clickAs("redeem", userFrom);
+    await textAs("FIKPOIN", userFrom);
+    assert.strictEqual(redeemer.refPoints, 7, "redeem dobel per user ditolak");
+    await clickAs("redeem", userFrom);
+    await textAs("FIKLIMIT", userFrom);
+    assert.strictEqual(bot.quotaOf(redeemer).daily, 14, "redeem limit menambah limit hari ini");
+    const otherFrom = { id: 777002, first_name: "Lain" };
+    await clickAs("redeem", otherFrom);
+    await textAs("FIKLIMIT", otherFrom);
+    assert.strictEqual(bot.db.users["777002"].redeemBonus || 0, 0, "kuota redeem habis ditolak");
+    // Kode kedaluwarsa ditolak.
+    bot.db.redeemCodes.push({ code: "LAMA", rewardType: "points", amount: 99, quota: 10, used: 0, usedBy: [], expiresAt: Date.now() - 1000, createdAt: Date.now() });
+    await clickAs("redeem", otherFrom);
+    await textAs("LAMA", otherFrom);
+    assert.strictEqual(bot.db.users["777002"].refPoints || 0, 0, "kode kedaluwarsa ditolak");
+    // Admin hapus kode.
+    await clickAs("adm:redeem:del:LAMA", adminFrom);
+    assert.ok(!bot.db.redeemCodes.some((c) => c.code === "LAMA"), "admin hapus kode redeem");
+    // Klaim harian: streak lanjut dari kemarin, dobel hari sama tidak nambah.
+    const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() + 7 * 3600e3 - 86400e3).toISOString().slice(0, 10);
+    redeemer.dailyClaimDate = yesterday; redeemer.dailyStreak = 6; redeemer.dailyBonus = 0; redeemer.dailyBonusDate = "";
+    const dailyBefore = bot.quotaOf(redeemer).daily;
+    await clickAs("daily:claim", userFrom);
+    assert.strictEqual(redeemer.dailyClaimDate, today, "klaim harian tercatat hari ini WIB");
+    assert.strictEqual(redeemer.dailyStreak, 7, "streak lanjut berturut-turut");
+    assert.strictEqual(bot.quotaOf(redeemer).daily, dailyBefore + 5, "streak hari ke-7 bonus 5 limit");
+    await clickAs("daily:claim", userFrom);
+    assert.strictEqual(bot.quotaOf(redeemer).daily, dailyBefore + 5, "klaim dobel hari sama ditolak");
+    // Streak bolong reset ke 1.
+    const bolong = bot.db.users["777002"];
+    bolong.dailyClaimDate = "2000-01-01"; bolong.dailyStreak = 9;
+    await clickAs("daily:claim", otherFrom);
+    assert.strictEqual(bolong.dailyStreak, 1, "streak bolong reset");
+    // Leaderboard: kategori terpisah, pagination Next/Back, mention tanpa username, tanda kamu.
+    for (let i = 0; i < 12; i++) {
+      const id = 778000 + i;
+      bot.db.users[String(id)] = { id, name: "Peringkat " + i, username: "secret" + i, role: "user", banned: false,
+        bonus: 0, usedToday: 0, quotaDate: today, totalUsed: 100 - i, history: [], createdAt: Date.now() + i, lastSeen: Date.now(),
+        refPoints: 50 - i, refCount: 30 - i, generateCount: 100 - i, magicCount: 20 - i,
+        dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "", refBonus: 0, refBonusDate: "" };
+    }
+    redeemer.refPoints = 999; redeemer.refCount = 999; redeemer.generateCount = 999; redeemer.magicCount = 999;
+    for (const cat of ["ref", "gen", "magic", "points"]) {
+      calls.length = 0;
+      await clickAs(`lb:${cat}:0`, userFrom);
+      html = JSON.stringify(calls);
+      assert.ok(html.includes("Leaderboard") && html.includes("tg://user?id=777001"), `leaderboard ${cat} mention clickable`);
+      assert.ok(!html.includes("redeemer_secret"), `leaderboard ${cat} tanpa username`);
+      assert.ok(html.includes("(Kamu)"), `leaderboard ${cat} peringkat sendiri ditandai`);
+      assert.ok(html.includes('"text":"Back"') && html.includes('"text":"Next"') && html.includes("Halaman 1/"), `leaderboard ${cat} Back/Next + halaman`);
+      assert.ok(html.includes("lb:ref:0") && html.includes("lb:gen:0") && html.includes("lb:magic:0") && html.includes("lb:points:0"), `leaderboard ${cat} tombol kategori`);
+    }
+    calls.length = 0;
+    await clickAs("lb:gen:1", userFrom);
+    html = JSON.stringify(calls);
+    assert.ok(html.includes("Halaman 2/"), "leaderboard Next ke halaman 2");
+    // Menu Fitur memuat tiga fitur baru.
+    const feat = JSON.stringify(bot.featureMenuRows(redeemer));
+    for (const label of ["Klaim Bonus Harian", "Kode Redeem", "Leaderboard"])
+      assert.ok(feat.includes(label), `menu Fitur ada ${label}`);
+    bot._setTgForTest(null);
+  }
+
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");

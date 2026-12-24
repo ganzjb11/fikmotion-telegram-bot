@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
-const BOT_VERSION = "1.13.0-start-stream";
+const BOT_VERSION = "1.14.0-redeem-daily-leaderboard";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -73,11 +73,12 @@ const MAX_BULK = 5;
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [] }, requests: [] };
+let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [] }, requests: [], redeemCodes: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
 db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
 db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
+db.redeemCodes = Array.isArray(db.redeemCodes) ? db.redeemCodes : [];
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
@@ -372,6 +373,7 @@ function getUser(from) {
       username: from.username || "", role: isAdmin(from.id) ? "admin" : "user",
       banned: false, bonus: 0, usedToday: 0, quotaDate: todayWIB(), totalUsed: 0,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
+      generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "",
       lastGenerateAt: 0, history: [], createdAt: Date.now(), lastSeen: Date.now(),
     };
     save();
@@ -382,6 +384,12 @@ function getUser(from) {
   }
   const u = db.users[id];
   u.refPoints = u.refPoints || 0; u.refCount = u.refCount || 0;
+  u.history = Array.isArray(u.history) ? u.history : [];
+  if (u.generateCount === undefined) u.generateCount = u.history.filter((h) => h.provider !== "aktivasi").length;
+  if (u.magicCount === undefined) u.magicCount = u.history.filter((h) => h.provider === "aktivasi").length;
+  u.dailyClaimDate = u.dailyClaimDate || ""; u.dailyStreak = u.dailyStreak || 0;
+  u.dailyBonus = u.dailyBonus || 0; u.dailyBonusDate = u.dailyBonusDate || "";
+  u.redeemBonus = u.redeemBonus || 0; u.redeemBonusDate = u.redeemBonusDate || "";
   u.referredBy = u.referredBy ?? null; u.refBonus = u.refBonus || 0; u.refBonusDate = u.refBonusDate || "";
   u.name = [from.first_name, from.last_name].filter(Boolean).join(" ") || u.name;
   u.username = from.username || u.username;
@@ -389,13 +397,16 @@ function getUser(from) {
   if (isAdmin(from.id)) u.role = "admin";
   if (u.quotaDate !== todayWIB()) { u.quotaDate = todayWIB(); u.usedToday = 0; }
   if (u.refBonusDate && u.refBonusDate !== todayWIB()) { u.refBonus = 0; u.refBonusDate = ""; }
+  if (u.dailyBonusDate && u.dailyBonusDate !== todayWIB()) { u.dailyBonus = 0; u.dailyBonusDate = ""; }
+  if (u.redeemBonusDate && u.redeemBonusDate !== todayWIB()) { u.redeemBonus = 0; u.redeemBonusDate = ""; }
   return u;
 }
 function quotaOf(u) {
   const base = ROLE_QUOTA[u.role] ?? 10;
   if (base < 0) return { unlimited: true, daily: -1, used: u.usedToday, remaining: -1 };
-  const refBonusToday = (!u.refBonusDate || u.refBonusDate === todayWIB()) ? (u.refBonus || 0) : 0;
-  const daily = base + (u.bonus || 0) + refBonusToday;
+  const bonusToday = (amount, date) => (!date || date === todayWIB()) ? (amount || 0) : 0;
+  const daily = base + (u.bonus || 0) + bonusToday(u.refBonus, u.refBonusDate) +
+    bonusToday(u.dailyBonus, u.dailyBonusDate) + bonusToday(u.redeemBonus, u.redeemBonusDate);
   return { unlimited: false, daily, used: u.usedToday, remaining: Math.max(0, daily - u.usedToday) };
 }
 function logAct(u, action, detail, ok = true, extra = {}) {
@@ -1171,6 +1182,161 @@ async function buyReferralPackage(chatId, msgId, u, idx) {
     [[btn("Generate Sekarang", "gen", "success")], [btn("Menu Referral", "referral")], backRow()]);
 }
 
+
+// ---------- kode redeem, klaim harian, leaderboard ----------
+const normalizeRedeemCode = (v) => String(v || "").trim().toUpperCase().replace(/\s+/g, "");
+const redeemRewardLabel = (c) => c.rewardType === "points" ? `${c.amount} poin` : `${c.amount} bonus limit hari ini`;
+function parseRedeemCreate(text) {
+  const parts = String(text || "").split("|").map((x) => x.trim());
+  if (parts.length < 4) return null;
+  const code = normalizeRedeemCode(parts[0]);
+  const typeRaw = parts[1].toLowerCase();
+  const rewardType = /poin|point/.test(typeRaw) ? "points" : /limit/.test(typeRaw) ? "limit" : "";
+  const amount = parseInt(parts[2]) || 0;
+  const quota = parseInt(parts[3]) || 0;
+  const days = parts[4] === undefined || parts[4] === "" ? 0 : parseInt(parts[4]) || 0;
+  if (!/^[A-Z0-9_-]{3,32}$/.test(code) || !rewardType || amount < 1 || amount > 100000 || quota < 1 || quota > 1000000 || days < 0 || days > 3650) return null;
+  return { code, rewardType, amount, quota, used: 0, usedBy: [],
+    expiresAt: days > 0 ? Date.now() + days * 86400e3 : 0, createdAt: Date.now() };
+}
+function redeemStatus(c) {
+  if (c.expiresAt && Date.now() > c.expiresAt) return "Kedaluwarsa";
+  if ((c.used || 0) >= c.quota) return "Kuota habis";
+  return "Aktif";
+}
+async function showAdminRedeem(chatId, msgId) {
+  const list = db.redeemCodes || [];
+  const rows = [[btn("Buat Kode Redeem", "adm:redeem:add", "success")]];
+  for (const c of list) rows.push([btn(`Hapus: ${c.code}`, `adm:redeem:del:${encodeURIComponent(c.code)}`)]);
+  rows.push(backRow("adm"));
+  const table = list.length ? richTable(["Kode", "Hadiah", "Terpakai", "Kedaluwarsa", "Status"],
+    list.map((c) => [c.code, redeemRewardLabel(c), `${c.used || 0}/${c.quota}`,
+      c.expiresAt ? nowWIB(c.expiresAt) : "Tanpa batas", redeemStatus(c)]), "Daftar kode redeem")
+    : richP("Belum ada kode redeem. Buat dari tombol di bawah.");
+  const rich = richDoc(richTitle("Kode Redeem"),
+    richQuote("Kode bisa ditukar user di menu Fitur. Sekali per user per kode."),
+    table, richP("Format buat kode: KODE | poin atau limit | jumlah | kuota pakai | hari berlaku (opsional, 0 = tanpa batas)."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Kode Redeem</b>\n` + (list.length
+    ? list.map((c) => `- <code>${esc(c.code)}</code> | ${esc(redeemRewardLabel(c))} | ${c.used || 0}/${c.quota} | ${redeemStatus(c)}`).join("\n")
+    : "Belum ada kode redeem.");
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function redeemCodeForUser(chatId, msgId, u, rawCode) {
+  const code = normalizeRedeemCode(rawCode);
+  const c = (db.redeemCodes || []).find((x) => x.code === code);
+  const fail = (title, msg) => editRich(chatId, msgId,
+    richDoc(richTitle(title), richQuote(msg), richKv([["Kode", code || "-"]]), richFooter(nowWIB(Date.now()))),
+    `<b>${esc(title)}</b>\n${esc(msg)}`, [[btn("Tukar Kode Lain", "redeem", "success")], backRow("features")]);
+  if (!c) return fail("Kode Tidak Ditemukan", "Kode redeem tidak ditemukan. Periksa lagi tulisannya.");
+  c.usedBy = Array.isArray(c.usedBy) ? c.usedBy : [];
+  if (c.usedBy.includes(u.id)) return fail("Kode Sudah Dipakai", "Kamu sudah menukar kode ini. Sekali per user per kode.");
+  if (c.expiresAt && Date.now() > c.expiresAt) return fail("Kode Kedaluwarsa", "Kode redeem ini sudah kedaluwarsa.");
+  if ((c.used || 0) >= c.quota) return fail("Kuota Kode Habis", "Kuota pemakaian kode ini sudah habis.");
+  c.used = (c.used || 0) + 1; c.usedBy.push(u.id);
+  if (c.rewardType === "points") u.refPoints = (u.refPoints || 0) + c.amount;
+  else {
+    const todayBonus = (!u.redeemBonusDate || u.redeemBonusDate === todayWIB()) ? (u.redeemBonus || 0) : 0;
+    u.redeemBonus = todayBonus + c.amount; u.redeemBonusDate = todayWIB();
+  }
+  save();
+  logAct(u, "redeem", `${c.code} ${redeemRewardLabel(c)}`, true);
+  logChannelBg(userEventLog("Kode Redeem Ditukar", u, [["Kode", c.code], ["Hadiah", redeemRewardLabel(c)], ["Terpakai", `${c.used}/${c.quota}`]]));
+  if (!isAdmin(u.id)) notifyAdminsBg(
+    userEventLog("Kode Redeem Ditukar", u, [["Kode", c.code], ["Hadiah", redeemRewardLabel(c)], ["Terpakai", `${c.used}/${c.quota}`]]),
+    `<b>Kode Redeem Ditukar</b>\n${esc(u.name)} menukar <code>${esc(c.code)}</code>: ${esc(redeemRewardLabel(c))}.`);
+  const q = quotaOf(u);
+  return editRich(chatId, msgId,
+    richDoc(richTitle("Redeem Berhasil"), richQuote(`Hadiah ${redeemRewardLabel(c)} sudah ditambahkan.`),
+      richKv([["Kode", c.code], ["Hadiah", redeemRewardLabel(c)], ["Poin kamu", String(u.refPoints || 0)],
+        ["Sisa limit hari ini", q.unlimited ? "Tanpa batas" : String(q.remaining)]]), richFooter(nowWIB(Date.now()))),
+    `<b>Redeem Berhasil</b>\nHadiah <b>${esc(redeemRewardLabel(c))}</b> ditambahkan.\nPoin kamu: <b>${u.refPoints || 0}</b>\nSisa limit hari ini: <b>${q.unlimited ? "Tanpa batas" : q.remaining}</b>`,
+    [[btn("Generate Sekarang", "gen", "success")], [btn("Menu Referral", "referral")], backRow("features")]);
+}
+const yesterdayWIB = () => new Date(Date.now() + 7 * 3600e3 - 86400e3).toISOString().slice(0, 10);
+const dailyClaimAmount = (streak) => streak > 0 && streak % 7 === 0 ? 5 : 2;
+async function showDailyClaim(chatId, msgId, u, justClaimed = 0) {
+  const claimed = u.dailyClaimDate === todayWIB();
+  const nextStreak = u.dailyClaimDate === yesterdayWIB() ? (u.dailyStreak || 0) + 1 : 1;
+  const rows = [];
+  if (!claimed) rows.push([btn("Klaim Bonus Hari Ini", "daily:claim", "success")]);
+  rows.push([btn("Leaderboard", "lb:ref:0")], backRow("features"));
+  const rich = richDoc(richTitle(justClaimed ? "Bonus Harian Diklaim" : "Klaim Bonus Harian"),
+    richQuote(claimed ? "Bonus hari ini sudah kamu klaim. Balik lagi besok setelah 00.00 WIB biar streak lanjut."
+      : "Klaim sekali sehari dapat bonus limit hari ini. Klaim tiap hari biar streak naik, hari ke-7 bonusnya lebih besar."),
+    richKv([["Status hari ini", claimed ? "Sudah klaim" : "Belum klaim"],
+      ["Streak kamu", `${u.dailyStreak || 0} hari`],
+      ["Bonus klaim berikutnya", `${dailyClaimAmount(claimed ? (u.dailyStreak || 0) + 1 : nextStreak)} limit`],
+      ...(justClaimed ? [["Bonus diterima", `${justClaimed} limit`]] : []),
+      ["Bisa klaim lagi", claimed ? "Besok setelah 00.00 WIB" : "Sekarang"]]),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>${justClaimed ? "Bonus Harian Diklaim" : "Klaim Bonus Harian"}</b>\n` +
+    (claimed ? `Bonus hari ini sudah diklaim. Balik lagi besok setelah 00.00 WIB.\n` : `Klaim sekali sehari dapat bonus limit hari ini.\n`) +
+    `Streak: <b>${u.dailyStreak || 0} hari</b>`;
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function claimDaily(chatId, msgId, u) {
+  if (u.dailyClaimDate === todayWIB()) return showDailyClaim(chatId, msgId, u);
+  u.dailyStreak = u.dailyClaimDate === yesterdayWIB() ? (u.dailyStreak || 0) + 1 : 1;
+  const amount = dailyClaimAmount(u.dailyStreak);
+  const todayBonus = (!u.dailyBonusDate || u.dailyBonusDate === todayWIB()) ? (u.dailyBonus || 0) : 0;
+  u.dailyBonus = todayBonus + amount; u.dailyBonusDate = todayWIB();
+  u.dailyClaimDate = todayWIB(); save();
+  logAct(u, "daily-claim", `streak ${u.dailyStreak} bonus ${amount}`, true);
+  logChannelBg(userEventLog("Klaim Bonus Harian", u, [["Streak", `${u.dailyStreak} hari`], ["Bonus", `${amount} limit`]]));
+  return showDailyClaim(chatId, msgId, u, amount);
+}
+const LB_CATEGORIES = {
+  ref: { label: "Referral", value: (x) => x.refCount || 0, unit: "diundang" },
+  gen: { label: "Generate", value: (x) => x.generateCount || 0, unit: "akun" },
+  magic: { label: "Magic Link", value: (x) => x.magicCount || 0, unit: "aktivasi" },
+  points: { label: "Poin", value: (x) => x.refPoints || 0, unit: "poin" },
+};
+const LB_PAGE_SIZE = 10;
+function leaderboardData(cat, viewer) {
+  const cfgCat = LB_CATEGORIES[cat] || LB_CATEGORIES.ref;
+  const all = Object.values(db.users).filter((x) => !x.banned)
+    .map((x) => ({ user: x, value: cfgCat.value(x) }))
+    .sort((a, b) => b.value - a.value || (a.user.createdAt || 0) - (b.user.createdAt || 0));
+  const myIndex = all.findIndex((x) => Number(x.user.id) === Number(viewer.id));
+  return { cfgCat, all, myIndex, myValue: myIndex >= 0 ? all[myIndex].value : cfgCat.value(viewer) };
+}
+async function showLeaderboard(chatId, msgId, u, cat = "ref", page = 0) {
+  if (!LB_CATEGORIES[cat]) cat = "ref";
+  const { cfgCat, all, myIndex, myValue } = leaderboardData(cat, u);
+  const pages = Math.max(1, Math.ceil(all.length / LB_PAGE_SIZE));
+  page = Math.min(Math.max(0, page || 0), pages - 1);
+  const slice = all.slice(page * LB_PAGE_SIZE, page * LB_PAGE_SIZE + LB_PAGE_SIZE);
+  const rowsHtml = slice.map((x, i) => {
+    const rank = page * LB_PAGE_SIZE + i + 1;
+    const mine = Number(x.user.id) === Number(u.id);
+    return `<tr><td>${rank}</td><td>${mentionLink(x.user.id, x.user.name)}${mine ? " <b>(Kamu)</b>" : ""}</td><td>${x.value} ${esc(cfgCat.unit)}</td></tr>`;
+  }).join("");
+  const table = slice.length
+    ? `<table bordered striped compact><caption>Leaderboard ${esc(cfgCat.label)} - halaman ${page + 1}/${pages}</caption><tr><th>Peringkat</th><th>Nama</th><th>${esc(cfgCat.label)}</th></tr>${rowsHtml}</table>`
+    : richP("Belum ada data leaderboard.");
+  const catBtn = (key) => btn(`${cat === key ? "[ " : ""}${LB_CATEGORIES[key].label}${cat === key ? " ]" : ""}`,
+    `lb:${key}:0`, cat === key ? "success" : "primary");
+  const rows = [
+    [catBtn("ref"), catBtn("gen")],
+    [catBtn("magic"), catBtn("points")],
+    [btn("Back", `lb:${cat}:${Math.max(0, page - 1)}`),
+     btn(`Halaman ${page + 1}/${pages}`, "lb:noop"),
+     btn("Next", `lb:${cat}:${Math.min(pages - 1, page + 1)}`)],
+    backRow("features"),
+  ];
+  const rich = richDoc(richTitle("Leaderboard FIKMOTION"),
+    richQuote(`Kategori aktif: ${cfgCat.label}. Pilih kategori lain pakai tombol di bawah, pindah halaman pakai Back dan Next.`),
+    table,
+    richKv([["Peringkat kamu", myIndex >= 0 ? `#${myIndex + 1}` : "-"],
+      [`${cfgCat.label} kamu`, `${myValue} ${cfgCat.unit}`], ["Halaman", `${page + 1}/${pages}`]]),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Leaderboard ${esc(cfgCat.label)}</b> (halaman ${page + 1}/${pages})\n` +
+    slice.map((x, i) => `${page * LB_PAGE_SIZE + i + 1}. ${mentionLink(x.user.id, x.user.name)}${Number(x.user.id) === Number(u.id) ? " <b>(Kamu)</b>" : ""} - <b>${x.value}</b>`).join("\n") +
+    `\n\nPeringkat kamu: <b>${myIndex >= 0 ? "#" + (myIndex + 1) : "-"}</b> (${myValue} ${esc(cfgCat.unit)})`;
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+
 // ---------- tampilan ----------
 const backRow = (to = "menu") => [btn("Kembali", to)];
 function header(u) {
@@ -1201,8 +1367,10 @@ function featureMenuRows(u) {
     [btn("Cek Status Premium", "check"), btn("Profil & Limit", "profile")],
     [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
     [btn("Status Server", "status"), btn("Cek ID Saya", "myid")],
-    [btn("Referral", "referral", "success"), btn("Panduan", "guide")],
-    [btn("FAQ", "faq"), btn("Naik Role", "upgrade", "success")],
+    [btn("Referral", "referral", "success"), btn("Leaderboard", "lb:ref:0")],
+    [btn("Klaim Bonus Harian", "daily", "success"), btn("Kode Redeem", "redeem", "success")],
+    [btn("Panduan", "guide"), btn("FAQ", "faq")],
+    [btn("Naik Role", "upgrade", "success")],
     [urlBtn("Web FIKMOTION", cfg.webUrl)],
     [btn("Menu Utama", "menu")],
   ];
@@ -1218,6 +1386,9 @@ async function showFeatures(chatId, msgId, u) {
       ["Status Server", "Server normal + up time"],
       ["Cek ID Saya", "ID bisa diketuk untuk menyalin"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
+      ["Leaderboard", "Peringkat referral, generate, magic link, poin"],
+      ["Klaim Bonus Harian", "Bonus limit tiap hari + streak"],
+      ["Kode Redeem", "Tukar kode dari admin jadi poin/limit"],
       ["Panduan", "Cara pakai lengkap"],
       ["FAQ", "Pertanyaan yang sering ditanya"],
       ["Naik Role", "Minta limit lebih besar"],
@@ -1252,6 +1423,7 @@ function adminMenuRows() {
     [btn("Log Aktivitas", "adm:logs")],
     [btn("Provider On/Off", "adm:providers"), btn("Pengaturan", "adm:settings")],
     [btn("Broadcast", "adm:broadcast"), btn("Satpam Join", "adm:fj")],
+    [btn("Kode Redeem", "adm:redeem", "success")],
     [btn("Export Data", "adm:export"), btn("Cek Update GitHub", "adm:update", "success")],
     [btn("Menu User", "menu", "danger")],
   ];
@@ -1405,6 +1577,9 @@ Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka i
 <b>3. Cek Status Premium</b>
 Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 
+<b>4. Bonus Harian, Redeem, Leaderboard</b>
+Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit, dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
+
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
 
@@ -1495,7 +1670,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
       `<b>Gagal</b>\n${esc(parsed.error)}\nLimit bot tidak dipotong.`, [[btn("Coba Lagi", `gen:${provider}:${total}`), btn("Provider Lain", "gen")], backRow()]);
   }
   const charged = Math.min(total, Math.max(accounts.length, parsed.successCount));
-  u.usedToday += charged; u.totalUsed += charged;
+  u.usedToday += charged; u.totalUsed += charged; u.generateCount = (u.generateCount || 0) + charged;
   u.history = [...accounts.map((a) => ({ ts: Date.now(), email: a.email, inbox: a.inbox_link || null, provider: a.provider || actualProvider, premium: a.premium !== false })), ...u.history].slice(0, 200); save();
   logAct(u, "generate", `${actualProvider} ${accounts.length}/${total} berhasil`, true, { provider: actualProvider, count: charged });
   logChannelBg(userEventLog("Generate Berhasil", u, [["Provider", actualProvider], ["Berhasil", `${accounts.length} dari ${total}`]]));
@@ -1548,6 +1723,8 @@ async function handleText(msg) {
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") return showId(chatId, null, u);
     if (cmd === "/referral") return showReferral(chatId, null, u);
+    if (cmd === "/leaderboard") return showLeaderboard(chatId, null, u, "ref", 0);
+    if (cmd === "/klaim") return showDailyClaim(chatId, null, u);
     if (cmd === "/bantuan" || cmd === "/help") return send(chatId, GUIDE, [backRow()]);
     return showMenu(chatId, null, u);
   }
@@ -1597,7 +1774,7 @@ async function handleText(msg) {
       if (!res.ok) { logAct(u, "activate/verify", p.email, false);
         logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", p.email]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Minta Link Baru", "act")], backRow()]); }
       const validUntil = d.userData?.validUntil || d.validUntil || null;
-      u.usedToday += 1; u.totalUsed += 1;
+      u.usedToday += 1; u.totalUsed += 1; u.magicCount = (u.magicCount || 0) + 1;
       u.history.unshift({ ts: Date.now(), email: p.email, inbox: null, provider: "aktivasi", premium: true });
       save(); logAct(u, "activate/verify", p.email, true, { count: 1 });
       logChannelBg(userEventLog("Magic Link Berhasil", u, [["Email", maskEmail(p.email)], ["Status", "Premium aktif"]]));
@@ -1609,6 +1786,7 @@ async function handleText(msg) {
     } catch { logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
+  if (p.type === "redeem_code") return redeemCodeForUser(chatId, promptMsgId, u, text);
   if (p.type === "check_email") {
     if (!emailOk) return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "check")], backRow()]);
     // Yang diperiksa hanya riwayat akun milik pengguna ini di bot.
@@ -1664,6 +1842,18 @@ async function handleText(msg) {
     db.settings.forceJoin = [...normalizeForceJoin(db.settings.forceJoin), item];
     save(); logAct(u, "admin:force-join-add", `${item.title} (${item.id})`);
     return showAdminForceJoin(chatId, promptMsgId);
+  }
+  if (p.type === "adm_redeem_add") {
+    const parsed = parseRedeemCreate(text);
+    if (!parsed) return replyEdit(`Format tidak valid. Kirim seperti ini:\n<code>FIK10 | poin | 5 | 100 | 7</code>\natau <code>BONUS5 | limit | 5 | 50</code>\nKode 3-32 huruf/angka, hadiah poin atau limit.`,
+      [[btn("Coba Lagi", "adm:redeem:add")], backRow("adm:redeem")]);
+    if ((db.redeemCodes || []).some((c) => c.code === parsed.code))
+      return replyEdit(`Kode <code>${esc(parsed.code)}</code> sudah ada. Hapus dulu atau pakai kode lain.`, [backRow("adm:redeem")]);
+    parsed.createdBy = u.id;
+    db.redeemCodes = [...(db.redeemCodes || []), parsed]; save();
+    logAct(u, "admin:redeem-add", `${parsed.code} ${redeemRewardLabel(parsed)} kuota ${parsed.quota}`);
+    logChannelBg(userEventLog("Kode Redeem Baru", u, [["Kode", parsed.code], ["Hadiah", redeemRewardLabel(parsed)], ["Kuota", String(parsed.quota)]]));
+    return showAdminRedeem(chatId, promptMsgId);
   }
   if (p.type === "adm_bonus") {
     const t = db.users[String(p.target)]; if (!t) return replyEdit(`Pengguna tidak ditemukan.`, [backRow("adm")]);
@@ -1791,6 +1981,14 @@ async function handleCallbackInner(cb, answer) {
   if (data === "myid") { await answer(); return showId(chatId, msgId, u); }
   if (data === "referral") { await answer(); return showReferral(chatId, msgId, u); }
   if (data.startsWith("ref:buy:")) { await answer(); return buyReferralPackage(chatId, msgId, u, parseInt(data.slice(8)) || 0); }
+  if (data === "daily") { await answer(); return showDailyClaim(chatId, msgId, u); }
+  if (data === "daily:claim") { await answer("Mengklaim bonus..."); return claimDaily(chatId, msgId, u); }
+  if (data === "redeem") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Kode Redeem"), richP("Kirim kode redeem kamu ke chat ini. Hadiah poin atau bonus limit langsung ditambahkan bila kode valid."), richFooter(nowWIB(Date.now()))),
+    `<b>Kode Redeem</b>\nKirim kode redeem kamu ke chat ini.`, [[btn("Batal", "features")]]);
+    pending.set(u.id, { type: "redeem_code", msgId: m?.message_id || msgId }); return m; }
+  if (data === "lb:noop") { await answer(); return; }
+  if (data.startsWith("lb:")) { const [, cat, pageRaw] = data.split(":"); await answer(); return showLeaderboard(chatId, msgId, u, cat, parseInt(pageRaw) || 0); }
   if (data === "inboxmenu") {
     await answer("Membuka inbox...");
     if (!u.history.length) return editRich(chatId, msgId,
@@ -1891,7 +2089,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem, dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -2162,6 +2360,23 @@ async function handleCallbackInner(cb, answer) {
     await answer("Satpam join dihapus.");
     return showAdminForceJoin(chatId, msgId);
   }
+  if (data === "adm:redeem") { await answer(); return showAdminRedeem(chatId, msgId); }
+  if (data === "adm:redeem:add") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Buat Kode Redeem"),
+      richP("Kirim satu baris format: KODE | poin atau limit | jumlah | kuota pakai | hari berlaku (opsional)."),
+      richCode("FIK10 | poin | 5 | 100 | 7"),
+      richCode("BONUS5 | limit | 5 | 50")),
+    `<b>Buat Kode Redeem</b>\nKirim format:\n<code>FIK10 | poin | 5 | 100 | 7</code>\natau\n<code>BONUS5 | limit | 5 | 50</code>`,
+    [[btn("Batal", "adm:redeem")]]);
+    pending.set(u.id, { type: "adm_redeem_add", msgId: m?.message_id || msgId }); return m; }
+  if (data.startsWith("adm:redeem:del:")) {
+    const code = normalizeRedeemCode(decodeURIComponent(data.slice(15)));
+    const before = (db.redeemCodes || []).length;
+    db.redeemCodes = (db.redeemCodes || []).filter((c) => c.code !== code);
+    if (db.redeemCodes.length !== before) { save(); logAct(u, "admin:redeem-del", code); }
+    await answer("Kode redeem dihapus.");
+    return showAdminRedeem(chatId, msgId);
+  }
   if (data === "adm:providers") { await answer(); return showAdminProviders(chatId, msgId); }
   if (data.startsWith("adm:prov:")) {
     const pr = data.slice(9);
@@ -2265,6 +2480,8 @@ async function main() {
     { command: "bantuan", description: "Cara penggunaan" },
     { command: "id", description: "Lihat ID Telegram kamu" },
     { command: "referral", description: "Link referral dan tukar poin" },
+    { command: "leaderboard", description: "Peringkat referral, generate, magic link, poin" },
+    { command: "klaim", description: "Klaim bonus limit harian" },
   ] }).catch(() => {});
   let offset = 0;
   for (;;) {
@@ -2295,6 +2512,8 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   channelLogRow, validLogChannelUrl, generateNowRows, setBotUsername, ensureBotUsername,
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
+  normalizeRedeemCode, parseRedeemCreate, redeemStatus, showAdminRedeem, redeemCodeForUser,
+  dailyClaimAmount, showDailyClaim, claimDaily, LB_CATEGORIES, LB_PAGE_SIZE, leaderboardData, showLeaderboard,
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
