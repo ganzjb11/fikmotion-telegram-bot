@@ -326,11 +326,15 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     fs.writeFileSync(pathMod.join(dir, "data.json"), "DATA-TETAP");
     return dir;
   };
-  const ghFetch = (indexBody, testBody, sha = "abc1234def5678") => async (url, opts) => {
+  const ghFetch = (indexBody, testBody, sha = "abc1234def5678", packageBody = null) => async (url, opts) => {
     assert.ok(!JSON.stringify(opts.headers).includes("undefined"));
     if (url.includes("/commits/")) return { ok: true, status: 200, text: async () => JSON.stringify({ sha }) };
     if (url.includes("/contents/index.js")) return { ok: true, status: 200, text: async () => indexBody };
     if (url.includes("/contents/test.js")) return { ok: true, status: 200, text: async () => testBody };
+    if (url.includes("/contents/package.json")) {
+      if (packageBody == null) return { ok: false, status: 404, text: async () => "not found" };
+      return { ok: true, status: 200, text: async () => packageBody };
+    }
     return { ok: false, status: 404, text: async () => "not found" };
   };
   const quiet = { log: () => {}, repo: "owner/repo", branch: "main", token: "", autoUpdate: true };
@@ -381,6 +385,73 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "cek update tidak boleh memasang file");
     assert.ok(!fs.existsSync(pathMod.join(dir, ".autoupdate-marker.json")), "cek saja tanpa marker");
   }
+  { // v1.25.2: update ikut package.json + npm install sebelum restart,
+    // config/data tidak pernah ditimpa
+    const dir = mkDir();
+    const remotePkg = JSON.stringify({ name: "fikmotion-telegram-bot", version: "1.25.2",
+      dependencies: { telegram: "^2.26.22" } }, null, 2);
+    let installCalls = 0;
+    const res = await bot.checkForUpdateUsing(
+      ghFetch(newIndex, newTest, "abc1234def5678", remotePkg),
+      { ...quiet, dir, installImpl: async (d, t) => {
+          installCalls++;
+          assert.strictEqual(d, dir);
+          assert.ok(t > 0, "install wajib timeout");
+          // package.json baru sudah terpasang sebelum install jalan
+          assert.strictEqual(fs.readFileSync(pathMod.join(dir, "package.json"), "utf8"), remotePkg);
+          return { ok: true };
+        } });
+    assert.strictEqual(res.status, "updated");
+    assert.strictEqual(res.restart, true);
+    assert.strictEqual(res.packageChanged, true);
+    assert.strictEqual(res.depsChanged, true);
+    assert.strictEqual(res.install.ok, true);
+    assert.strictEqual(installCalls, 1, "npm install wajib jalan sekali sebelum restart");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "package.json"), "utf8"), remotePkg);
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "config.js"), "utf8"), "CONFIG-RAHASIA-TETAP");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "data.json"), "utf8"), "DATA-TETAP");
+    assert.ok(fs.existsSync(pathMod.join(dir, "package.json.bak")), "backup package.json wajib");
+    const ver = JSON.parse(fs.readFileSync(pathMod.join(dir, ".bot-version.json"), "utf8"));
+    assert.strictEqual(ver.installOk, true);
+  }
+  { // v1.25.2: npm install GAGAL tetap update + restart (bot tidak mati)
+    const dir = mkDir();
+    const remotePkg = JSON.stringify({ name: "fikmotion-telegram-bot", version: "1.25.2",
+      dependencies: { telegram: "^2.26.22" } }, null, 2);
+    const res = await bot.checkForUpdateUsing(
+      ghFetch(newIndex, newTest, "abc1234def5678", remotePkg),
+      { ...quiet, dir, installImpl: async () => ({ ok: false, error: "npm install exit 1: network" }) });
+    assert.strictEqual(res.status, "updated", "install gagal tidak membatalkan update");
+    assert.strictEqual(res.restart, true, "install gagal tetap restart");
+    assert.strictEqual(res.install.ok, false);
+    const ver = JSON.parse(fs.readFileSync(pathMod.join(dir, ".bot-version.json"), "utf8"));
+    assert.strictEqual(ver.installOk, false);
+    assert.ok(ver.installError.includes("network"));
+    // pesan sukses update ke admin menyebut install gagal
+    const sentMsgs = [];
+    fs.writeFileSync(pathMod.join(dir, ".update-notify.json"),
+      JSON.stringify({ adminId: 111, chatId: 111, fromVersion: "lama", targetCommit: "abc1234def5678" }));
+    const notified = await bot.notifyPendingUpdateUsing(async (m, b) => { sentMsgs.push([m, b]); return {}; }, dir);
+    assert.strictEqual(notified.ok, true);
+    assert.ok(JSON.stringify(sentMsgs).includes("npm install dependency gagal"),
+      "pesan sukses wajib menyebut install gagal");
+  }
+  { // v1.25.2: checkOnly dengan package berubah = update tersedia, tanpa install/pasang
+    const dir = mkDir();
+    const remotePkg = JSON.stringify({ dependencies: { telegram: "^2.26.22" } });
+    let installCalls = 0;
+    const res = await bot.checkForUpdateUsing(
+      ghFetch(newIndex, newTest, "abc1234def5678", remotePkg),
+      { ...quiet, dir, checkOnly: true, installImpl: async () => { installCalls++; return { ok: true }; } });
+    assert.strictEqual(res.status, "update-available");
+    assert.strictEqual(res.packageChanged, true);
+    assert.strictEqual(res.needsInstall, true);
+    assert.strictEqual(installCalls, 0, "cek saja tidak boleh install");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "package.json"), "utf8"), "PACKAGE-TETAP");
+  }
+  assert.strictEqual(bot.dependenciesChanged('{"dependencies":{}}', '{"dependencies":{"telegram":"^2.26.22"}}'), true);
+  assert.strictEqual(bot.dependenciesChanged('{"dependencies":{"telegram":"^2.26.22"}}', '{"dependencies":{"telegram":"^2.26.22"}}'), false);
+  assert.strictEqual(bot.dependenciesChanged("bukan json", '{"dependencies":{"telegram":"^2.26.22"}}'), true);
   assert.strictEqual(bot.validGithubRepo("rofikk/fikmotion-telegram-bot"), true);
   assert.strictEqual(bot.validGithubRepo("bukan-repo"), false);
   assert.ok(bot.validateBotFile("index.js", newIndex) === "");
@@ -389,7 +460,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.25.1-restart-bot");
+    assert.strictEqual(bot.BOT_VERSION, "1.25.2-optional-dep-guard");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2178,6 +2249,43 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(await bot.fetchPremiumSignal(
       { id: 880308, username: "tanpaconfiguji" }, { accent_color_id: 1 }, { premiumKnown: false }),
       null, "tanpa config MTProto = Tidak diketahui");
+    // v1.25.2: paket telegram HILANG tidak boleh crash apa pun.
+    // Modul bot sudah ter-load (test ini jalan), resolver MTProto
+    // mengembalikan null, Premium = Tidak diketahui, ada hint admin,
+    // dan self-check startup melaporkan status tanpa secret.
+    {
+      const missingErr = () => { const e = new Error("Cannot find module 'telegram'");
+        e.code = "MODULE_NOT_FOUND"; throw e; };
+      bot._setTelegramRequireForTest(missingErr);
+      bot._setMtprotoResolverForTest(null);
+      assert.strictEqual(bot.telegramPackagePresent(), false, "paket hilang terdeteksi");
+      assert.strictEqual(bot.loadTelegramGramjs().ok, false, "load GramJS gagal aman, tidak throw");
+      const st = bot.mtprotoStatus();
+      assert.strictEqual(st.packagePresent, false);
+      assert.strictEqual(st.ready, false);
+      assert.ok(bot.mtprotoAdminHint().includes("npm install telegram"),
+        "hint admin menyebut cara pasang paket");
+      assert.strictEqual(await bot.resolveUsernameViaMtproto("FengsuGroup"), null,
+        "resolver MTProto tanpa paket = null, bukan crash");
+      delete bot.db.knownUsers.pakethilanguji;
+      assert.strictEqual(await bot.fetchPremiumSignal(
+        { id: 880309, username: "pakethilanguji" }, { accent_color_id: 2 }, { premiumKnown: false }),
+        null, "paket hilang = Premium Tidak diketahui");
+      assert.strictEqual(bot.idCardInfo(
+        { id: 880309, name: "Paket Hilang", username: "pakethilanguji" },
+        { premiumKnown: false, chat: { accent_color_id: 2 } }).premium,
+        "Tidak diketahui", "kartu ID tetap jadi tanpa paket telegram");
+      const lines = bot.startupSelfCheckLines().join("\n");
+      assert.ok(lines.includes(bot.BOT_VERSION), "self-check menyebut versi");
+      assert.ok(lines.includes("Paket telegram (GramJS): tidak ada"), "self-check paket hilang");
+      assert.ok(lines.includes("Konfigurasi MTProto:"), "self-check config MTProto");
+      assert.ok(!lines.includes(bot.cfg.telegramApiHash || "___tidak_ada___") || !bot.cfg.telegramApiHash,
+        "self-check tidak membocorkan api_hash");
+      const logged = [];
+      bot.logStartupSelfCheck((m) => logged.push(m));
+      assert.strictEqual(logged.length, 4, "self-check log 4 baris");
+      bot._setTelegramRequireForTest(null);
+    }
     delete bot.db.knownUsers.archivefikk; // isolasi cache dari run sebelumnya
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
@@ -2476,7 +2584,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
     !line.includes("FIKMOTION_API") && !/\/api\/v1\//.test(line) && !line.includes("/api/public/") &&
     !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line) &&
-    !line.includes('require("telegram")') && !line.includes("Api.contacts"));
+    !line.includes('require("telegram")') && !line.includes("Api.contacts") &&
+    !line.includes("gram?.Api") && !line.includes("TgApi") && !line.includes("loadTelegramGramjs"));
   const displaySrc = displayLines.join("\n");
   assert.ok(!/dsmotion/i.test(displaySrc), "tampilan tidak boleh menyebut nama upstream");
   assert.ok(!/(?<![\w@.-])api(?![\w@])/i.test(displaySrc), "tampilan tidak boleh menyebut istilah teknis upstream");

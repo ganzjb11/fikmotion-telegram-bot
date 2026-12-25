@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.25.1-restart-bot";
+const BOT_VERSION = "1.25.2-optional-dep-guard";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -180,10 +180,15 @@ const serviceConfigured = (conf) => {
 
 // ---------- auto-update dari GitHub ----------
 // Saat bot start (mis. panel di-restart), cek repo di config.js. Bila
-// index.js/test.js di GitHub beda dari file lokal, file baru divalidasi,
-// file lama di-backup, lalu bot restart sendiri sekali. config.js,
-// package.json, dan data.json tidak pernah ditimpa. Bila GitHub gagal
-// atau repo belum diisi, bot tetap jalan memakai versi lama.
+// index.js/test.js/package.json di GitHub beda dari file lokal, file
+// baru divalidasi, file lama di-backup, lalu bot restart sendiri
+// sekali. config.js dan data.json tidak pernah ditimpa. Bila
+// dependencies package.json berubah (atau paket wajib belum ada di
+// node_modules), bot menjalankan npm install sebelum restart dengan
+// timeout; install gagal TIDAK membatalkan update/restart karena
+// dependency opsional (telegram/GramJS) hanya di-require lazy di
+// dalam resolver MTProto. Bila GitHub gagal atau repo belum diisi,
+// bot tetap jalan memakai versi lama.
 const VERSION_FILE = path.join(__dirname, ".bot-version.json");
 const UPDATE_MARKER_FILE = path.join(__dirname, ".autoupdate-marker.json");
 const readJsonSafe = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
@@ -214,6 +219,54 @@ async function githubFetchText(fetchImpl, url, token, accept) {
     return await r.text();
   } finally { clearTimeout(timer); }
 }
+function parsePackageJson(text) {
+  try {
+    const obj = JSON.parse(String(text || ""));
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const deps = obj.dependencies && typeof obj.dependencies === "object" && !Array.isArray(obj.dependencies)
+      ? obj.dependencies : {};
+    return { obj, dependencies: deps };
+  } catch { return null; }
+}
+function dependenciesChanged(localText, remoteText) {
+  const local = parsePackageJson(localText);
+  const remote = parsePackageJson(remoteText);
+  if (!remote) return false;
+  const a = local ? local.dependencies : {};
+  const b = remote.dependencies;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) if (String(a[k] || "") !== String(b[k] || "")) return true;
+  return false;
+}
+// npm install dependency sebelum restart update. Selalu resolve
+// (tidak pernah throw): gagal install tidak boleh membunuh bot.
+function runNpmInstall(dir, timeoutMs = 180000, spawnImpl) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r) => { if (!done) { done = true; resolve(r); } };
+    try {
+      const spawn = spawnImpl || require("child_process").spawn;
+      const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+      const child = spawn(npmCmd, ["install", "--omit=dev", "--no-audit", "--no-fund"],
+        { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
+      let tail = "";
+      const onData = (d) => { tail = (tail + String(d)).slice(-2000); };
+      child.stdout?.on("data", onData);
+      child.stderr?.on("data", onData);
+      const timer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch {}
+        finish({ ok: false, error: `npm install timeout ${Math.round(timeoutMs / 1000)} detik` });
+      }, timeoutMs);
+      timer.unref?.();
+      child.once("error", (e) => { clearTimeout(timer); finish({ ok: false, error: String(e?.message || e).slice(0, 200) }); });
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) finish({ ok: true });
+        else finish({ ok: false, error: `npm install exit ${code}: ${tail.trim().split("\n").pop() || ""}`.slice(0, 200) });
+      });
+    } catch (e) { finish({ ok: false, error: String(e?.message || e).slice(0, 200) }); }
+  });
+}
 async function checkForUpdateUsing(fetchImpl, opts = {}) {
   const dir = opts.dir || __dirname;
   const repo = String(opts.repo ?? cfg.githubRepo ?? "").trim();
@@ -222,7 +275,7 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
   const log = opts.log || ((m) => console.log(m));
   const markerFile = path.join(dir, ".autoupdate-marker.json");
   const versionFile = path.join(dir, ".bot-version.json");
-  const safeMsg = (e) => String(e?.message || e).split(token).join("***").slice(0, 200);
+  const safeMsg = (e) => { const m = String(e?.message || e); return (token ? m.split(token).join("***") : m).slice(0, 200); };
   if (opts.autoUpdate === false || (opts.autoUpdate === undefined && !cfg.autoUpdate)) {
     log("[auto-update] AUTO_UPDATE mati di config.js, cek update dilewati.");
     return { status: "skipped", reason: "auto-update-off" };
@@ -248,10 +301,34 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
       files[name] = await githubFetchText(fetchImpl,
         `https://api.github.com/repos/${repo}/contents/${name}?ref=${commit}`, token, "application/vnd.github.raw");
     }
+    // package.json ikut diambil supaya dependency baru (mis. telegram)
+    // terpasang otomatis. Gagal ambil package.json tidak membatalkan
+    // update index/test; bot tetap jalan (dependency opsional lazy).
+    let remotePackage = null;
+    try {
+      remotePackage = await githubFetchText(fetchImpl,
+        `https://api.github.com/repos/${repo}/contents/package.json?ref=${commit}`, token, "application/vnd.github.raw");
+      if (!parsePackageJson(remotePackage)) {
+        log("[auto-update] package.json dari GitHub tidak valid, dilewati; update index/test tetap jalan.");
+        remotePackage = null;
+      }
+    } catch (e) {
+      log("[auto-update] package.json tidak terambil (" + safeMsg(e) + "), update index/test tetap jalan.");
+      remotePackage = null;
+    }
     const localHash = (name) => {
       try { return hashContent(fs.readFileSync(path.join(dir, name), "utf8")); } catch { return ""; }
     };
-    if (localHash("index.js") === hashContent(files["index.js"]) && localHash("test.js") === hashContent(files["test.js"])) {
+    const localPackageText = (() => {
+      try { return fs.readFileSync(path.join(dir, "package.json"), "utf8"); } catch { return ""; }
+    })();
+    const packageChanged = remotePackage != null && hashContent(localPackageText) !== hashContent(remotePackage);
+    const depsChanged = remotePackage != null && dependenciesChanged(localPackageText, remotePackage);
+    const remoteDeps = remotePackage != null ? parsePackageJson(remotePackage).dependencies : {};
+    const missingRequiredPackage = Object.keys(remoteDeps).some((name) =>
+      !fs.existsSync(path.join(dir, "node_modules", name, "package.json")));
+    const needsInstall = depsChanged || missingRequiredPackage;
+    if (localHash("index.js") === hashContent(files["index.js"]) && localHash("test.js") === hashContent(files["test.js"]) && !packageChanged) {
       versionInfo = { ...(readJsonSafe(versionFile) || {}), commit, checkedAt: Date.now(), status: "terbaru" };
       writeFileAtomic(versionFile, JSON.stringify(versionInfo, null, 1));
       log(`[auto-update] Sudah versi terbaru (commit ${commit.slice(0, 7)}).`);
@@ -268,10 +345,11 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
       // Cek manual admin: hanya lapor ada update, TIDAK memasang file.
       // Pemasangan baru jalan setelah admin klik button Update Sekarang.
       log(`[auto-update] Ada update tersedia (commit ${commit.slice(0, 7)}), menunggu konfirmasi admin.`);
-      return { status: "update-available", commit };
+      return { status: "update-available", commit, packageChanged, depsChanged, needsInstall };
     }
+    const updateNames = remotePackage != null ? ["index.js", "test.js", "package.json"] : ["index.js", "test.js"];
     const backups = {};
-    for (const name of ["index.js", "test.js"]) {
+    for (const name of updateNames) {
       const file = path.join(dir, name);
       backups[name] = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
       if (backups[name] !== null) fs.writeFileSync(file + ".bak", backups[name]);
@@ -279,17 +357,38 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
     try {
       writeFileAtomic(path.join(dir, "index.js"), files["index.js"]);
       writeFileAtomic(path.join(dir, "test.js"), files["test.js"]);
+      if (remotePackage != null) writeFileAtomic(path.join(dir, "package.json"), remotePackage);
     } catch (e) {
-      for (const name of ["index.js", "test.js"])
+      for (const name of updateNames)
         if (backups[name] !== null) writeFileAtomic(path.join(dir, name), backups[name]);
       log("[auto-update] Gagal menulis file baru, sudah rollback ke backup: " + safeMsg(e));
       return { status: "failed", commit, reason: safeMsg(e) };
     }
-    versionInfo = { commit, updatedAt: Date.now(), checkedAt: Date.now(), status: "updated", version: BOT_VERSION };
+    // Dependency berubah / paket belum ada: npm install SEBELUM
+    // restart. Gagal install tidak membatalkan apa pun; bot tetap
+    // restart dan jalan tanpa dependency opsional itu.
+    let install = null;
+    if (needsInstall) {
+      log("[auto-update] Dependency berubah, menjalankan npm install --omit=dev sebelum restart...");
+      const installImpl = opts.installImpl || ((d, t) => runNpmInstall(d, t, opts.spawnImpl));
+      try {
+        install = await installImpl(dir, Number(opts.installTimeoutMs || 180000));
+      } catch (e) {
+        install = { ok: false, error: safeMsg(e) };
+      }
+      if (install && install.ok) log("[auto-update] npm install berhasil.");
+      else log("[auto-update] npm install gagal (" + String(install?.error || "tidak diketahui").slice(0, 200) +
+        "), bot tetap restart dan jalan tanpa dependency opsional.");
+    }
+    versionInfo = { commit, updatedAt: Date.now(), checkedAt: Date.now(), status: "updated", version: BOT_VERSION,
+      packageChanged, depsChanged,
+      installOk: install ? !!install.ok : null,
+      installError: install && !install.ok ? String(install.error || "").slice(0, 200) : "" };
     writeFileAtomic(versionFile, JSON.stringify(versionInfo, null, 1));
-    writeFileAtomic(markerFile, JSON.stringify({ commit, ts: Date.now() }, null, 1));
+    writeFileAtomic(markerFile, JSON.stringify({ commit, ts: Date.now(),
+      installOk: versionInfo.installOk, installError: versionInfo.installError }, null, 1));
     log(`[auto-update] Update terpasang dari commit ${commit.slice(0, 7)}, backup file lama tersimpan sebagai .bak, bot restart sekali.`);
-    return { status: "updated", commit, restart: true };
+    return { status: "updated", commit, restart: true, packageChanged, depsChanged, needsInstall, install };
   } catch (e) {
     log("[auto-update] Cek update gagal (" + safeMsg(e) + "), bot tetap jalan versi sekarang.");
     return { status: "failed", reason: safeMsg(e) };
@@ -664,10 +763,14 @@ async function notifyPendingUpdateUsing(apiFn, dir) {
       : "Update tidak terpasang. Bot tetap jalan memakai versi sebelumnya."),
     richKv([["Versi bot", BOT_VERSION],
       ["Commit", version.commit ? String(version.commit).slice(0, 7) : "-"],
-      ["Status", ok ? "Sukses update" : "Gagal update"]]),
+      ["Status", ok ? "Sukses update" : "Gagal update"],
+      ...(ok && version.installOk === false
+        ? [["Catatan", "npm install dependency gagal, bot tetap jalan. Premium user lain bisa tampil Tidak diketahui sampai paket telegram terpasang."]]
+        : [])]),
     richFooter(nowWIB(Date.now())));
   const text = ok
-    ? `<b>Update Berhasil</b>\nBot sudah restart dengan versi baru <b>${esc(BOT_VERSION)}</b> dan siap dipakai.`
+    ? `<b>Update Berhasil</b>\nBot sudah restart dengan versi baru <b>${esc(BOT_VERSION)}</b> dan siap dipakai.` +
+      (version.installOk === false ? `\nCatatan: npm install dependency gagal, bot tetap jalan. Premium user lain bisa tampil Tidak diketahui sampai paket telegram terpasang.` : "")
     : `<b>Update Gagal</b>\nUpdate tidak terpasang. Bot tetap jalan memakai versi sebelumnya.`;
   const rows = [[btn("Menu Utama", "menu", "success")], [btn("Menu Admin", "adm", "danger")]];
   let sent;
@@ -2777,7 +2880,7 @@ async function fetchPremiumSignal(u, chat, opts = {}) {
   }
   // MTProto opsional (bila dikonfigurasi): flag premium user asli.
   const username = chat?.username || u.username || "";
-  if (username && (mtprotoResolverForTest || (cfg.telegramApiId && cfg.telegramApiHash))) {
+  if (username && (mtprotoResolverForTest || mtprotoStatus().ready)) {
     const via = await resolveUsernameViaMtproto(username).catch(() => null);
     if (via && via.premiumKnown) return !!via.isPremium;
   }
@@ -3587,12 +3690,68 @@ async function resolveKnownIdTarget(known) {
     isPremium: premiumSignal === true, premiumSignal, premiumKnown: premiumSignal != null } : known, chat);
 }
 // Jalur MTProto opsional: hanya jalan bila admin mengisi sendiri
-// TELEGRAM_API_ID + TELEGRAM_API_HASH di config panel DAN memasang
-// paket telegram di panel. Tanpa itu fungsi ini langsung null dan
-// bot memakai cache/forward/kontak. Tidak ada dependency wajib.
+// TELEGRAM_API_ID + TELEGRAM_API_HASH di config panel DAN paket
+// telegram terpasang. Paket telegram (GramJS) adalah dependency
+// OPSIONAL: hanya di-require lazy di dalam resolver ini, dibungkus
+// try/catch. Startup, polling, menu, dan Cek ID jalur bot biasa wajib
+// tetap jalan walau paket itu tidak ada di panel (kasus panel lama
+// tanpa node_modules). Paket hilang = Premium "Tidak diketahui" +
+// petunjuk khusus admin, tidak pernah crash.
 let mtprotoClientPromise = null;
 let mtprotoResolverForTest = null;
+let telegramRequireForTest = null;
 function _setMtprotoResolverForTest(fn) { mtprotoResolverForTest = fn || null; }
+function _setTelegramRequireForTest(fn) { telegramRequireForTest = fn || null; }
+function telegramPackagePresent() {
+  if (telegramRequireForTest) {
+    try { telegramRequireForTest("telegram"); telegramRequireForTest("telegram/sessions"); return true; }
+    catch { return false; }
+  }
+  try {
+    require.resolve("telegram", { paths: [__dirname] });
+    require.resolve("telegram/sessions", { paths: [__dirname] });
+    return true;
+  } catch { return false; }
+}
+function loadTelegramGramjs() {
+  try {
+    const req = telegramRequireForTest || require;
+    const gram = req("telegram");
+    const sessions = req("telegram/sessions");
+    if (!gram?.TelegramClient || !gram?.Api || !sessions?.StringSession)
+      return { ok: false, error: "paket telegram tidak lengkap" };
+    return { ok: true, TelegramClient: gram.TelegramClient, TgApi: gram.Api, StringSession: sessions.StringSession };
+  } catch (e) {
+    return { ok: false, error: String(e?.code || e?.message || e).slice(0, 120) };
+  }
+}
+function mtprotoStatus() {
+  const packagePresent = telegramPackagePresent();
+  const configPresent = !!(cfg.telegramApiId && cfg.telegramApiHash);
+  return { packagePresent, configPresent, ready: packagePresent && configPresent };
+}
+function mtprotoAdminHint() {
+  const st = mtprotoStatus();
+  if (st.ready) return "";
+  if (!st.packagePresent)
+    return "Catatan admin: paket telegram belum terpasang di panel, jadi Premium user lain tampil Tidak diketahui. Bot tetap jalan normal. Jalankan npm install telegram@^2.26.22 di console panel lalu restart bot, atau update bot supaya dependency terpasang otomatis.";
+  return "Catatan admin: konfigurasi MTProto belum lengkap di config.js panel, jadi Premium user lain tampil Tidak diketahui. Bot tetap jalan normal.";
+}
+// Self-check startup: hanya status ada/tidak, tidak pernah nilai secret.
+function startupSelfCheckLines() {
+  const st = mtprotoStatus();
+  return [
+    `[startup] Versi bot: ${BOT_VERSION}`,
+    `[startup] Paket telegram (GramJS): ${st.packagePresent ? "terpasang" : "tidak ada (opsional, bot tetap jalan)"}`,
+    `[startup] Konfigurasi MTProto: ${st.configPresent ? "terisi" : "belum diisi (opsional)"}`,
+    `[startup] Deteksi Premium MTProto: ${st.ready ? "siap" : "nonaktif, Premium user lain bisa tampil Tidak diketahui"}`,
+  ];
+}
+function logStartupSelfCheck(logFn) {
+  const log = logFn || ((m) => console.log(m));
+  for (const line of startupSelfCheckLines()) log(line);
+  return mtprotoStatus();
+}
 function normalizeMtprotoUser(raw, username) {
   if (!raw || typeof raw !== "object") return null;
   const id = Number(String(raw.id?.toString?.() ?? raw.id ?? ""));
@@ -3620,8 +3779,9 @@ function withTimeout(promise, ms, label) {
 async function getMtprotoClient() {
   if (!mtprotoClientPromise) {
     mtprotoClientPromise = (async () => {
-      const { TelegramClient, Api: TgApi } = require("telegram");
-      const { StringSession } = require("telegram/sessions");
+      const loaded = loadTelegramGramjs();
+      if (!loaded.ok) throw new Error("paket telegram belum terpasang (" + loaded.error + ")");
+      const { TelegramClient, TgApi, StringSession } = loaded;
       // Session BOT (botAuthToken), bukan userbot/akun pribadi.
       const client = new TelegramClient(new StringSession(cfg.telegramSession || ""),
         Number(cfg.telegramApiId), cfg.telegramApiHash,
@@ -3653,6 +3813,10 @@ async function resolveUsernameViaMtproto(username) {
       return known;
     }
     if (!cfg.telegramApiId || !cfg.telegramApiHash || !cfg.token) return null;
+    if (!telegramPackagePresent()) {
+      console.error("[cek-id] paket telegram belum terpasang, Premium tampil Tidak diketahui. Bot tetap jalan.");
+      return null;
+    }
     const { client, TgApi } = await withTimeout(getMtprotoClient(), MTPROTO_TIMEOUT_MS, "MTProto connect");
     const result = await withTimeout(
       client.invoke(new TgApi.contacts.ResolveUsername({ username })),
@@ -3776,6 +3940,8 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
   rows.push([btn("Cek ID Saya", "myid", "success"), btn("Cek ID User Lain", "idother")],
     [btn("Pilih User / Bot / Group / Channel", "idpicker", "success")],
     [btn("Kembali", "idmenu"), btn("Fitur", "features")]);
+  const adminHint = requester && isAdmin(requester.id) && info.premium === "Tidak diketahui"
+    ? mtprotoAdminHint() : "";
   const caption = `<b>TELEGRAM CARD ID</b>\n` +
     `Nama Lengkap: <b>${esc(info.name)}</b>\n` +
     `User ID: <code>${info.id}</code>\n` +
@@ -3784,8 +3950,9 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
     `Warna Profil: <b>${esc(info.colorName)}</b>\n` +
     `Premium Account: <b>${esc(info.premium)}</b>\n` +
     `Status Akun: <b>${esc(info.status)}</b>\n` +
-    `Estimasi Buat: <b>${esc(info.estimate)}</b>\n\n` +
-    `Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
+    `Estimasi Buat: <b>${esc(info.estimate)}</b>` +
+    (adminHint ? `\n\n${esc(adminHint)}` : "") +
+    `\n\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
   try {
     if (!cfg.token) throw new Error("token belum diisi");
     const pixels = await fetchProfilePhotoPixels(u, data.fileId).catch(() => null);
@@ -3796,7 +3963,8 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
       ["Nama Lengkap", info.name], ["User ID", info.id], ["Username", info.username],
       ["Data Center", info.dc], ["Warna Profil", info.colorName],
       ["Premium Account", info.premium], ["Status Akun", info.status],
-      ["Estimasi Buat", info.estimate]]);
+      ["Estimasi Buat", info.estimate],
+      ...(adminHint ? [["Catatan Admin", adminHint]] : [])]);
     return await deliverIdCard(chatId, png, rich, caption, rows);
   } catch {
     try {
@@ -5469,6 +5637,7 @@ async function main() {
     return;
   }
   installShutdownHandlers();
+  logStartupSelfCheck();
   const upd = await checkForUpdate().catch((e) => { console.error("[auto-update] " + e.message); return { status: "failed" }; });
   if (upd.status === "updated") {
     logRestartConsole("sukses", "Update terpasang, restart satu instance", [
@@ -5514,6 +5683,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
+  parsePackageJson, dependenciesChanged, runNpmInstall, telegramPackagePresent, loadTelegramGramjs, mtprotoStatus, mtprotoAdminHint, startupSelfCheckLines, logStartupSelfCheck, _setTelegramRequireForTest,
   INSTANCE_LOCK_FILE, isPidAlive, acquireInstanceLock, releaseInstanceLock, waitForParentExit,
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
