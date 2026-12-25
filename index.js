@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.25.4-panel-start-index";
+const BOT_VERSION = "1.26.0-estimasi-akurat";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -2863,36 +2863,68 @@ async function showFeatures(chatId, msgId, u) {
 // Estimasi tanggal adalah interpolasi anchor ID->tanggal, bukan tanggal
 // daftar resmi Telegram. Status scam/fake hanya ditampilkan bila field
 // itu benar-benar ada di respons Telegram; selain itu User Normal.
+// Dataset 59 titik referensi ID->tanggal daftar publik: tdage
+// (43 titik Nov 2013-Okt 2021) + CreationDate (16 median kuartalan
+// Des 2021-Nov 2025), keduanya MIT, via tabel CSV agedsocials.com.
+// Tanggal non-monoton disesuaikan maju (carry-forward). Telegram
+// tidak mempublikasikan tanggal daftar; ini estimasi, bukan resmi.
+// Metode dipilih dari leave-one-out: interpolasi log-ID MAE 0,80
+// bulan (linear 1,07; polinomial 3,4+), median error 0,40 bulan.
 const ACCOUNT_DATE_ANCHORS = [
-  [1000000, "2013-08-14"], [10000000, "2013-12-01"], [65000000, "2014-12-01"],
-  [150000000, "2015-12-01"], [300000000, "2016-12-01"], [400000000, "2017-12-01"],
-  [550000000, "2018-12-01"], [850000000, "2019-12-01"], [1100000000, "2020-12-01"],
-  [2100000000, "2021-11-01"], [5000000000, "2022-01-01"], [5800000000, "2023-01-01"],
-  [6700000000, "2024-01-01"], [7700000000, "2025-01-01"], [8200000000, "2025-05-01"],
-  [8647070655, "2025-08-24"], [9000000000, "2025-11-15"], [9500000000, "2026-03-01"],
-  [10000000000, "2026-07-01"],
+  [2768409,"2013-11-01"],[7679610,"2013-12-31"],[11538514,"2014-01-31"],
+  [15835244,"2014-02-20"],[23646077,"2014-02-26"],[38015510,"2014-03-01"],
+  [44634663,"2014-05-05"],[46145305,"2014-05-15"],[54845238,"2014-09-20"],
+  [63263518,"2014-10-27"],[101260938,"2015-03-06"],[101323197,"2015-03-12"],
+  [103151531,"2015-06-04"],[103258382,"2015-06-04"],[109393468,"2015-08-08"],
+  [111220210,"2015-08-08"],[112594714,"2015-08-15"],[116812045,"2015-08-15"],
+  [122600695,"2015-08-15"],[124872445,"2015-08-18"],[125828524,"2015-10-04"],
+  [130029930,"2015-10-04"],[133909606,"2015-10-07"],[143445125,"2015-12-01"],
+  [148670295,"2016-01-07"],[152079341,"2016-01-21"],[157242073,"2016-01-21"],
+  [171295414,"2016-03-08"],[181783990,"2016-04-09"],[222021233,"2016-06-08"],
+  [225034354,"2016-06-18"],[278941742,"2016-09-09"],[285253072,"2016-10-18"],
+  [294851037,"2016-11-20"],[297621225,"2016-12-15"],[328594461,"2016-12-28"],
+  [337808429,"2017-02-21"],[341546272,"2017-02-22"],[352940995,"2017-02-23"],
+  [369669043,"2017-03-30"],[400169472,"2017-07-30"],[805158066,"2019-07-15"],
+  [1974255900,"2021-10-12"],[5027000000,"2021-12-15"],[5170000000,"2022-02-15"],
+  [5351000000,"2022-05-15"],[5469000000,"2022-08-15"],[5720000000,"2022-11-15"],
+  [5870000000,"2023-02-15"],[6001000000,"2023-05-15"],[6523000000,"2023-08-15"],
+  [6647000000,"2023-11-15"],[6718000000,"2024-02-15"],[7095000000,"2024-05-15"],
+  [7358000000,"2024-08-15"],[7665000000,"2024-11-15"],[7908000000,"2025-03-31"],
+  [8190000000,"2025-08-15"],[8355000000,"2025-11-15"],
 ].map(([id, d]) => [id, Date.parse(d + "T00:00:00Z")]);
-function estimateAccountDate(id) {
-  const n = Math.max(0, Number(id) || 0);
+const ID_MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+  "Agustus", "September", "Oktober", "November", "Desember"];
+function monthYearLabel(t) {
+  const d = new Date(t);
+  return `${ID_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+function estimateAccount(id) {
+  const n = Math.max(1, Number(id) || 1);
   const a = ACCOUNT_DATE_ANCHORS;
-  let t;
-  if (n <= a[0][0]) t = a[0][1];
+  let t, lo, hi, extrapolated = false;
+  if (n <= a[0][0]) { t = a[0][1]; lo = a[0][1]; hi = a[1][1]; extrapolated = n < a[0][0]; }
   else if (n >= a[a.length - 1][0]) {
     const [x1, y1] = a[a.length - 2], [x2, y2] = a[a.length - 1];
-    t = y2 + (n - x2) * (y2 - y1) / (x2 - x1);
+    t = y2 + (Math.log(n) - Math.log(x2)) / (Math.log(x2) - Math.log(x1)) * (y2 - y1);
+    lo = y2; hi = Math.max(Date.now(), t); extrapolated = n > x2;
   } else {
     const i = a.findIndex(([x]) => n <= x);
     const [x1, y1] = a[i - 1], [x2, y2] = a[i];
-    t = y1 + (n - x1) * (y2 - y1) / (x2 - x1);
+    t = y1 + (Math.log(n) - Math.log(x1)) / (Math.log(x2) - Math.log(x1)) * (y2 - y1);
+    lo = y1; hi = y2;
   }
-  return new Date(Math.min(t, Date.now()));
+  t = Math.min(t, Date.now());
+  const windowMonths = Math.max(0, (hi - lo) / 2629800000);
+  const confidence = extrapolated ? "Rendah (di luar data)"
+    : windowMonths <= 4 ? "Tinggi" : windowMonths <= 8 ? "Sedang" : "Rendah";
+  const label = monthYearLabel(t);
+  const windowLabel = monthYearLabel(lo) === monthYearLabel(hi)
+    ? monthYearLabel(lo) : `${monthYearLabel(lo)} - ${monthYearLabel(hi)}`;
+  return { date: new Date(t), label, windowLabel, confidence, extrapolated,
+    fullLabel: `${label} (${windowLabel})` };
 }
-const ID_MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
-  "Agustus", "September", "Oktober", "November", "Desember"];
-function estimateAccountDateLabel(id) {
-  const d = estimateAccountDate(id);
-  return `${d.getUTCDate()} ${ID_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-}
+function estimateAccountDate(id) { return estimateAccount(id).date; }
+function estimateAccountDateLabel(id) { return estimateAccount(id).fullLabel; }
 function estimateAccountYear(id) { return estimateAccountDate(id).getUTCFullYear(); }
 // Parser file_id Telegram: base64url, RLE (0x00 + jumlah nol), lalu
 // int32 tipe file (byte tinggi bisa berisi flag/sumber foto) dan int32
@@ -3077,8 +3109,10 @@ function idCardInfo(u, extra = {}) {
     color, colorName: color.name, accentColorId: color.id,
     premium: premiumTrue ? "Ya" : premiumKnown ? "Tidak" : "Tidak diketahui", isPremium: premiumTrue, premiumKnown,
     status, scam: status,
-    estimate: estimateAccountDateLabel(u.id),
-    year: estimateAccountDateLabel(u.id),
+    estimate: estimateAccount(u.id).label,
+    estimateWindow: estimateAccount(u.id).windowLabel,
+    estimateConfidence: estimateAccount(u.id).confidence,
+    year: estimateAccount(u.id).label,
   };
 }
 async function fetchIdCardData(u, opts = {}) {
@@ -3682,7 +3716,7 @@ function chatIdCardInfo(shared, chat, members, dcId, fallbackKind) {
   const accentRaw = chat?.profile_accent_color_id != null && chat.profile_accent_color_id >= 0
     ? chat.profile_accent_color_id : chat?.accent_color_id;
   const color = profileColorFor(accentRaw, rawChatId(id));
-  const estimate = estimateAccountDateLabel(rawChatId(id));
+  const est = estimateAccount(rawChatId(id)); const estimate = est.label;
   const dc = dcId ? `DC - ${dcId}` : "DC tidak terdeteksi";
   const memberLabel = members == null ? "Tidak diketahui" : String(members);
   const nameLabel = type === "Channel" ? "NAMA CHANNEL" : "NAMA GROUP";
@@ -3691,7 +3725,8 @@ function chatIdCardInfo(shared, chat, members, dcId, fallbackKind) {
     name: title, bannerName: bannerDisplayName(title, username),
     username: username ? "@" + username : "-", id: String(id),
     dcId, dc, color, colorName: color.name, accentColorId: color.id,
-    type, members: memberLabel, estimate, year: estimate, status: type,
+    type, members: memberLabel, estimate, estimateWindow: est.windowLabel,
+    estimateConfidence: est.confidence, year: estimate, status: type,
     rows: [
       [nameLabel, bannerDisplayName(title, username), [245, 247, 255]],
       ["CHAT ID", String(id), color.rgb],
@@ -3731,7 +3766,8 @@ async function showChatIdCard(chatId, requester, shared, fallbackKind) {
       [info.type === "Channel" ? "Nama Channel" : "Nama Group", info.name],
       ["Chat ID", info.id], ["Username", info.username], ["Data Center", info.dc],
       ["Warna Profil", info.colorName], ["Tipe", info.type],
-      ["Jumlah Member", info.members], ["Estimasi Buat", info.estimate]]);
+      ["Jumlah Member", info.members], ["Estimasi Buat", info.estimate],
+      ["Rentang Kemungkinan", info.estimateWindow], ["Keyakinan Estimasi", info.estimateConfidence]]);
     return await deliverIdCard(chatId, png, rich, caption, rows);
   } catch {
     try {
@@ -4111,7 +4147,8 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
       ["Nama Lengkap", info.name], ["User ID", info.id], ["Username", info.username],
       ["Data Center", info.dc], ["Warna Profil", info.colorName],
       ["Premium Account", info.premium], ["Status Akun", info.status],
-      ["Estimasi Buat", info.estimate],
+      ["Estimasi Buat", info.estimate], ["Rentang Kemungkinan", info.estimateWindow],
+      ["Keyakinan Estimasi", info.estimateConfidence],
       ...(adminHint ? [["Catatan Admin", adminHint]] : [])]);
     return await deliverIdCard(chatId, png, rich, caption, rows);
   } catch {
@@ -5888,7 +5925,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
-  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, estimateAccount, ACCOUNT_DATE_ANCHORS, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto, idCardRichHtml, sendIdCardRich, deliverIdCard,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,

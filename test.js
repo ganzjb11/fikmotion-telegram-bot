@@ -532,7 +532,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.25.4-panel-start-index");
+    assert.strictEqual(bot.BOT_VERSION, "1.26.0-estimasi-akurat");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2187,7 +2187,21 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.dcFromFileId(""), null);
     assert.strictEqual(bot.estimateAccountYear(5000000), 2013);
     assert.ok(bot.estimateAccountYear(8000000000) >= 2025);
-    assert.strictEqual(bot.estimateAccountDateLabel(8647070655), "24 Agustus 2025", "estimasi ID referensi");
+    assert.ok(bot.estimateAccount(8647070655).extrapolated, "ID di atas data = ekstrapolasi jujur");
+    assert.strictEqual(bot.ACCOUNT_DATE_ANCHORS.length, 59, "dataset 59 titik");
+    for (let i = 1; i < bot.ACCOUNT_DATE_ANCHORS.length; i++)
+      assert.ok(bot.ACCOUNT_DATE_ANCHORS[i][0] > bot.ACCOUNT_DATE_ANCHORS[i-1][0] &&
+        bot.ACCOUNT_DATE_ANCHORS[i][1] >= bot.ACCOUNT_DATE_ANCHORS[i-1][1], "anchor monoton");
+    let prev = 0;
+    for (const id of [1000000, 50000000, 400000000, 1000000000, 5000000000, 7996522732, 8647070655, 12000000000]) {
+      const e = bot.estimateAccount(id);
+      assert.ok(e.date.getTime() >= prev, "estimasi monoton naik"); prev = e.date.getTime();
+      assert.ok(e.windowLabel && e.confidence, "rentang + keyakinan ada");
+      assert.ok(!/^\d+ /.test(e.label), "label bulan-tahun, bukan tanggal palsu");
+    }
+    const fengsu = bot.estimateAccount(7996522732);
+    assert.strictEqual(fengsu.label, "Mei 2025", "Fengsu estimasi Mei 2025");
+    assert.strictEqual(fengsu.windowLabel, "Maret 2025 - Agustus 2025", "Fengsu rentang");
     assert.strictEqual(bot.profileColorFor(6, 1).name, "Pink");
     assert.strictEqual(bot.profileColorFor(0, 1).name, "Merah");
     assert.strictEqual(bot.profileColorFor(null, 8647070655).name, "Pink", "warna default ID mod 7");
@@ -2200,11 +2214,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(info.dc, "DC - 5");
     assert.strictEqual(info.colorName, "Pink");
     assert.strictEqual(info.status, "User Normal");
-    assert.ok(/\d+ \w+ \d{4}/.test(info.estimate), "estimasi tanggal penuh");
+    assert.ok(/^[A-Za-z]+ \d{4}$/.test(info.estimate), "estimasi bulan-tahun");
     const refInfo = bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk", isPremium: false },
       { fileId: makeFileId(5), chat: { accent_color_id: 6 } });
     assert.strictEqual(refInfo.dc, "DC - 5");
-    assert.strictEqual(refInfo.estimate, "24 Agustus 2025");
+    assert.ok(/^[A-Za-z]+ \d{4}$/.test(refInfo.estimate) && refInfo.estimateWindow && refInfo.estimateConfidence);
     assert.strictEqual(refInfo.premium, "Tidak diketahui",
       "isPremium:false default tanpa premiumKnown bukan bukti bukan Premium");
     assert.strictEqual(bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk", isPremium: false },
@@ -2414,7 +2428,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(sentForms.length, 1, "banner target dikirim");
     const targetCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(targetCaption.includes("8647070655") && targetCaption.includes("DC - 5") &&
-      targetCaption.includes("24 Agustus 2025"), "rich target ID/DC/estimasi");
+      targetCaption.includes("Estimasi Buat:"), "rich target ID/DC/estimasi");
     const targetBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
     assert.ok(!targetBtns.some((b) => /transfer/i.test(b.text)), "kartu ID user lain tanpa Transfer Limit");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "8647070655"), "copy ID target");
