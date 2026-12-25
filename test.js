@@ -990,6 +990,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "log channel ada button Generate Sekarang ke bot");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(calls[0][1].rich_message.html), "log bersih");
     // User baru: TIDAK masuk log channel, tapi admin tetap dapat notif rich.
+    delete bot.db.users["777002"]; // isolasi dari data test run sebelumnya
     calls.length = 0;
     await bot.handleText({ from: { id: 777002, first_name: "Join Uji", username: "joinuji" },
       chat: { id: 777002 }, text: "/menu" });
