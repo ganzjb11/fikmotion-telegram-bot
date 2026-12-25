@@ -2025,15 +2025,23 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(calls.some(([m]) => m === "getChat"), "cek ID ambil getChat untuk warna profil");
     assert.ok(calls.some(([m, b]) => m === "getFile" && bot.dcFromFileId(b.file_id) === 5), "foto profil DC5 diunduh untuk banner");
     assert.strictEqual(sentForms.length, 1, "banner PNG dikirim multipart");
-    assert.ok(sentForms[0][0].endsWith("/sendPhoto"));
-    const sentPng = Buffer.from(await sentForms[0][1].get("photo").arrayBuffer());
+    assert.ok(sentForms[0][0].endsWith("/sendRichMessage"), "kartu ID dikirim Rich Message, bukan sendPhoto caption");
+    const sentPng = Buffer.from(await sentForms[0][1].get("card").arrayBuffer());
     assert.strictEqual(sentPng[0], 0x89, "yang dikirim PNG generate, bukan foto profil mentah");
     const sentImg = bot.decodePngImage(sentPng);
     assert.strictEqual(sentImg.width, 1280); assert.strictEqual(sentImg.height, 720);
-    assert.ok(String(sentForms[0][1].get("caption")).includes("880201"), "caption tetap ada ID ketuk-salin");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("DC - 5"), "caption show DC - 5");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("Estimasi Buat"), "caption show estimasi buat");
-    assert.ok(!String(sentForms[0][1].get("caption")).includes("TOKEN_UJI"), "caption tanpa token");
+    assert.strictEqual(sentForms[0][1].get("caption"), null, "kartu rich tanpa caption plain");
+    const richPayload = JSON.parse(String(sentForms[0][1].get("rich_message")));
+    assert.ok(richPayload.html.includes('src="tg://photo?id=card"'), "blok foto rich tg://photo?id=card");
+    assert.deepStrictEqual(richPayload.media,
+      [{ id: "card", media: { type: "photo", media: "attach://card" } }],
+      "media binding InputMediaPhoto attach://card");
+    assert.ok(richPayload.html.includes("<table") && richPayload.html.includes("880201") &&
+      richPayload.html.includes("DC - 5") && richPayload.html.includes("Estimasi Buat") &&
+      richPayload.html.includes("<footer>"), "tabel rich ID/DC/estimasi/footer");
+    assert.ok(!JSON.stringify(richPayload).includes("TOKEN_UJI"), "rich kartu tanpa token");
+    const richBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
+    assert.ok(richBtns.some((b) => b.copy_text?.text === "880201"), "tombol Salin ID tetap jalan di kartu rich");
     // Tanpa foto profil: banner tetap digenerate dengan inisial.
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
@@ -2044,7 +2052,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     sentForms.length = 0;
     await bot.showId(880202, null, mk(880202));
     assert.strictEqual(sentForms.length, 1, "tanpa foto profil banner tetap generate");
-    const noPhotoPng = Buffer.from(await sentForms[0][1].get("photo").arrayBuffer());
+    const noPhotoPng = Buffer.from(await sentForms[0][1].get("card").arrayBuffer());
     assert.strictEqual(bot.decodePngImage(noPhotoPng).width, 1280);
     // Cek ID user lain via username: DC/warna/estimasi/status target.
     assert.deepStrictEqual(bot.parseIdLookupInput("@archivefikk"), { kind: "username", username: "archivefikk" });
@@ -2101,9 +2109,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(calls.some(([m, b]) => m === "getChat" && b.chat_id === "@archivefikk"), "cek user lain resolve username via getChat");
     assert.ok(calls.some(([m, b]) => m === "getUserProfilePhotos" && b.user_id === 8647070655), "foto profil target diambil");
     assert.strictEqual(sentForms.length, 1, "banner target dikirim");
-    const targetCaption = String(sentForms[0][1].get("caption"));
+    const targetCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(targetCaption.includes("8647070655") && targetCaption.includes("DC - 5") &&
-      targetCaption.includes("24 Agustus 2025"), "caption target ID/DC/estimasi");
+      targetCaption.includes("24 Agustus 2025"), "rich target ID/DC/estimasi");
     const targetBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
     assert.ok(!targetBtns.some((b) => /transfer/i.test(b.text)), "kartu ID user lain tanpa Transfer Limit");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "8647070655"), "copy ID target");
@@ -2144,7 +2152,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     sentForms.length = 0;
     await bot.showIdOther(880201, null, prem, "@Setojossjis");
     assert.strictEqual(sentForms.length, 1, "banner bot sendiri terkirim");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("880301"), "caption ID bot sendiri");
+    assert.ok(String(sentForms[0][1].get("rich_message")).includes("880301"), "rich ID bot sendiri");
     bot._setBotIdentityForTest(null); bot.setBotUsername("fikmotionbot");
     // Username user terdaftar di db: resolve dari db sebelum getChat @.
     mk(880302, { name: "Dikenal Uji", username: "dikenaluji", isPremium: true });
@@ -2165,7 +2173,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       chat: { id: 880201 }, text: "halo dari target",
       forward_origin: { type: "user", sender_user: { id: 880304, first_name: "Forward", username: "forwarduji" } } });
     assert.strictEqual(sentForms.length, 1, "forward pesan menghasilkan banner target");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("880304"), "caption ID target forward");
+    assert.ok(String(sentForms[0][1].get("rich_message")).includes("880304"), "rich ID target forward");
     assert.strictEqual(bot.findKnownUserByUsername("forwarduji").id, 880304, "target forward masuk cache");
     // Share kontak target saat prompt.
     await bot.showIdOtherPrompt(880201, null, prem);
@@ -2173,7 +2181,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
       chat: { id: 880201 }, contact: { user_id: 880305, first_name: "Kontak", phone_number: "+620000" } });
     assert.strictEqual(sentForms.length, 1, "share kontak menghasilkan banner target");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("880305"), "caption ID target kontak");
+    assert.ok(String(sentForms[0][1].get("rich_message")).includes("880305"), "rich ID target kontak");
     // Forward tersembunyi: dijelaskan, tanpa banner.
     await bot.showIdOtherPrompt(880201, null, prem);
     sentForms.length = 0; calls.length = 0;
@@ -2241,7 +2249,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
         { user_id: 880401, first_name: "Pilihan", last_name: "User", username: "pilihanuser",
           photo: [{ file_id: makeFileId(5), width: 640 }] }] } });
     assert.strictEqual(sentForms.length, 1, "users_shared user menghasilkan banner");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("880401"), "caption ID user pilihan");
+    assert.ok(String(sentForms[0][1].get("rich_message")).includes("880401"), "rich ID user pilihan");
     assert.ok(calls.some(([m, b]) => m === "sendMessage" && b.reply_markup?.remove_keyboard === true),
       "reply keyboard ditutup setelah memilih user");
     assert.strictEqual(bot.findKnownUserByUsername("pilihanuser").id, 880401, "user pilihan masuk cache");
@@ -2253,7 +2261,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
         { user_id: 880402, first_name: "Bot", last_name: "Pilihan", username: "botpilihan",
           photo: [{ file_id: makeFileId(5), width: 640 }] }] } });
     assert.strictEqual(sentForms.length, 1, "users_shared bot menghasilkan banner");
-    assert.ok(String(sentForms[0][1].get("caption")).includes("880402"), "caption ID bot pilihan");
+    assert.ok(String(sentForms[0][1].get("rich_message")).includes("880402"), "rich ID bot pilihan");
     // chat_shared: group jadi kartu group dengan member/DC/tipe.
     sentForms.length = 0; calls.length = 0;
     await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
@@ -2261,9 +2269,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       chat_shared: { request_id: bot.ID_PICKER_REQUESTS.group, chat_id: -1001234567890,
         title: "Group Uji", username: "groupuji", photo: [{ file_id: makeFileId(5), width: 640 }] } });
     assert.strictEqual(sentForms.length, 1, "chat_shared group menghasilkan banner");
-    const groupCaption = String(sentForms[0][1].get("caption"));
+    const groupCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(groupCaption.includes("-1001234567890") && groupCaption.includes("DC - 5") &&
-      groupCaption.includes("Supergroup") && groupCaption.includes("1234"), "caption group ID/DC/tipe/member");
+      groupCaption.includes("Supergroup") && groupCaption.includes("1234"), "rich group ID/DC/tipe/member");
     const groupBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
     assert.ok(groupBtns.some((b) => b.copy_text?.text === "-1001234567890"), "copy chat ID group");
     assert.ok(groupBtns.some((b) => b.text.includes("Pilih") && b.callback_data === "idpicker"), "kartu group ada Pilih Chat");
@@ -2281,9 +2289,25 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       chat_shared: { request_id: bot.ID_PICKER_REQUESTS.channel, chat_id: -1009876543210,
         title: "Channel Uji Picker", username: "channelpicker", photo: [{ file_id: makeFileId(4), width: 640 }] } });
     assert.strictEqual(sentForms.length, 1, "chat_shared channel menghasilkan banner");
-    const channelCaption = String(sentForms[0][1].get("caption"));
+    const channelCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(channelCaption.includes("-1009876543210") && channelCaption.includes("DC - 4") &&
-      channelCaption.includes("Channel") && channelCaption.includes("5678"), "caption channel ID/DC/tipe/member");
+      channelCaption.includes("Channel") && channelCaption.includes("5678"), "rich channel ID/DC/tipe/member");
+    // Fallback: rich media ditolak Telegram -> sendPhoto + caption.
+    {
+      const okFetch = global.fetch;
+      global.fetch = async (url, opts = {}) => {
+        if (String(url).endsWith("/sendRichMessage"))
+          return { ok: false, status: 400, json: async () => ({ ok: false, description: "rich media ditolak uji" }) };
+        return okFetch(url, opts);
+      };
+      sentForms.length = 0;
+      await bot.deliverIdCard(880201, bannerPng,
+        bot.idCardRichHtml(info, [["User ID", info.id]]), "<b>TELEGRAM CARD ID</b>", [[bot.copyBtn("Salin ID", info.id)]]);
+      assert.strictEqual(sentForms.length, 1, "fallback sendPhoto terkirim");
+      assert.ok(sentForms[0][0].endsWith("/sendPhoto"), "fallback hanya bila rich media gagal");
+      assert.ok(String(sentForms[0][1].get("caption")).includes("TELEGRAM CARD ID"));
+      global.fetch = okFetch;
+    }
     // Batal menutup reply keyboard dan balik menu Cek ID.
     await bot.showIdPicker(880201, null, prem);
     calls.length = 0;

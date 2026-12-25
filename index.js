@@ -707,7 +707,8 @@ const richDetails = (title, bodyHtml, open = false) =>
 const richCode = (t) => `<pre><code>${esc(t)}</code></pre>`;
 const richFooter = (t) => `<footer>${esc(t)}</footer>`;
 const richDoc = (...parts) => parts.filter(Boolean).join("");
-const richMessage = (html) => ({ html, skip_entity_detection: true });
+const richMessage = (html, media) => ({ html, skip_entity_detection: true,
+  ...(Array.isArray(media) && media.length ? { media } : {}) });
 // Konverter teks HTML lama -> Rich Message penuh (v1.24.0): semua layar
 // yang dulu sendMessage/editMessageText plain sekarang rich-first.
 // Baris "Kunci: nilai" jadi tabel, daftar jadi list, sisanya quote/paragraf.
@@ -3260,6 +3261,38 @@ async function sendIdBannerPhoto(chatId, png, caption, rows) {
   if (!j.ok) throw new Error("sendPhoto: " + (j.description || r.status));
   return j.result;
 }
+// Kartu ID sebagai Rich Message beneran (v1.24.1): banner PNG nempel
+// sebagai blok foto di dalam rich message lewat media binding
+// tg://photo?id=card + InputMediaPhoto attach://card (multipart),
+// diikuti judul, quote, tabel data, dan footer WIB. Caption foto
+// plain hanya fallback bila rich media ditolak Telegram.
+function idCardRichHtml(info, pairs) {
+  return `<img src="tg://photo?id=card" alt="${esc(info.title || "TELEGRAM CARD ID")}">` +
+    richDoc(richTitle(info.title || "TELEGRAM CARD ID"),
+      richQuote("Kartu ID Telegram. Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
+      richKv(pairs),
+      richFooter(nowWIB(Date.now())));
+}
+async function sendIdCardRich(chatId, png, richHtml, rows) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("rich_message", JSON.stringify(richMessage(cleanDisplay(richHtml),
+    [{ id: "card", media: { type: "photo", media: "attach://card" } }])));
+  form.append("reply_markup", JSON.stringify(kb(rows)));
+  form.append("card", new Blob([png], { type: "image/png" }), "kartu-id-fikmotion.png");
+  const r = await fetch(`https://api.telegram.org/bot${cfg.token}/sendRichMessage`,
+    { method: "POST", body: form });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error("sendRichMessage: " + (j.description || r.status));
+  return j.result;
+}
+async function deliverIdCard(chatId, png, richHtml, caption, rows) {
+  try { return await sendIdCardRich(chatId, png, richHtml, rows); }
+  catch (e) {
+    console.error("[cek-id] rich media gagal, fallback sendPhoto:", String(e?.message || e).slice(0, 160));
+    return sendIdBannerPhoto(chatId, png, caption, rows);
+  }
+}
 // Menu Cek ID (v1.22.4): kartu ID sendiri atau user lain.
 // Transfer Limit hanya ada di menu Fitur, tidak lagi di kartu ID.
 // Catatan resolve username: jalur bot biasa hanya bisa getChat
@@ -3399,7 +3432,12 @@ async function showChatIdCard(chatId, requester, shared, fallbackKind) {
     const pixels = await fetchProfilePhotoPixels(target, chatFileIds[0]).catch(() => null);
     const banner = drawIdBanner(info, pixels);
     const png = encodePngImage(banner.width, banner.height, banner.data);
-    return await sendIdBannerPhoto(chatId, png, caption, rows);
+    const rich = idCardRichHtml(info, [
+      [info.type === "Channel" ? "Nama Channel" : "Nama Group", info.name],
+      ["Chat ID", info.id], ["Username", info.username], ["Data Center", info.dc],
+      ["Warna Profil", info.colorName], ["Tipe", info.type],
+      ["Jumlah Member", info.members], ["Estimasi Buat", info.estimate]]);
+    return await deliverIdCard(chatId, png, rich, caption, rows);
   } catch {
     try {
       const photo = chatFileIds[0] || DASHBOARD_BANNER_URL;
@@ -3673,8 +3711,12 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
     const banner = drawIdBanner(info, pixels);
     const png = encodePngImage(banner.width, banner.height, banner.data);
     if (msgId) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
-    return await sendIdBannerPhoto(chatId, png,
-      `<b>TELEGRAM CARD ID</b>\nUser ID: <code>${info.id}</code>\nData Center: <b>${esc(info.dc)}</b> | Estimasi Buat: <b>${esc(info.estimate)}</b>\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`, rows);
+    const rich = idCardRichHtml(info, [
+      ["Nama Lengkap", info.name], ["User ID", info.id], ["Username", info.username],
+      ["Data Center", info.dc], ["Warna Profil", info.colorName],
+      ["Premium Account", info.premium], ["Status Akun", info.status],
+      ["Estimasi Buat", info.estimate]]);
+    return await deliverIdCard(chatId, png, rich, caption, rows);
   } catch {
     try {
       const photo = data.fileId || (await fetchProfilePhotoFileId(u)) || DASHBOARD_BANNER_URL;
@@ -5374,7 +5416,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
   setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
-  decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,
+  decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto, idCardRichHtml, sendIdCardRich, deliverIdCard,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
   maintenanceStatusLabel, parseMaintenanceScheduleInput, checkMaintenanceTransition,
