@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.22.2-idcard-dc-estimasi");
+    assert.strictEqual(bot.BOT_VERSION, "1.22.3-cek-id-user-lain");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -953,9 +953,19 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await click("features");
     let html = JSON.stringify(calls);
     for (const label of ["Fitur FIKMOTION", "Cek Status Premium", "Profil & Limit", "Riwayat",
-      "Inbox", "Status Server", "Cek ID Saya", "Transfer Limit", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
+      "Inbox", "Status Server", "Cek ID", "Transfer Limit", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
       assert.ok(html.includes(label), `submenu Fitur wajib ada ${label}`);
     assert.ok(calls.some(([m, b]) => m === "editMessageText" && b.rich_message), "submenu Fitur rich satu pesan");
+    const featBtns = bot.featureMenuRows(bot.db.users["777001"]).flat();
+    assert.ok(featBtns.some((b) => b.text === "Transfer Limit" && b.callback_data === "transfer"), "Transfer Limit ada di menu Fitur");
+    assert.ok(featBtns.some((b) => b.text === "Cek ID" && b.callback_data === "idmenu"), "Cek ID ada di menu Fitur");
+    // Menu Cek ID: pilihan Saya / User Lain.
+    calls.length = 0;
+    await click("idmenu");
+    const idMenuBtns = calls.filter(([m]) => m === "editMessageText").at(-1)[1].reply_markup.inline_keyboard.flat();
+    assert.ok(idMenuBtns.some((b) => b.text === "Cek ID Saya" && b.callback_data === "myid"), "menu Cek ID ada Cek ID Saya");
+    assert.ok(idMenuBtns.some((b) => b.text === "Cek ID User Lain" && b.callback_data === "idother"), "menu Cek ID ada Cek ID User Lain");
+    assert.ok(!idMenuBtns.some((b) => /transfer/i.test(b.text)), "menu Cek ID tanpa Transfer Limit");
     // Cek ID kartu: caption ID/DC/warna/estimasi/Premium/status + copy buttons.
     calls.length = 0;
     await click("myid");
@@ -968,11 +978,13 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const idBtns = calls.filter(([m]) => m === "sendPhoto").at(-1)[1].reply_markup.inline_keyboard.flat();
     assert.ok(idBtns.some((b) => b.copy_text?.text === "777001"), "button copy ID");
     assert.ok(idBtns.some((b) => b.copy_text?.text === "@baruuji"), "button copy username");
-    // /id juga rich + copy.
+    assert.ok(!idBtns.some((b) => /transfer/i.test(b.text)), "kartu ID tanpa tombol Transfer Limit");
+    assert.ok(idBtns.some((b) => b.text === "Cek ID User Lain" && b.callback_data === "idother"), "kartu ID ada Cek ID User Lain");
+    // /id membuka menu Cek ID (Saya / User Lain).
     calls.length = 0;
     await bot.handleText({ from, chat: { id: from.id }, text: "/id" });
-    assert.ok(calls.some(([m]) => m === "sendPhoto"), "/id banner foto");
-    assert.ok(JSON.stringify(calls).includes("copy_text"), "/id ada button copy");
+    assert.ok(JSON.stringify(calls).includes("Cek ID User Lain"), "/id menu ada Cek ID User Lain");
+    assert.ok(JSON.stringify(calls).includes("Cek ID Saya"), "/id menu ada Cek ID Saya");
 
     // Log channel: rich wajib ke LOG_CHANNEL_ID, mention klik, tanpa istilah upstream.
     bot.cfg.logChannelId = "-100999888";
@@ -2033,6 +2045,49 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(sentForms.length, 1, "tanpa foto profil banner tetap generate");
     const noPhotoPng = Buffer.from(await sentForms[0][1].get("photo").arrayBuffer());
     assert.strictEqual(bot.decodePngImage(noPhotoPng).width, 1280);
+    // Cek ID user lain via username: DC/warna/estimasi/status target.
+    assert.deepStrictEqual(bot.parseIdLookupInput("@archivefikk"), { kind: "username", username: "archivefikk" });
+    assert.deepStrictEqual(bot.parseIdLookupInput("t.me/archivefikk"), { kind: "username", username: "archivefikk" });
+    assert.deepStrictEqual(bot.parseIdLookupInput("8647070655"), { kind: "id", id: 8647070655 });
+    assert.strictEqual(bot.parseIdLookupInput("bukan username!"), null);
+    assert.strictEqual(bot.parseIdLookupInput("@ab"), null);
+    assert.strictEqual(bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk" },
+      { premiumKnown: false }).premium, "Tidak diketahui", "premium user lain tidak diketahui, bukan Tidak");
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getChat" && body.chat_id === "@archivefikk")
+        return { id: 8647070655, type: "private", first_name: "UjangKejam", username: "archivefikk",
+          accent_color_id: 6, photo: { big_file_id: makeFileId(5), small_file_id: makeFileId(5) } };
+      if (method === "getChat" && body.chat_id === "@channeluji")
+        return { id: -1001234567890, type: "channel", title: "Channel Uji", username: "channeluji" };
+      if (method === "getChat") throw new Error("chat not found");
+      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: makeFileId(5), width: 640 }]] };
+      if (method === "getFile") return { file_path: "photos/target.jpg", file_size: jpegFixture.length };
+      return { message_id: 904 };
+    });
+    calls.length = 0; sentForms.length = 0;
+    await bot.showIdOther(880201, null, prem, "@archivefikk");
+    assert.ok(calls.some(([m, b]) => m === "getChat" && b.chat_id === "@archivefikk"), "cek user lain resolve username via getChat");
+    assert.ok(calls.some(([m, b]) => m === "getUserProfilePhotos" && b.user_id === 8647070655), "foto profil target diambil");
+    assert.strictEqual(sentForms.length, 1, "banner target dikirim");
+    const targetCaption = String(sentForms[0][1].get("caption"));
+    assert.ok(targetCaption.includes("8647070655") && targetCaption.includes("DC - 5") &&
+      targetCaption.includes("24 Agustus 2025"), "caption target ID/DC/estimasi");
+    const targetBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
+    assert.ok(!targetBtns.some((b) => /transfer/i.test(b.text)), "kartu ID user lain tanpa Transfer Limit");
+    assert.ok(targetBtns.some((b) => b.copy_text?.text === "8647070655"), "copy ID target");
+    assert.ok(targetBtns.some((b) => b.copy_text?.text === "@archivefikk"), "copy username target");
+    // Username tidak ditemukan + channel ditolak jelas, tanpa banner.
+    sentForms.length = 0; calls.length = 0;
+    await bot.showIdOther(880201, null, prem, "@tidakadauserini");
+    assert.ok(JSON.stringify(calls).includes("tidak ditemukan"), "username tidak ditemukan pesan jelas");
+    assert.strictEqual(sentForms.length, 0, "tidak ditemukan tanpa banner");
+    calls.length = 0;
+    await bot.showIdOther(880201, null, prem, "@channeluji");
+    assert.ok(JSON.stringify(calls).includes("channel atau grup"), "channel ditolak jelas");
+    calls.length = 0;
+    await bot.showIdOther(880201, null, prem, "bukan username!");
+    assert.ok(JSON.stringify(calls).includes("Format tidak valid"), "format invalid pesan jelas");
     global.fetch = realFetch3; bot.cfg.token = "";
     bot._setTgForTest(null);
     for (const id of [880001, 880002, 880101, 880102, 880103, 880104, 880105, 880106, 880107, 880201, 880202])

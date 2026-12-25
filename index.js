@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.22.2-idcard-dc-estimasi";
+const BOT_VERSION = "1.22.3-cek-id-user-lain";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -2426,7 +2426,7 @@ function featureMenuRows(u) {
   return [
     [btn("Cek Status Premium", "check"), btn("Profil & Limit", "profile")],
     [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
-    [btn("Status Server", "status"), btn("Cek ID Saya", "myid")],
+    [btn("Status Server", "status"), btn("Cek ID", "idmenu")],
     [btn("Transfer Limit", "transfer", "success")],
     [btn("Referral", "referral", "success"), btn("Leaderboard", "lb:ref:0")],
     [btn("Klaim Bonus Harian", "daily", "success"), btn("Kode Redeem", "redeem", "success")],
@@ -2445,7 +2445,7 @@ async function showFeatures(chatId, msgId, u) {
       ["Riwayat", "Akun tersimpan + export"],
       ["Inbox", "Baca inbox akun terakhir langsung di bot"],
       ["Status Server", "Server normal + up time"],
-      ["Cek ID Saya", "Kartu ID: foto, DC, warna profil, estimasi buat, Premium, status akun"],
+      ["Cek ID", "Kartu ID saya atau user lain via username: foto, DC, warna profil, estimasi buat"],
       ["Transfer Limit", "Kirim limit ke user lain, bebas tanpa batas"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
       ["Leaderboard", "Peringkat referral, generate, magic link, poin"],
@@ -2558,29 +2558,31 @@ function accountStatusLabel(...sources) {
 }
 function idCardInfo(u, extra = {}) {
   const chat = extra.chat || {};
-  const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ") || u.name || "-";
+  const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.title || u.name || "-";
   const username = chat.username || u.username || "";
   const dcId = extra.dcId || dcFromFileId(extra.fileId) || null;
   const accentRaw = chat.profile_accent_color_id != null && chat.profile_accent_color_id >= 0
     ? chat.profile_accent_color_id : chat.accent_color_id;
   const color = profileColorFor(accentRaw, u.id);
   const status = accountStatusLabel(chat, extra.user, u);
-  const premium = !!(u.isPremium || chat.is_premium || extra.user?.is_premium);
+  const premiumTrue = !!(u.isPremium || chat.is_premium || extra.user?.is_premium);
+  const premiumKnown = premiumTrue || extra.premiumKnown !== false;
   return {
     name, username: username ? "@" + username : "-", id: String(u.id),
     dcId, dc: dcId ? `DC - ${dcId}` : "DC tidak terdeteksi",
     color, colorName: color.name, accentColorId: color.id,
-    premium: premium ? "Ya" : "Tidak", isPremium: premium,
+    premium: premiumTrue ? "Ya" : premiumKnown ? "Tidak" : "Tidak diketahui", isPremium: premiumTrue, premiumKnown,
     status, scam: status,
     estimate: estimateAccountDateLabel(u.id),
     year: estimateAccountDateLabel(u.id),
   };
 }
-async function fetchIdCardData(u) {
-  const [chat, photos] = await Promise.all([
-    tg("getChat", { chat_id: u.id }).catch(() => null),
+async function fetchIdCardData(u, opts = {}) {
+  const [chatById, photos] = await Promise.all([
+    opts.chat ? Promise.resolve(opts.chat) : tg("getChat", { chat_id: u.id }).catch(() => null),
     tg("getUserProfilePhotos", { user_id: u.id, limit: 1 }).catch(() => null),
   ]);
+  const chat = chatById || opts.chat || null;
   const sizes = Array.isArray(photos?.photos?.[0]) ? photos.photos[0] : [];
   const profileFileIds = sizes.map((x) => x.file_id).filter(Boolean);
   const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id].filter(Boolean);
@@ -2588,7 +2590,7 @@ async function fetchIdCardData(u) {
   const dcId = allFileIds.map(dcFromFileId).find(Boolean) || null;
   const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
   const fileId = picked?.file_id || chatFileIds[0] || null;
-  return { chat, photos, fileId, fileIds: allFileIds, dcId, info: idCardInfo(u, { chat, dcId, fileId }) };
+  return { chat, photos, fileId, fileIds: allFileIds, dcId, info: idCardInfo(u, { chat, dcId, fileId, premiumKnown: opts.premiumKnown }) };
 }
 async function fetchProfilePhotoFileId(u) {
   try {
@@ -3031,13 +3033,102 @@ async function sendIdBannerPhoto(chatId, png, caption, rows) {
   if (!j.ok) throw new Error("sendPhoto: " + (j.description || r.status));
   return j.result;
 }
+// Menu Cek ID (v1.22.3): kartu ID sendiri atau user lain via username.
+// Transfer Limit hanya ada di menu Fitur, tidak lagi di kartu ID.
+async function showIdMenu(chatId, msgId, u) {
+  const rows = [
+    [btn("Cek ID Saya", "myid", "success"), btn("Cek ID User Lain", "idother")],
+    backRow("features"),
+  ];
+  const rich = richDoc(richTitle("Cek ID Telegram"),
+    richQuote("Lihat kartu ID kamu, atau cek kartu ID pengguna Telegram lain dari username-nya."),
+    richKv([["Cek ID Saya", "Kartu ID akun kamu"],
+      ["Cek ID User Lain", "Kirim @username atau ID Telegram pengguna lain"]]),
+    richP("Kartu berisi foto profil, nama, ID, username, data center, warna profil, Premium, status akun, dan estimasi tanggal buat."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Cek ID Telegram</b>\n<blockquote>Lihat kartu ID kamu, atau cek pengguna lain dari username-nya.</blockquote>\nPilih di bawah.`;
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function showIdOtherPrompt(chatId, msgId, u) {
+  const rows = [[btn("Batal", "idmenu")], backRow("features")];
+  const rich = richDoc(richTitle("Cek ID User Lain"),
+    richP("Kirim username pengguna Telegram yang mau dicek ke chat ini."),
+    richKv([["Contoh username", "@archivefikk"], ["Contoh link", "t.me/archivefikk"],
+      ["Contoh ID", "8647070655"]]),
+    richQuote("Hanya akun pengguna yang bisa dicek. Channel, grup, dan bot tidak bisa dibuatkan kartu ID."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Cek ID User Lain</b>\nKirim username pengguna Telegram ke chat ini.\nContoh: <code>@archivefikk</code>, <code>t.me/archivefikk</code>, atau ID <code>8647070655</code>.`;
+  const m = msgId ? await editRich(chatId, msgId, rich, text, rows) : await sendRich(chatId, rich, text, rows);
+  pending.set(u.id, { type: "id_other_input", msgId: m?.message_id || msgId || null });
+  return m;
+}
+function parseIdLookupInput(text) {
+  let raw = String(text || "").trim();
+  if (!raw || /\s/.test(raw)) return null;
+  raw = raw.replace(/^https?:\/\//i, "").replace(/^(?:www\.)?t\.me\//i, "").replace(/^@/, "");
+  raw = raw.split(/[/?#]/)[0];
+  if (/^\d{1,16}$/.test(raw)) {
+    const id = Number(raw);
+    return id > 0 ? { kind: "id", id } : null;
+  }
+  if (/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(raw)) return { kind: "username", username: raw };
+  return null;
+}
+async function resolveIdTarget(input, requester) {
+  const parsed = typeof input === "string" ? parseIdLookupInput(input) : input;
+  if (!parsed) return { ok: false, error: "Format tidak valid. Kirim @username, t.me/username, atau ID Telegram pengguna lain." };
+  if (parsed.kind === "id" && Number(parsed.id) === Number(requester.id))
+    return { ok: true, target: requester, chat: null, premiumKnown: true, isSelf: true };
+  if (parsed.kind === "username" && requester.username &&
+      parsed.username.toLowerCase() === String(requester.username).toLowerCase())
+    return { ok: true, target: requester, chat: null, premiumKnown: true, isSelf: true };
+  let chat = null;
+  try {
+    chat = await tg("getChat", { chat_id: parsed.kind === "username" ? "@" + parsed.username : parsed.id });
+  } catch {
+    return { ok: false, error: parsed.kind === "username"
+      ? `Username @${parsed.username} tidak ditemukan atau tidak bisa diakses. Periksa lagi ejaannya, atau akun itu mungkin sudah ganti username.`
+      : `ID ${parsed.id} tidak ditemukan atau tidak bisa diakses bot. Coba pakai username-nya.` };
+  }
+  if (!chat || !chat.id) return { ok: false, error: "Pengguna tidak ditemukan atau tidak bisa diakses." };
+  if (chat.type && chat.type !== "private")
+    return { ok: false, error: "Itu channel atau grup, bukan akun pengguna. Kartu ID hanya bisa untuk pengguna Telegram." };
+  if (chat.is_bot) return { ok: false, error: "Itu akun bot, bukan pengguna. Kartu ID hanya bisa untuk pengguna Telegram." };
+  const registered = db.users[String(chat.id)] || null;
+  const premiumKnown = !!(registered || chat.is_premium != null);
+  const target = {
+    id: chat.id,
+    name: [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.title || registered?.name || "-",
+    username: chat.username || registered?.username || (parsed.kind === "username" ? parsed.username : ""),
+    isPremium: !!(registered?.isPremium || chat.is_premium),
+  };
+  return { ok: true, target, chat, premiumKnown, isSelf: Number(chat.id) === Number(requester.id) };
+}
+async function showIdLookupError(chatId, msgId, message) {
+  const rows = [[btn("Coba Lagi", "idother", "success"), btn("Cek ID Saya", "myid")], backRow("features")];
+  const rich = richDoc(richTitle("Cek ID User Lain"), richQuote(message), richFooter(nowWIB(Date.now())));
+  const text = `<b>Cek ID User Lain</b>\n${esc(message)}`;
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function showIdOther(chatId, msgId, u, input) {
+  const resolved = await resolveIdTarget(input, u);
+  if (!resolved.ok) return showIdLookupError(chatId, msgId, resolved.error);
+  return showIdCard(chatId, msgId, u, resolved.target,
+    { chat: resolved.chat, premiumKnown: resolved.premiumKnown });
+}
 async function showId(chatId, msgId, u) {
-  const data = await fetchIdCardData(u).catch(() => ({ info: idCardInfo(u), fileId: null }));
+  return showIdCard(chatId, msgId, u, u, { premiumKnown: true });
+}
+async function showIdCard(chatId, msgId, requester, target, opts = {}) {
+  const u = target;
+  const data = await fetchIdCardData(u, opts).catch(() =>
+    ({ info: idCardInfo(u, { chat: opts.chat, premiumKnown: opts.premiumKnown }), fileId: null }));
   const info = data.info;
   const rows = [[copyBtn("Salin ID", String(u.id))]];
   const username = info.username !== "-" ? info.username.slice(1) : u.username;
   if (username) rows[0].push(copyBtn("Salin Username", "@" + username));
-  rows.push([btn("Transfer Limit", "transfer", "success")], backRow("features"));
+  rows.push([btn("Cek ID Saya", "myid", "success"), btn("Cek ID User Lain", "idother")],
+    [btn("Kembali", "idmenu"), btn("Fitur", "features")]);
   const caption = `<b>TELEGRAM CARD ID</b>\n` +
     `Nama Lengkap: <b>${esc(info.name)}</b>\n` +
     `User ID: <code>${info.id}</code>\n` +
@@ -3292,7 +3383,7 @@ Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
 
 <b>5. Transfer Limit dan Cek ID</b>
-Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID Saya menampilkan kartu ID berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, generate dan magic link ditahan sampai selesai, admin tetap bisa memakai bot.
+Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, generate dan magic link ditahan sampai selesai, admin tetap bisa memakai bot.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -3459,7 +3550,10 @@ async function handleText(msg) {
       return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
     }
     if (!(await gateForceJoin(chatId, null, u))) return;
-    if (cmd === "/id") return showId(chatId, null, u);
+    if (cmd === "/id") {
+      const arg = text.split(/\s+/).slice(1).join(" ");
+      return arg ? showIdOther(chatId, null, u, arg) : showIdMenu(chatId, null, u);
+    }
     if (cmd === "/transfer") {
       const parsed = parseTransferInput(text.split(/\s+/).slice(1).join(" "));
       return parsed ? prepareTransfer(chatId, null, u, parsed.key, parsed.amount) : showTransfer(chatId, null, u);
@@ -3557,6 +3651,7 @@ async function handleText(msg) {
       logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
+  if (p.type === "id_other_input") return showIdOther(chatId, promptMsgId, u, text);
   if (p.type === "transfer_input") {
     const parsed = parseTransferInput(text);
     if (!parsed) return replyRich(
@@ -3887,6 +3982,8 @@ async function handleCallbackInner(cb, answer) {
 
   if (data === "menu") { await answer(); return showMenu(chatId, msgId, u); }
   if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
+  if (data === "idmenu") { await answer(); return showIdMenu(chatId, msgId, u); }
+  if (data === "idother") { await answer(); return showIdOtherPrompt(chatId, msgId, u); }
   if (data === "myid") { await answer(); return showId(chatId, msgId, u); }
   if (data === "transfer") { await answer(); return showTransfer(chatId, msgId, u); }
   if (data.startsWith("tf:no:")) { pendingTransfers.delete(data.slice(6)); await answer("Transfer dibatalkan."); return showFeatures(chatId, msgId, u); }
@@ -4043,7 +4140,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID Saya untuk kartu ID berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, generate dan magic link ditahan sampai selesai."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, generate dan magic link ditahan sampai selesai."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -4664,7 +4761,7 @@ async function main() {
     { command: "start", description: "Buka menu utama" },
     { command: "menu", description: "Menu utama" },
     { command: "bantuan", description: "Cara penggunaan" },
-    { command: "id", description: "Lihat ID Telegram kamu" },
+    { command: "id", description: "Cek ID kamu atau user lain via username" },
     { command: "referral", description: "Link referral dan tukar poin" },
     { command: "leaderboard", description: "Peringkat referral, generate, magic link, poin" },
     { command: "klaim", description: "Klaim bonus limit harian" },
@@ -4683,7 +4780,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, showId, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
