@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.28.2-menu-banner-log-indo");
+    assert.strictEqual(bot.BOT_VERSION, "1.28.3-banner-media-binding");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -842,7 +842,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "Layanan normal", "Limit hari ini", "Terpakai hari ini", "Total generate",
       "Riwayat tersimpan", "Reset limit", "Pilih menu di bawah", "<table", "<img"])
       assert.ok(dash.rich.includes(label), `rich dashboard wajib ada ${label}`);
-    assert.ok(dash.rich.includes(bot.DASHBOARD_BANNER_URL), "banner gambar disematkan di rich");
+    assert.ok(dash.rich.includes('src="tg://photo?id=banner"'), "banner rich pakai media binding tg://photo, bukan URL eksternal");
+    assert.ok(!dash.rich.includes(bot.DASHBOARD_BANNER_URL), "img URL eksternal tidak dirender Telegram Web");
+    assert.deepStrictEqual(dash.media, [{ id: "banner", media: { type: "photo", media: bot.bannerMediaSource() } }],
+      "dashboardRich membawa InputMediaPhoto binding banner");
     assert.ok(!bot.dashboardRich(user, false).rich.includes("<img"), "varian tanpa gambar untuk retry");
     assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
@@ -873,7 +876,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     });
     assert.strictEqual(richCalls.length, 1);
     assert.strictEqual(richCalls[0][0], "sendRichMessage", "dashboard final wajib rich, bukan foto");
-    assert.ok(richCalls[0][1].rich_message.html.includes("<img"), "banner di rich dashboard");
+    assert.ok(richCalls[0][1].rich_message.html.includes('tg://photo?id=banner'), "banner di rich dashboard");
+    assert.deepStrictEqual(richCalls[0][1].rich_message.media,
+      [{ id: "banner", media: { type: "photo", media: bot.bannerMediaSource() } }],
+      "payload sendRichMessage dashboard berisi media binding banner");
     assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
     assert.deepStrictEqual(
       richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1, 1],
@@ -2980,14 +2986,15 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       vCalls.length = 0;
       await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: cmdText });
       const html = JSON.stringify(vCalls);
-      assert.ok(html.includes("<img") && html.includes(bot.DASHBOARD_BANNER_URL), cmdText + " ada banner");
+      assert.ok(html.includes("tg://photo?id=banner") && html.includes('"media"'), cmdText + " ada banner media binding");
     }
     vCalls.length = 0;
     await bot.handleCallback({ id: "cb-banner-menu", from: fBanner,
       message: { chat: { id: fBanner.id }, message_id: 9101 }, data: "menu" });
-    assert.ok(JSON.stringify(vCalls).includes(bot.DASHBOARD_BANNER_URL), "callback Menu Utama edit ada banner");
-    assert.ok(vCalls.some(([m, b]) => m === "editMessageText" && b.rich_message.html.includes("<img")),
-      "showMenu edit rich+banner");
+    assert.ok(JSON.stringify(vCalls).includes("tg://photo?id=banner"), "callback Menu Utama edit ada banner binding");
+    assert.ok(vCalls.some(([m, b]) => m === "editMessageText" && b.rich_message.html.includes("tg://photo?id=banner") &&
+      Array.isArray(b.rich_message.media) && b.rich_message.media[0].media.type === "photo"),
+      "showMenu edit rich+banner media binding");
     // Layout tombol di payload /menu: [2,1,1] tanpa channel log url.
     vCalls.length = 0;
     await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/menu" });
@@ -2999,6 +3006,51 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.db.settings.maintenance = savedMaint2;
     bot.db.settings.maintenanceSchedule = savedSched2;
     bot._setTgForTest(null);
+  }
+
+  // --- v1.28.3: banner media binding + cache file_id ---
+  {
+    const uB = { id: 990104, name: "Banner Binding", role: "user", lang: "id", bonus: 0,
+      usedToday: 0, quotaDate: "2099-01-01", totalUsed: 0, history: [] };
+    const savedFid = bot.db.settings.bannerFileId, savedFurl = bot.db.settings.bannerFileUrl;
+    delete bot.db.settings.bannerFileId; delete bot.db.settings.bannerFileUrl;
+    assert.strictEqual(bot.bannerMediaSource(), bot.DASHBOARD_BANNER_URL, "tanpa cache sumber banner = URL");
+    // Kirim pertama: binding URL, hasil berisi photo file_id -> tercache.
+    const calls1 = [];
+    await bot.sendDashboard(990104, uB, { apiFn: async (m, b) => { calls1.push([m, b]);
+      return { message_id: 1, rich_message: { blocks: [{ photo: [{ file_id: "FID_KECIL", width: 320 },
+        { file_id: "FID_BESAR", width: 1280 }] }] } }; } });
+    assert.strictEqual(calls1[0][1].rich_message.media[0].media.media, bot.DASHBOARD_BANNER_URL);
+    assert.strictEqual(bot.db.settings.bannerFileId, "FID_BESAR", "file_id terbesar hasil kirim tercache");
+    assert.strictEqual(bot.bannerMediaSource(), "FID_BESAR", "kirim berikutnya pakai file_id cache");
+    // Cache basi ditolak: cache dibuang, retry binding URL, sukses.
+    const calls2 = [];
+    await bot.sendDashboard(990104, uB, { apiFn: async (m, b) => { calls2.push([m, b]);
+      if (calls2.length === 1) throw new Error("Bad Request: wrong file identifier");
+      return { message_id: 2 }; } });
+    assert.strictEqual(calls2.length, 2, "cache basi retry sekali");
+    assert.strictEqual(calls2[0][1].rich_message.media[0].media.media, "FID_BESAR");
+    assert.strictEqual(calls2[1][1].rich_message.media[0].media.media, bot.DASHBOARD_BANNER_URL,
+      "retry pakai URL banner");
+    assert.ok(!bot.db.settings.bannerFileId, "cache basi dibuang");
+    // URL banner berubah: cache lama tidak dipakai.
+    bot.db.settings.bannerFileId = "FID_LAMA"; bot.db.settings.bannerFileUrl = "https://lain.example/x.jpg";
+    assert.strictEqual(bot.bannerMediaSource(), bot.DASHBOARD_BANNER_URL, "cache URL beda diabaikan");
+    delete bot.db.settings.bannerFileId; delete bot.db.settings.bannerFileUrl;
+    // showMenu edit ditolak: hapus pesan lama + kirim dashboard banner baru,
+    // tidak turun ke menu tanpa banner.
+    const calls3 = [];
+    bot._setTgForTest(async (m, b) => { calls3.push([m, b]);
+      if (m === "editMessageText") throw new Error("Bad Request: media not allowed in edit");
+      return { message_id: 3 }; });
+    await bot.showMenu(990104, 777001, uB);
+    assert.deepStrictEqual(calls3.map((c) => c[0]), ["editMessageText", "deleteMessage", "sendRichMessage"],
+      "edit banner ditolak -> ganti pesan dashboard baru");
+    assert.ok(calls3[2][1].rich_message.html.includes("tg://photo?id=banner") &&
+      calls3[2][1].rich_message.media[0].id === "banner", "dashboard pengganti tetap ada banner binding");
+    bot._setTgForTest(null);
+    if (savedFid) bot.db.settings.bannerFileId = savedFid;
+    if (savedFurl) bot.db.settings.bannerFileUrl = savedFurl;
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host

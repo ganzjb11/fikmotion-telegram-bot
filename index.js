@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.28.2-menu-banner-log-indo";
+const BOT_VERSION = "1.28.3-banner-media-binding";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -7035,11 +7035,11 @@ async function showChatIdCard(chatId, requester, shared, fallbackKind) {
       return await tg("sendPhoto", { chat_id: chatId, photo,
         caption: cleanDisplay(caption), parse_mode: "HTML", reply_markup: kb(rows) });
     } catch {
-      const rich = richBannerImg() + richDoc(richTitle(info.title),
+      const rich = richDoc(richTitle(info.title),
         richKv(info.rows.map(([label, value]) => [label, String(value)])),
         richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
         richFooter(nowWIB(Date.now())));
-      return sendRich(chatId, rich, caption, rows);
+      return sendRichWithBanner(chatId, rich, caption, rows);
     }
   }
 }
@@ -7418,7 +7418,7 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
       return await tg("sendPhoto", { chat_id: chatId, photo, caption: cleanDisplay(caption),
         parse_mode: "HTML", reply_markup: kb(rows) });
     } catch {
-      const rich = richBannerImg() + richDoc(richTitle("TELEGRAM CARD ID"),
+      const rich = richDoc(richTitle("TELEGRAM CARD ID"),
         `<p>Pengguna: ${mentionLink(u.id, info.name, username)}</p>`,
         richKv([["Nama Lengkap", info.name], ["User ID", info.id], ["Username", info.username],
           ["Data Center", info.dc], ["Warna Profil", info.colorName],
@@ -7426,7 +7426,7 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
           ["Estimasi Buat", info.estimate]]),
         richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
         richFooter(nowWIB(Date.now())));
-      return sendRich(chatId, rich, caption, rows);
+      return sendRichWithBanner(chatId, rich, caption, rows);
     }
   }
 }
@@ -7557,17 +7557,22 @@ async function showMenu(chatId, msgId, u) {
   if (!msgId) return sendDashboard(chatId, u);
   const view = dashboardRich(u, true);
   try {
-    return await tg("editMessageText", {
+    const out = await tg("editMessageText", {
       chat_id: chatId, message_id: msgId,
-      rich_message: richMessage(cleanDisplay(tr(view.rich))),
+      rich_message: richMessage(cleanDisplay(tr(view.rich)), view.media),
       reply_markup: kb(view.rows),
     });
+    cacheBannerFileId(out);
+    return out;
   } catch (e) {
     if (isNotModified(e)) return { message_id: msgId, not_modified: true };
-    // Edit rich+banner ditolak: rich yang sama tanpa gambar, bukan
-    // plain HTML, supaya menu tetap rich dan tombol tetap respon.
-    const noBanner = dashboardRich(u, false);
-    return editRich(chatId, msgId, noBanner.rich, noBanner.text, noBanner.rows);
+    // Edit rich+banner ditolak (mis. media binding tidak diterima di
+    // edit): JANGAN turun ke menu tanpa banner. Hapus pesan lama lalu
+    // kirim dashboard baru yang banner-nya nempel via media binding,
+    // supaya menu utama selalu ada banner di jalur mana pun.
+    if (bannerMediaSource() !== DASHBOARD_BANNER_URL) clearBannerFileIdCache();
+    try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {}
+    return sendDashboard(chatId, u);
   }
 }
 
@@ -7579,13 +7584,53 @@ async function showMenu(chatId, msgId, u) {
 // sama tanpa gambar (heading banner rich besar tetap ada). Plain HTML
 // hanya fallback terakhir bila rich benar-benar ditolak.
 const DASHBOARD_BANNER_URL = /^https:\/\//.test(cfg.bannerUrl) ? cfg.bannerUrl : "https://fikmotion.my.id/banner-bot.jpg";
-const richBannerImg = () => `<img src="${DASHBOARD_BANNER_URL}" alt="FIKMOTION PREMIUM">`;
+// Banner WAJIB media binding tg://photo?id=banner + InputMediaPhoto,
+// sama seperti kartu Cek ID. <img src="https://..."> eksternal TIDAK
+// dirender Telegram (Web) walau URL-nya hidup, jadi menu tampil tanpa
+// banner. Sumber media: file_id cache data.json bila ada (upload sekali
+// oleh Telegram), selain itu URL banner; file_id hasil kirim pertama
+// disimpan supaya kiriman berikutnya tidak fetch URL lagi.
+const richBannerImg = () => `<img src="tg://photo?id=banner" alt="FIKMOTION PREMIUM">`;
+function bannerMediaSource() {
+  const fid = String(db.settings.bannerFileId || "").trim();
+  return fid && db.settings.bannerFileUrl === DASHBOARD_BANNER_URL ? fid : DASHBOARD_BANNER_URL;
+}
+const bannerMediaBinding = () => [{ id: "banner",
+  media: { type: "photo", media: bannerMediaSource() } }];
+function extractBannerFileId(result) {
+  let best = null;
+  const walk = (v, depth) => {
+    if (!v || typeof v !== "object" || depth > 8) return;
+    if (typeof v.file_id === "string" && v.file_id)
+      if (!best || (v.width || 0) >= (best.width || 0)) best = v;
+    for (const x of Object.values(v)) walk(x, depth + 1);
+  };
+  walk(result, 0);
+  return best?.file_id || null;
+}
+function cacheBannerFileId(result) {
+  const fid = extractBannerFileId(result);
+  if (fid && (db.settings.bannerFileId !== fid || db.settings.bannerFileUrl !== DASHBOARD_BANNER_URL)) {
+    db.settings.bannerFileId = fid;
+    db.settings.bannerFileUrl = DASHBOARD_BANNER_URL;
+    save();
+  }
+  return fid;
+}
+function clearBannerFileIdCache() {
+  if (db.settings.bannerFileId || db.settings.bannerFileUrl) {
+    delete db.settings.bannerFileId;
+    delete db.settings.bannerFileUrl;
+    save();
+  }
+}
 function dashboardRich(u, withBanner = true) {
   const view = dashboardFrame(4, u);
   return {
     rich: (withBanner ? richBannerImg() : "") + view.rich + richP("Pilih menu di bawah."),
     text: view.text + `\n\nPilih menu di bawah.`,
     rows: userMenuRows(u), // admin juga menu user; button Menu Admin hanya tampil untuk admin
+    media: withBanner ? bannerMediaBinding() : undefined,
   };
 }
 async function sendDashboard(chatId, u, opts = {}) {
@@ -7600,14 +7645,29 @@ async function sendDashboard(chatId, u, opts = {}) {
     try { return await opts.sendRichFn(chatId, withBanner.rich, withBanner.text, withBanner.rows); }
     catch { return opts.sendRichFn(chatId, noBanner.rich, noBanner.text, noBanner.rows); }
   }
+  const sendBanner = (media) => apiFn("sendRichMessage", {
+    chat_id: chatId,
+    rich_message: richMessage(cleanDisplay(tr(withBanner.rich)), media),
+    reply_markup: kb(withBanner.rows),
+  });
   try {
-    return await apiFn("sendRichMessage", {
-      chat_id: chatId, rich_message: richMessage(cleanDisplay(tr(withBanner.rich))),
-      reply_markup: kb(withBanner.rows),
-    });
+    const out = await sendBanner(withBanner.media);
+    cacheBannerFileId(out);
+    return out;
   } catch {
-    // Gambar di rich ditolak: rich yang sama tanpa gambar, heading
-    // banner rich besar tetap tampil. Plain HTML hanya bila rich gagal.
+    // file_id cache basi/ditolak: buang cache, coba sekali lagi pakai
+    // URL banner sebagai sumber media binding.
+    if (bannerMediaSource() !== DASHBOARD_BANNER_URL) {
+      clearBannerFileIdCache();
+      try {
+        const out = await sendBanner(bannerMediaBinding());
+        cacheBannerFileId(out);
+        return out;
+      } catch {}
+    }
+    // Media binding benar-benar ditolak: rich yang sama tanpa gambar,
+    // heading banner rich besar tetap tampil. Plain HTML hanya bila
+    // rich gagal total.
     return sendRichUsing(apiFn, sendPlain, chatId, noBanner.rich, noBanner.text, noBanner.rows);
   }
 }
@@ -7616,10 +7676,13 @@ async function sendDashboard(chatId, u, opts = {}) {
 // panduan: banner selalu ada, gambar ditolak -> rich sama tanpa gambar.
 async function sendRichWithBanner(chatId, richHtml, fallbackText, rows) {
   try {
-    return await tg("sendRichMessage", {
-      chat_id: chatId, rich_message: richMessage(cleanDisplay(tr(richBannerImg() + richHtml))),
+    const out = await tg("sendRichMessage", {
+      chat_id: chatId,
+      rich_message: richMessage(cleanDisplay(tr(richBannerImg() + richHtml)), bannerMediaBinding()),
       reply_markup: rows ? kb(rows) : undefined,
     });
+    cacheBannerFileId(out);
+    return out;
   } catch {
     return sendRich(chatId, richHtml, fallbackText, rows);
   }
@@ -9469,7 +9532,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage, richFromPlainHtml,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
-  START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
+  START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, bannerMediaBinding, bannerMediaSource, extractBannerFileId, cacheBannerFileId, clearBannerFileIdCache, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   parsePackageJson, dependenciesChanged, runNpmInstall, telegramPackagePresent, loadTelegramGramjs, mtprotoStatus, mtprotoAdminHint, startupSelfCheckLines, logStartupSelfCheck, _setTelegramRequireForTest,
   TELEGRAM_PACKAGE_SPEC, PREMIUM_INSTALL_MARKER_FILE, PREMIUM_INSTALL_LOCK_FILE, PREMIUM_INSTALL_COOLDOWN_MS,
