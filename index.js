@@ -10,7 +10,8 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.26.0-estimasi-akurat";
+const { AsyncLocalStorage } = require("async_hooks");
+const BOT_VERSION = "1.27.0-multi-bahasa-broadcast";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -84,6 +85,3134 @@ const PROVIDERS = ["akunlama", "generator", "emailnator", "inboxkitten", "tmailc
 const ROLE_QUOTA = { owner: -1, admin: -1, partner: 1500, reseller: 500, user: 10 };
 const ROLE_LABEL = { owner: "Owner", admin: "Admin", partner: "Partner", reseller: "Reseller", user: "User" };
 const MAX_BULK = 5;
+
+// ---------- i18n: Indonesia / English / 中文 / العربية ----------
+// Bahasa pilihan user tersimpan di data.json (users[id].lang, default
+// "id"). Konteks bahasa per-update memakai AsyncLocalStorage supaya
+// user paralel tidak saling menimpa. Semua layar user diterjemahkan di
+// lapisan kirim/edit/tombol lewat kamus frasa I18N_PHRASES (frasa
+// Indonesia persis -> en/zh/ar, terpanjang dulu). Menu admin tetap
+// Bahasa Indonesia: callback adm:* memaksa konteks "id".
+const LANGS = ["id", "en", "zh", "ar"];
+const LANG_NAMES = { id: "Bahasa Indonesia", en: "English", zh: "中文（简体）", ar: "العربية" };
+const langAls = new AsyncLocalStorage();
+const curLang = () => { const l = langAls.getStore()?.lang; return LANGS.includes(l) ? l : "id"; };
+const I18N_CORE = {
+  language: { id: "Bahasa", en: "Language", zh: "语言", ar: "اللغة" },
+  chooseLanguage: { id: "Pilih Bahasa", en: "Choose Language", zh: "选择语言", ar: "اختر اللغة" },
+  languageSaved: { id: "Bahasa disimpan.", en: "Language saved.", zh: "语言已保存。", ar: "تم حفظ اللغة." },
+  activateOwnEmail: { id: "Aktivasi Email Sendiri", en: "Activate Own Email", zh: "激活自己的邮箱", ar: "تفعيل بريدك الإلكتروني" },
+};
+const t = (lang, key) => (I18N_CORE[key] && (I18N_CORE[key][lang] || I18N_CORE[key].id)) || key;
+const I18N_PHRASES = {
+ "Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.": {
+  "en": "Generate and activate Alight Motion Premium. Free, directly from Telegram.",
+  "zh": "生成并激活 Alight Motion Premium。免费，直接在 Telegram 中完成。",
+  "ar": "أنشئ وفعّل Alight Motion Premium. مجانًا، مباشرة من تيليغرام."
+ },
+ "Premium Dashboard": {
+  "en": "Premium Dashboard",
+  "zh": "Premium 面板",
+  "ar": "لوحة Premium"
+ },
+ "Fitur Terbaru": {
+  "en": "Latest Features",
+  "zh": "最新功能",
+  "ar": "أحدث الميزات"
+ },
+ "Generate akun Premium": {
+  "en": "Generate Premium account",
+  "zh": "生成 Premium 账户",
+  "ar": "إنشاء حساب Premium"
+ },
+ "Aktivasi email sendiri": {
+  "en": "Activate Own Email",
+  "zh": "激活自己的邮箱",
+  "ar": "تفعيل بريدك الإلكتروني"
+ },
+ "Inbox langsung di bot": {
+  "en": "Inbox directly in the bot",
+  "zh": "在机器人中直接查看收件箱",
+  "ar": "صندوق الوارد مباشرة في الروبوت"
+ },
+ "Riwayat dan status Premium": {
+  "en": "History and Premium status",
+  "zh": "记录和 Premium 状态",
+  "ar": "السجل وحالة Premium"
+ },
+ "Pilih menu di bawah.": {
+  "en": "Choose a menu below.",
+  "zh": "请在下方选择菜单。",
+  "ar": "اختر قائمة بالأسفل."
+ },
+ "Fitur": {
+  "en": "Features",
+  "zh": "功能",
+  "ar": "الميزات"
+ },
+ "Aktivasi Email Sendiri": {
+  "en": "Activate Your Own Email",
+  "zh": "激活你自己的邮箱",
+  "ar": "تفعيل بريدك الإلكتروني"
+ },
+ "Kembali": {
+  "en": "Back",
+  "zh": "返回",
+  "ar": "رجوع"
+ },
+ "Menu Utama": {
+  "en": "Main Menu",
+  "zh": "主菜单",
+  "ar": "القائمة الرئيسية"
+ },
+ "Batal": {
+  "en": "Cancel",
+  "zh": "取消",
+  "ar": "إلغاء"
+ },
+ "Limit hari ini": {
+  "en": "Today's limit",
+  "zh": "今日额度",
+  "ar": "حد اليوم"
+ },
+ "Terpakai hari ini": {
+  "en": "Used today",
+  "zh": "今天已使用",
+  "ar": "المستخدم اليوم"
+ },
+ "Total generate": {
+  "en": "Total generated",
+  "zh": "生成总数",
+  "ar": "إجمالي الإنشاء"
+ },
+ "Riwayat tersimpan": {
+  "en": "Saved history",
+  "zh": "已保存记录",
+  "ar": "السجل المحفوظ"
+ },
+ "Reset limit": {
+  "en": "Limit reset",
+  "zh": "额度重置",
+  "ar": "إعادة تعيين الحد"
+ },
+ "Tanpa batas": {
+  "en": "Unlimited",
+  "zh": "无限制",
+  "ar": "بلا حدود"
+ },
+ "Layanan normal": {
+  "en": "Service normal",
+  "zh": "服务正常",
+  "ar": "الخدمة طبيعية"
+ },
+ "Status dashboard": {
+  "en": "Dashboard status",
+  "zh": "仪表盘状态",
+  "ar": "حالة لوحة التحكم"
+ },
+ "Info akun": {
+  "en": "Account info",
+  "zh": "账户信息",
+  "ar": "معلومات الحساب"
+ },
+ "Akun": {
+  "en": "Account",
+  "zh": "账户",
+  "ar": "الحساب"
+ },
+ "Nilai": {
+  "en": "Value",
+  "zh": "值",
+  "ar": "القيمة"
+ },
+ "Tanggal": {
+  "en": "Date",
+  "zh": "日期",
+  "ar": "التاريخ"
+ },
+ "Pengumuman": {
+  "en": "Announcement",
+  "zh": "公告",
+  "ar": "إعلان"
+ },
+ "Halo,": {
+  "en": "Hello,",
+  "zh": "你好，",
+  "ar": "مرحبًا،"
+ },
+ "akun": {
+  "en": "account(s)",
+  "zh": "个账户",
+  "ar": "حساب"
+ },
+ "Permintaan tidak bisa diproses. Coba lagi nanti.": {
+  "en": "The request could not be processed. Please try again later.",
+  "zh": "请求无法处理，请稍后再试。",
+  "ar": "تعذر معالجة الطلب. حاول مرة أخرى لاحقًا."
+ },
+ "Limit layanan: tanpa batas": {
+  "en": "Service limit: unlimited",
+  "zh": "服务限额：无限制",
+  "ar": "حد الخدمة: غير محدود"
+ },
+ "Limit layanan: sisa ": {
+  "en": "Service limit: ",
+  "zh": "服务限额：今日剩余 ",
+  "ar": "حد الخدمة: تبقّى "
+ },
+ " hari ini": {
+  "en": " left today",
+  "zh": " ",
+  "ar": " اليوم"
+ },
+ "gratis sisa ": {
+  "en": "free remaining ",
+  "zh": "免费剩余 ",
+  "ar": "المجاني المتبقي "
+ },
+ "berbayar sisa ": {
+  "en": "paid remaining ",
+  "zh": "付费剩余 ",
+  "ar": "المدفوع المتبقي "
+ },
+ "Limit layanan: ": {
+  "en": "Service limit: ",
+  "zh": "服务限额：",
+  "ar": "حد الخدمة: "
+ },
+ "tidak terbaca": {
+  "en": "unreadable",
+  "zh": "无法读取",
+  "ar": "غير قابل للقراءة"
+ },
+ "tanpa batas": {
+  "en": "unlimited",
+  "zh": "无限制",
+  "ar": "غير محدود"
+ },
+ "Tidak diketahui": {
+  "en": "Unknown",
+  "zh": "未知",
+  "ar": "غير معروف"
+ },
+ "(tanpa subjek)": {
+  "en": "(no subject)",
+  "zh": "（无主题）",
+  "ar": "(بدون موضوع)"
+ },
+ "Inbox email ini belum bisa dibuka langsung dari bot.": {
+  "en": "This email inbox cannot be opened directly from the bot yet.",
+  "zh": "此邮箱的收件箱尚无法直接在机器人中打开。",
+  "ar": "لا يمكن فتح صندوق بريد هذا البريد الإلكتروني مباشرة من البوت بعد."
+ },
+ "Inbox membalas ": {
+  "en": "The inbox responded with ",
+  "zh": "收件箱返回 ",
+  "ar": "ردّ صندوق البريد بـ "
+ },
+ ". Coba refresh lagi.": {
+  "en": ". Try refreshing again.",
+  "zh": "。请尝试刷新。",
+  "ar": ". حاول التحديث مرة أخرى."
+ },
+ "Link inbox tidak dikenali.": {
+  "en": "The inbox link was not recognized.",
+  "zh": "无法识别收件箱链接。",
+  "ar": "لم يتم التعرف على رابط صندوق البريد."
+ },
+ "Inbox minta cek keamanan. Buka lewat browser sebagai cadangan.": {
+  "en": "The inbox is asking for a security check. Open it in your browser as a fallback.",
+  "zh": "收件箱要求安全验证。请改用浏览器打开。",
+  "ar": "يطلب صندوق البريد فحصًا أمنيًا. افتحه عبر المتصفح كبديل."
+ },
+ "Inbox belum bisa dibaca dari bot. Coba refresh, atau buka lewat browser.": {
+  "en": "The inbox could not be read from the bot yet. Try refreshing, or open it in your browser.",
+  "zh": "机器人尚无法读取收件箱。请刷新，或通过浏览器打开。",
+  "ar": "لا يمكن قراءة صندوق البريد من البوت بعد. حاول التحديث أو افتحه عبر المتصفح."
+ },
+ "Inbox timeout. Coba refresh lagi.": {
+  "en": "Inbox timed out. Try refreshing again.",
+  "zh": "收件箱超时。请尝试刷新。",
+  "ar": "انتهت مهلة صندوق البريد. حاول التحديث مرة أخرى."
+ },
+ "Gagal menghubungi inbox. Coba refresh lagi.": {
+  "en": "Failed to contact the inbox. Try refreshing again.",
+  "zh": "无法连接收件箱。请尝试刷新。",
+  "ar": "فشل الاتصال بصندوق البريد. حاول التحديث مرة أخرى."
+ },
+ "Inbox belum didukung dibuka dari bot.": {
+  "en": "Opening this inbox from the bot is not supported yet.",
+  "zh": "尚不支持从机器人打开此收件箱。",
+  "ar": "فتح صندوق البريد هذا من البوت غير مدعوم بعد."
+ },
+ "Pesan tidak valid.": {
+  "en": "Invalid message.",
+  "zh": "消息无效。",
+  "ar": "رسالة غير صالحة."
+ },
+ "Pesan tidak ditemukan lagi. Refresh inbox.": {
+  "en": "The message could no longer be found. Refresh the inbox.",
+  "zh": "找不到该消息了。请刷新收件箱。",
+  "ar": "لم تعد الرسالة موجودة. حدّث صندوق البريد."
+ },
+ "tidak dikenal": {
+  "en": "unknown",
+  "zh": "未知",
+  "ar": "غير معروف"
+ },
+ "isi pesan tidak ditemukan": {
+  "en": "message content not found",
+  "zh": "未找到消息内容",
+  "ar": "لم يتم العثور على محتوى الرسالة"
+ },
+ "Refresh Inbox": {
+  "en": "Refresh Inbox",
+  "zh": "刷新收件箱",
+  "ar": "تحديث البريد الوارد"
+ },
+ "Buka di Provider": {
+  "en": "Open at Provider",
+  "zh": "在服务商处打开",
+  "ar": "الفتح لدى المزود"
+ },
+ "Salin Email": {
+  "en": "Copy Email",
+  "zh": "复制邮箱",
+  "ar": "نسخ البريد الإلكتروني"
+ },
+ "Salin Link Inbox": {
+  "en": "Copy Inbox Link",
+  "zh": "复制收件箱链接",
+  "ar": "نسخ رابط البريد الوارد"
+ },
+ "Kembali ke Hasil": {
+  "en": "Back to Result",
+  "zh": "返回结果",
+  "ar": "العودة إلى النتيجة"
+ },
+ "Kembali ke Riwayat": {
+  "en": "Back to History",
+  "zh": "返回历史记录",
+  "ar": "العودة إلى السجل"
+ },
+ "Inbox Premium": {
+  "en": "Premium Inbox",
+  "zh": "Premium 收件箱",
+  "ar": "البريد الوارد Premium"
+ },
+ "Memuat pesan terbaru...": {
+  "en": "Loading the latest messages...",
+  "zh": "正在加载最新消息…",
+  "ar": "جارٍ تحميل أحدث الرسائل..."
+ },
+ "Kamu tetap bisa membuka inbox lewat browser dengan tombol di bawah.": {
+  "en": "You can still open the inbox in your browser using the button below.",
+  "zh": "你仍可使用下方按钮通过浏览器打开收件箱。",
+  "ar": "لا يزال بإمكانك فتح صندوق البريد عبر المتصفح باستخدام الزر أدناه."
+ },
+ "Inbox masih kosong. Kode atau link biasanya masuk dalam 1 sampai 2 menit, tekan Refresh Inbox.": {
+  "en": "The inbox is still empty. The code or link usually arrives within 1 to 2 minutes; tap Refresh Inbox.",
+  "zh": "收件箱仍为空。验证码或链接通常在 1 到 2 分钟内到达，请点按刷新收件箱。",
+  "ar": "صندوق البريد فارغ بعد. عادةً يصل الرمز أو الرابط خلال دقيقة إلى دقيقتين، اضغط تحديث صندوق البريد."
+ },
+ "Inbox masih kosong. Tekan Refresh Inbox sebentar lagi.": {
+  "en": "The inbox is still empty. Tap Refresh Inbox again in a moment.",
+  "zh": "收件箱仍为空。稍后再点按刷新收件箱。",
+  "ar": "صندوق البريد فارغ بعد. اضغط تحديث صندوق البريد بعد قليل."
+ },
+ "Baca Pesan ": {
+  "en": "Read Message ",
+  "zh": "阅读消息 ",
+  "ar": "قراءة الرسالة "
+ },
+ "Dari: ": {
+  "en": "From: ",
+  "zh": "发件人：",
+  "ar": "من: "
+ },
+ "Pengirim": {
+  "en": "Sender",
+  "zh": "发件人",
+  "ar": "المرسل"
+ },
+ "Subjek": {
+  "en": "Subject",
+  "zh": "主题",
+  "ar": "الموضوع"
+ },
+ "Waktu": {
+  "en": "Time",
+  "zh": "时间",
+  "ar": "الوقت"
+ },
+ "Pesan terbaru": {
+  "en": "Latest messages",
+  "zh": "最新消息",
+  "ar": "أحدث الرسائل"
+ },
+ "Tekan Baca Pesan untuk membuka isi, kode, dan link aktivasi.": {
+  "en": "Tap Read Message to open the content, code, and activation link.",
+  "zh": "点按阅读消息以打开内容、验证码和激活链接。",
+  "ar": "اضغط قراءة الرسالة لفتح المحتوى والرمز ورابط التفعيل."
+ },
+ "Sesi inbox berakhir. Buka lagi dari riwayat.": {
+  "en": "The inbox session has ended. Open it again from history.",
+  "zh": "收件箱会话已结束，请从历史记录重新打开。",
+  "ar": "انتهت جلسة البريد الوارد. افتحه مرة أخرى من السجل."
+ },
+ "Riwayat Saya": {
+  "en": "My History",
+  "zh": "我的历史记录",
+  "ar": "سجلي"
+ },
+ "Membuka Pesan": {
+  "en": "Opening Message",
+  "zh": "正在打开消息",
+  "ar": "جارٍ فتح الرسالة"
+ },
+ "Memuat isi pesan...": {
+  "en": "Loading message content...",
+  "zh": "正在加载消息内容…",
+  "ar": "جارٍ تحميل محتوى الرسالة..."
+ },
+ "Pesan Belum Terbuka": {
+  "en": "Message Not Opened Yet",
+  "zh": "消息尚未打开",
+  "ar": "لم تُفتح الرسالة بعد"
+ },
+ "Isi pesan belum bisa dibaca dari bot. Refresh inbox, atau buka lewat browser.": {
+  "en": "The message content could not be read from the bot yet. Refresh the inbox, or open it in your browser.",
+  "zh": "机器人尚无法读取消息内容。请刷新收件箱，或通过浏览器打开。",
+  "ar": "لا يمكن قراءة محتوى الرسالة من البوت بعد. حدّث صندوق البريد أو افتحه عبر المتصفح."
+ },
+ "(isi pesan kosong)": {
+  "en": "(message content is empty)",
+  "zh": "（消息内容为空）",
+  "ar": "(محتوى الرسالة فارغ)"
+ },
+ "Salin Kode ": {
+  "en": "Copy Code ",
+  "zh": "复制验证码 ",
+  "ar": "نسخ الرمز "
+ },
+ "Buka Link Aktivasi": {
+  "en": "Open Activation Link",
+  "zh": "打开激活链接",
+  "ar": "فتح رابط التفعيل"
+ },
+ "Salin Link Aktivasi": {
+  "en": "Copy Activation Link",
+  "zh": "复制激活链接",
+  "ar": "نسخ رابط التفعيل"
+ },
+ "Salin Link Lainnya": {
+  "en": "Copy Other Link",
+  "zh": "复制其他链接",
+  "ar": "نسخ رابط آخر"
+ },
+ "Kembali ke Inbox": {
+  "en": "Back to Inbox",
+  "zh": "返回收件箱",
+  "ar": "العودة إلى صندوق البريد"
+ },
+ "Detail Pesan": {
+  "en": "Message Details",
+  "zh": "消息详情",
+  "ar": "تفاصيل الرسالة"
+ },
+ "Dari": {
+  "en": "From",
+  "zh": "来自",
+  "ar": "من"
+ },
+ "Kode": {
+  "en": "Code",
+  "zh": "验证码",
+  "ar": "الرمز"
+ },
+ "Kode terdeteksi": {
+  "en": "Detected code",
+  "zh": "检测到的验证码",
+  "ar": "الرمز المكتشف"
+ },
+ "Isi Pesan": {
+  "en": "Message Content",
+  "zh": "消息内容",
+  "ar": "محتوى الرسالة"
+ },
+ "Link di pesan ini": {
+  "en": "Links in this message",
+  "zh": "此消息中的链接",
+  "ar": "الروابط في هذه الرسالة"
+ },
+ "Kode: ": {
+  "en": "Code: ",
+  "zh": "验证码：",
+  "ar": "الرمز: "
+ },
+ "No": {
+  "en": "No.",
+  "zh": "编号",
+  "ar": "رقم"
+ },
+ "Sudah Join / Cek Lagi": {
+  "en": "I Have Joined / Check Again",
+  "zh": "已加入 / 重新检查",
+  "ar": "لقد انضممت / التحقق مجددًا"
+ },
+ "Belum join": {
+  "en": "Not joined yet",
+  "zh": "尚未加入",
+  "ar": "لم ينضم بعد"
+ },
+ "Sudah join": {
+  "en": "Already joined",
+  "zh": "已加入",
+  "ar": "انضم بالفعل"
+ },
+ "Sebagian channel/group tidak bisa dicek bot (bot mungkin belum jadi admin di sana). Bila kamu sudah join semua tapi tetap tertahan, hubungi admin.": {
+  "en": "Some channels/groups cannot be checked by the bot (the bot may not be an admin there yet). If you have joined everything but are still blocked, contact an admin.",
+  "zh": "部分频道/群组无法由机器人检查（机器人可能尚不是那里的管理员）。如果你已全部加入但仍被拦截，请联系管理员。",
+  "ar": "لا يستطيع البوت التحقق من بعض القنوات/المجموعات (ربما ليس مشرفًا هناك بعد). إذا انضممت إلى الكل وما زلت محظورًا، تواصل مع المشرف."
+ },
+ "Join semua channel/group di bawah, lalu tekan Sudah Join / Cek Lagi.": {
+  "en": "Join all the channels/groups below, then tap I Have Joined / Check Again.",
+  "zh": "加入下方所有频道/群组，然后点按已加入 / 重新检查。",
+  "ar": "انضم إلى جميع القنوات/المجموعات أدناه، ثم اضغط لقد انضممت / التحقق مجددًا."
+ },
+ "Satpam Join": {
+  "en": "Join Guard",
+  "zh": "加入守卫",
+  "ar": "حارس الانضمام"
+ },
+ "Sebelum memakai FIKMOTION, kamu wajib join channel/group berikut dulu.": {
+  "en": "Before using FIKMOTION, you must join the following channels/groups first.",
+  "zh": "使用 FIKMOTION 之前，你必须先加入以下频道/群组。",
+  "ar": "قبل استخدام FIKMOTION، يجب عليك الانضمام أولًا إلى القنوات/المجموعات التالية."
+ },
+ "Channel / Group": {
+  "en": "Channel / Group",
+  "zh": "频道 / 群组",
+  "ar": "القناة / المجموعة"
+ },
+ "Status": {
+  "en": "Status",
+  "zh": "状态",
+  "ar": "الحالة"
+ },
+ "Wajib join": {
+  "en": "Required to join",
+  "zh": "必须加入",
+  "ar": "الانضمام إلزامي"
+ },
+ "Join ": {
+  "en": "Join ",
+  "zh": "加入 ",
+  "ar": "انضم إلى "
+ },
+ "Referral Baru": {
+  "en": "New Referral",
+  "zh": "新推荐",
+  "ar": "إحالة جديدة"
+ },
+ "Diundang": {
+  "en": "Invited",
+  "zh": "受邀者",
+  "ar": "المدعو"
+ },
+ "Poin sekarang": {
+  "en": "Points now",
+  "zh": "当前积分",
+  "ar": "النقاط الآن"
+ },
+ " bergabung lewat link referral kamu. Kamu dapat 1 poin.": {
+  "en": " joined through your referral link. You earned 1 point.",
+  "zh": " 通过你的推荐链接加入了。你获得了 1 积分。",
+  "ar": " انضم عبر رابط الإحالة الخاص بك. حصلت على نقطة واحدة."
+ },
+ "Kamu dapat ": {
+  "en": "You earned ",
+  "zh": "你获得了 ",
+  "ar": "حصلت على "
+ },
+ "1 poin": {
+  "en": "1 point",
+  "zh": "1 积分",
+  "ar": "نقطة واحدة"
+ },
+ "Jumlah diundang": {
+  "en": "Number invited",
+  "zh": "已邀请人数",
+  "ar": "عدد المدعوين"
+ },
+ "Menu Referral": {
+  "en": "Referral Menu",
+  "zh": "推荐菜单",
+  "ar": "قائمة الإحالة"
+ },
+ "Salin Link Referral": {
+  "en": "Copy Referral Link",
+  "zh": "复制推荐链接",
+  "ar": "نسخ رابط الإحالة"
+ },
+ "Bagikan Link": {
+  "en": "Share Link",
+  "zh": "分享链接",
+  "ar": "مشاركة الرابط"
+ },
+ "Generate Alight Motion Premium gratis di FIKMOTION": {
+  "en": "Generate Alight Motion Premium for free on FIKMOTION",
+  "zh": "在 FIKMOTION 免费生成 Alight Motion Premium",
+  "ar": "أنشئ Alight Motion Premium مجانًا في FIKMOTION"
+ },
+ "Tukar ": {
+  "en": "Exchange ",
+  "zh": "兑换 ",
+  "ar": "استبدال "
+ },
+ " Limit (": {
+  "en": " Limit (",
+  "zh": " 限额（",
+  "ar": " حد ("
+ },
+ " Poin)": {
+  "en": " Points)",
+  "zh": " 积分）",
+  "ar": " نقاط)"
+ },
+ "Referral FIKMOTION": {
+  "en": "FIKMOTION Referral",
+  "zh": "FIKMOTION 推荐",
+  "ar": "إحالة FIKMOTION"
+ },
+ "Undang teman bergabung lewat link kamu. Setiap pengguna baru yang bergabung memberi kamu 1 poin.": {
+  "en": "Invite friends to join through your link. Every new user who joins gives you 1 point.",
+  "zh": "邀请朋友通过你的链接加入。每位新加入的用户都会给你 1 积分。",
+  "ar": "ادعُ أصدقاءك للانضمام عبر رابطك. كل مستخدم جديد ينضم يمنحك نقطة واحدة."
+ },
+ "Undang teman bergabung lewat link kamu. Setiap pengguna baru memberi kamu 1 poin.": {
+  "en": "Invite friends to join through your link. Every new user gives you 1 point.",
+  "zh": "邀请朋友通过你的链接加入。每位新用户都会给你 1 积分。",
+  "ar": "ادعُ أصدقاءك للانضمام عبر رابطك. كل مستخدم جديد يمنحك نقطة واحدة."
+ },
+ "Poin kamu": {
+  "en": "Your points",
+  "zh": "你的积分",
+  "ar": "نقاطك"
+ },
+ "Bonus limit hari ini": {
+  "en": "Today's bonus limit",
+  "zh": "今日奖励限额",
+  "ar": "حد المكافأة اليوم"
+ },
+ "Link referral kamu: ": {
+  "en": "Your referral link: ",
+  "zh": "你的推荐链接：",
+  "ar": "رابط الإحالة الخاص بك: "
+ },
+ "Link referral: ": {
+  "en": "Referral link: ",
+  "zh": "推荐链接：",
+  "ar": "رابط الإحالة: "
+ },
+ "Link referral belum tersedia, coba lagi sebentar.": {
+  "en": "The referral link is not available yet; try again in a moment.",
+  "zh": "推荐链接尚不可用，请稍后再试。",
+  "ar": "رابط الإحالة غير متاح بعد، حاول مرة أخرى بعد قليل."
+ },
+ "Paket": {
+  "en": "Package",
+  "zh": "套餐",
+  "ar": "الباقة"
+ },
+ "Harga poin": {
+  "en": "Point price",
+  "zh": "积分价格",
+  "ar": "سعر النقاط"
+ },
+ " limit": {
+  "en": " limit",
+  "zh": " 限额",
+  "ar": " حد"
+ },
+ " poin": {
+  "en": " points",
+  "zh": " 积分",
+  "ar": " نقاط"
+ },
+ "Tukar poin jadi limit": {
+  "en": "Exchange points for limit",
+  "zh": "用积分兑换限额",
+  "ar": "استبدال النقاط بحد"
+ },
+ "Bonus limit dari tukar poin berlaku hari ini dan reset 00.00 WIB.": {
+  "en": "Bonus limit from exchanging points is valid today and resets at 00:00 WIB.",
+  "zh": "兑换积分获得的奖励限额今日有效，并在 WIB 00:00 重置。",
+  "ar": "حد المكافأة من استبدال النقاط صالح اليوم ويُعاد ضبطه الساعة 00:00 بتوقيت WIB."
+ },
+ "Paket tukar:": {
+  "en": "Exchange packages:",
+  "zh": "兑换套餐：",
+  "ar": "باقات الاستبدال:"
+ },
+ "Poin Kurang": {
+  "en": "Not Enough Points",
+  "zh": "积分不足",
+  "ar": "نقاط غير كافية"
+ },
+ " butuh ": {
+  "en": " requires ",
+  "zh": " 需要 ",
+  "ar": " يحتاج إلى "
+ },
+ " poin. Poin kamu ": {
+  "en": " points. Your points are ",
+  "zh": " 积分。你的积分为 ",
+  "ar": " نقاط. نقاطك "
+ },
+ ", kurang ": {
+  "en": "; you need ",
+  "zh": "，还差 ",
+  "ar": "، ينقصك "
+ },
+ " poin lagi.": {
+  "en": " more points.",
+  "zh": " 积分。",
+  "ar": " نقاط أخرى."
+ },
+ "Undang teman lagi lewat menu Referral.": {
+  "en": "Invite more friends through the Referral menu.",
+  "zh": "通过推荐菜单邀请更多朋友。",
+  "ar": "ادعُ المزيد من الأصدقاء عبر قائمة الإحالة."
+ },
+ "Harga paket": {
+  "en": "Package price",
+  "zh": "套餐价格",
+  "ar": "سعر الباقة"
+ },
+ "Kurang": {
+  "en": "Short by",
+  "zh": "还差",
+  "ar": "النقص"
+ },
+ " poin menjadi ": {
+  "en": " points into ",
+  "zh": " 积分兑换为 ",
+  "ar": " نقاط إلى "
+ },
+ "Poin dipakai": {
+  "en": "Points used",
+  "zh": "已用积分",
+  "ar": "النقاط المستخدمة"
+ },
+ "Poin tersisa": {
+  "en": "Points remaining",
+  "zh": "剩余积分",
+  "ar": "النقاط المتبقية"
+ },
+ "Tukar Poin Berhasil": {
+  "en": "Point Exchange Successful",
+  "zh": "积分兑换成功",
+  "ar": "تم استبدال النقاط بنجاح"
+ },
+ "Bonus ": {
+  "en": "Bonus ",
+  "zh": "奖励 ",
+  "ar": "مكافأة "
+ },
+ " limit hari ini sudah ditambahkan.": {
+  "en": " limit for today has been added.",
+  "zh": " 今日限额已添加。",
+  "ar": " حد لليوم تمت إضافتها."
+ },
+ " limit hari ini ditambahkan.": {
+  "en": " limit for today added.",
+  "zh": " 今日限额已添加。",
+  "ar": " حد لليوم تمت إضافتها."
+ },
+ "Sisa limit hari ini": {
+  "en": "Remaining limit today",
+  "zh": "今日剩余额度",
+  "ar": "الحد المتبقي اليوم"
+ },
+ "Generate Sekarang": {
+  "en": "Generate Now",
+  "zh": "立即生成",
+  "ar": "إنشاء الآن"
+ },
+ "bonus limit hari ini": {
+  "en": "bonus limit today",
+  "zh": "今日奖励限额",
+  "ar": "حد مكافأة اليوم"
+ },
+ "Kedaluwarsa": {
+  "en": "Expires",
+  "zh": "到期时间",
+  "ar": "انتهاء الصلاحية"
+ },
+ "Kuota habis": {
+  "en": "Quota used up",
+  "zh": "配额已用完",
+  "ar": "نفدت الحصة"
+ },
+ "Aktif": {
+  "en": "Active",
+  "zh": "已激活",
+  "ar": "نشط"
+ },
+ "Hadiah": {
+  "en": "Reward",
+  "zh": "奖励",
+  "ar": "المكافأة"
+ },
+ "Terpakai": {
+  "en": "Used",
+  "zh": "已使用",
+  "ar": "المستخدم"
+ },
+ "Kode Redeem": {
+  "en": "Redeem Code",
+  "zh": "兑换码",
+  "ar": "رمز الاستبدال"
+ },
+ "Tukar Kode Lain": {
+  "en": "Redeem Another Code",
+  "zh": "兑换其他代码",
+  "ar": "استرداد رمز آخر"
+ },
+ "Kode Tidak Ditemukan": {
+  "en": "Code Not Found",
+  "zh": "未找到代码",
+  "ar": "لم يتم العثور على الرمز"
+ },
+ "Kode redeem tidak ditemukan. Periksa lagi tulisannya.": {
+  "en": "The redeem code was not found. Check the spelling again.",
+  "zh": "未找到兑换码。请再次检查拼写。",
+  "ar": "لم يتم العثور على رمز الاسترداد. تحقق من كتابته مجددًا."
+ },
+ "Kode Sudah Dipakai": {
+  "en": "Code Already Used",
+  "zh": "代码已使用",
+  "ar": "تم استخدام الرمز بالفعل"
+ },
+ "Kamu sudah menukar kode ini. Sekali per user per kode.": {
+  "en": "You have already redeemed this code. Once per user per code.",
+  "zh": "你已经兑换过此代码。每个代码每位用户只能兑换一次。",
+  "ar": "لقد استرددت هذا الرمز بالفعل. مرة واحدة لكل مستخدم لكل رمز."
+ },
+ "Kode Kedaluwarsa": {
+  "en": "Code Expired",
+  "zh": "代码已过期",
+  "ar": "انتهت صلاحية الرمز"
+ },
+ "Kode redeem ini sudah kedaluwarsa.": {
+  "en": "This redeem code has expired.",
+  "zh": "此兑换码已过期。",
+  "ar": "انتهت صلاحية رمز الاسترداد هذا."
+ },
+ "Kuota Kode Habis": {
+  "en": "Code Quota Used Up",
+  "zh": "代码配额已用完",
+  "ar": "نفدت حصة الرمز"
+ },
+ "Kuota pemakaian kode ini sudah habis.": {
+  "en": "The usage quota for this code has run out.",
+  "zh": "此代码的使用配额已用完。",
+  "ar": "نفدت حصة استخدام هذا الرمز."
+ },
+ "Redeem Berhasil": {
+  "en": "Redeem Successful",
+  "zh": "兑换成功",
+  "ar": "تم الاسترداد بنجاح"
+ },
+ " sudah ditambahkan.": {
+  "en": " has been added.",
+  "zh": " 已添加。",
+  "ar": " تمت إضافتها."
+ },
+ " ditambahkan.": {
+  "en": " added.",
+  "zh": " 已添加。",
+  "ar": " تمت إضافتها."
+ },
+ "Kode Redeem Baru": {
+  "en": "New Redeem Code",
+  "zh": "新兑换码",
+  "ar": "رمز استرداد جديد"
+ },
+ "Admin membagikan kode redeem baru. Tekan button Redeem Sekarang di bawah untuk langsung menukar hadiah ": {
+  "en": "An admin is sharing a new redeem code. Tap the Redeem Now button below to instantly redeem the reward ",
+  "zh": "管理员分享了一个新兑换码。点按下方立即兑换按钮，即可兑换奖励 ",
+  "ar": "يشارك المشرف رمز استرداد جديدًا. اضغط زر الاسترداد الآن أدناه لاسترداد مكافأة "
+ },
+ ", atau ketuk kodenya untuk menyalin.": {
+  "en": ", or tap the code to copy it.",
+  "zh": "，或点按代码复制。",
+  "ar": "، أو اضغط الرمز لنسخه."
+ },
+ "Admin membagikan kode redeem baru.": {
+  "en": "An admin is sharing a new redeem code.",
+  "zh": "管理员分享了一个新兑换码。",
+  "ar": "يشارك المشرف رمز استرداد جديدًا."
+ },
+ "Kode redeem: ": {
+  "en": "Redeem code: ",
+  "zh": "兑换码：",
+  "ar": "رمز الاسترداد: "
+ },
+ "Kuota pakai": {
+  "en": "Usage quota",
+  "zh": "使用配额",
+  "ar": "حصة الاستخدام"
+ },
+ " user": {
+  "en": " users",
+  "zh": " 位用户",
+  "ar": " مستخدم"
+ },
+ "Sekali per user per kode. Kuota terbatas, siapa cepat dia dapat.": {
+  "en": "Once per user per code. Quota is limited; first come, first served.",
+  "zh": "每个代码每位用户只能兑换一次。配额有限，先到先得。",
+  "ar": "مرة واحدة لكل مستخدم لكل رمز. الحصة محدودة، الأولوية لمن يأتي أولًا."
+ },
+ "Tekan Redeem Sekarang untuk langsung menukar. Sekali per user per kode.": {
+  "en": "Tap Redeem Now to redeem instantly. Once per user per code.",
+  "zh": "点按立即兑换即可兑换。每个代码每位用户只能兑换一次。",
+  "ar": "اضغط الاسترداد الآن للاسترداد فورًا. مرة واحدة لكل مستخدم لكل رمز."
+ },
+ "Redeem Sekarang": {
+  "en": "Redeem Now",
+  "zh": "立即兑换",
+  "ar": "استبدل الآن"
+ },
+ "Salin Kode": {
+  "en": "Copy Code",
+  "zh": "复制代码",
+  "ar": "نسخ الرمز"
+ },
+ "Klaim Bonus Hari Ini": {
+  "en": "Claim Today's Bonus",
+  "zh": "领取今日奖励",
+  "ar": "المطالبة بمكافأة اليوم"
+ },
+ "Leaderboard": {
+  "en": "Leaderboard",
+  "zh": "排行榜",
+  "ar": "لوحة المتصدرين"
+ },
+ "Bonus Harian Diklaim": {
+  "en": "Daily Bonus Claimed",
+  "zh": "每日奖励已领取",
+  "ar": "تمت المطالبة بالمكافأة اليومية"
+ },
+ "Klaim Bonus Harian": {
+  "en": "Claim Daily Bonus",
+  "zh": "领取每日奖励",
+  "ar": "المطالبة بالمكافأة اليومية"
+ },
+ "Bonus hari ini sudah kamu klaim. Balik lagi besok setelah 00.00 WIB biar streak lanjut.": {
+  "en": "You have already claimed today's bonus. Come back tomorrow after 00:00 WIB to keep your streak going.",
+  "zh": "你已领取今日奖励。明天 WIB 00:00 后再来，以延续连签。",
+  "ar": "لقد طالبت بمكافأة اليوم بالفعل. عد غدًا بعد الساعة 00:00 بتوقيت WIB لمواصلة السلسلة."
+ },
+ "Bonus hari ini sudah diklaim. Balik lagi besok setelah 00.00 WIB.": {
+  "en": "Today's bonus has already been claimed. Come back tomorrow after 00:00 WIB.",
+  "zh": "今日奖励已领取。明天 WIB 00:00 后再来。",
+  "ar": "تمت المطالبة بمكافأة اليوم بالفعل. عد غدًا بعد الساعة 00:00 بتوقيت WIB."
+ },
+ "Klaim sekali sehari dapat bonus limit hari ini. Klaim tiap hari biar streak naik, hari ke-7 bonusnya lebih besar.": {
+  "en": "Claim once a day to get today's bonus limit. Claim every day to build your streak; the day-7 bonus is bigger.",
+  "zh": "每天领取一次即可获得今日奖励限额。每天领取可提升连签，第 7 天奖励更大。",
+  "ar": "طالب مرة واحدة يوميًا للحصول على حد مكافأة اليوم. طالب كل يوم لزيادة سلسلتك، ومكافأة اليوم السابع أكبر."
+ },
+ "Klaim sekali sehari dapat bonus limit hari ini.": {
+  "en": "Claim once a day to get today's bonus limit.",
+  "zh": "每天领取一次即可获得今日奖励限额。",
+  "ar": "طالب مرة واحدة يوميًا للحصول على حد مكافأة اليوم."
+ },
+ "Status hari ini": {
+  "en": "Today's status",
+  "zh": "今日状态",
+  "ar": "حالة اليوم"
+ },
+ "Sudah klaim": {
+  "en": "Already claimed",
+  "zh": "已领取",
+  "ar": "تمت المطالبة"
+ },
+ "Belum klaim": {
+  "en": "Not claimed yet",
+  "zh": "尚未领取",
+  "ar": "لم تتم المطالبة بعد"
+ },
+ "Streak kamu": {
+  "en": "Your streak",
+  "zh": "你的连签",
+  "ar": "سلسلتك"
+ },
+ " hari": {
+  "en": " days",
+  "zh": " 天",
+  "ar": " أيام"
+ },
+ "Bonus klaim berikutnya": {
+  "en": "Next claim bonus",
+  "zh": "下次领取奖励",
+  "ar": "مكافأة المطالبة التالية"
+ },
+ "Bonus diterima": {
+  "en": "Bonus received",
+  "zh": "已收到奖励",
+  "ar": "المكافأة المستلمة"
+ },
+ "Bisa klaim lagi": {
+  "en": "Can claim again",
+  "zh": "可再次领取",
+  "ar": "يمكن المطالبة مجددًا"
+ },
+ "Besok setelah 00.00 WIB": {
+  "en": "Tomorrow after 00:00 WIB",
+  "zh": "明天 WIB 00:00 后",
+  "ar": "غدًا بعد الساعة 00:00 بتوقيت WIB"
+ },
+ "Sekarang": {
+  "en": "Now",
+  "zh": "现在",
+  "ar": "الآن"
+ },
+ "Streak: ": {
+  "en": "Streak: ",
+  "zh": "连签：",
+  "ar": "السلسلة: "
+ },
+ "Streak": {
+  "en": "Streak",
+  "zh": "连签",
+  "ar": "السلسلة"
+ },
+ "Bonus": {
+  "en": "Bonus",
+  "zh": "奖励",
+  "ar": "المكافأة"
+ },
+ "Referral": {
+  "en": "Referral",
+  "zh": "推荐",
+  "ar": "الإحالة"
+ },
+ "diundang": {
+  "en": "invited",
+  "zh": "已邀请",
+  "ar": "مدعو"
+ },
+ "Generate": {
+  "en": "Generate",
+  "zh": "生成",
+  "ar": "إنشاء"
+ },
+ "aktivasi": {
+  "en": "activations",
+  "zh": "次激活",
+  "ar": "عمليات تفعيل"
+ },
+ "Poin": {
+  "en": "Points",
+  "zh": "积分",
+  "ar": "النقاط"
+ },
+ "poin": {
+  "en": "points",
+  "zh": "积分",
+  "ar": "نقاط"
+ },
+ "(Kamu)": {
+  "en": "(You)",
+  "zh": "（你）",
+  "ar": "(أنت)"
+ },
+ " - halaman ": {
+  "en": " - page ",
+  "zh": " - 第 ",
+  "ar": " - صفحة "
+ },
+ "Peringkat": {
+  "en": "Rank",
+  "zh": "排名",
+  "ar": "الترتيب"
+ },
+ "Nama": {
+  "en": "Name",
+  "zh": "名称",
+  "ar": "الاسم"
+ },
+ "Belum ada data leaderboard.": {
+  "en": "No leaderboard data yet.",
+  "zh": "尚无排行榜数据。",
+  "ar": "لا توجد بيانات لوحة متصدرين بعد."
+ },
+ "Halaman ": {
+  "en": "Page ",
+  "zh": "第 ",
+  "ar": "صفحة "
+ },
+ "Halaman": {
+  "en": "Page",
+  "zh": "页码",
+  "ar": "الصفحة"
+ },
+ "Leaderboard FIKMOTION": {
+  "en": "FIKMOTION Leaderboard",
+  "zh": "FIKMOTION 排行榜",
+  "ar": "لوحة متصدرين FIKMOTION"
+ },
+ "Kategori aktif: ": {
+  "en": "Active category: ",
+  "zh": "当前类别：",
+  "ar": "الفئة النشطة: "
+ },
+ ". Pilih kategori lain pakai tombol di bawah, pindah halaman pakai Back dan Next.": {
+  "en": ". Choose another category with the buttons below, and change pages with Back and Next.",
+  "zh": "。使用下方按钮选择其他类别，使用 Back 和 Next 翻页。",
+  "ar": ". اختر فئة أخرى باستخدام الأزرار أدناه، وتنقّل بين الصفحات باستخدام Back و Next."
+ },
+ "Peringkat kamu": {
+  "en": "Your rank",
+  "zh": "你的排名",
+  "ar": "ترتيبك"
+ },
+ " kamu": {
+  "en": " yours",
+  "zh": " 你的",
+  "ar": " الخاص بك"
+ },
+ " (halaman ": {
+  "en": " (page ",
+  "zh": "（第 ",
+  "ar": " (صفحة "
+ },
+ "Peringkat kamu: ": {
+  "en": "Your rank: ",
+  "zh": "你的排名：",
+  "ar": "ترتيبك: "
+ },
+ "Nama: ": {
+  "en": "Name: ",
+  "zh": "名称：",
+  "ar": "الاسم: "
+ },
+ "Limit hari ini: ": {
+  "en": "Today's limit: ",
+  "zh": "今日限额：",
+  "ar": "حد اليوم: "
+ },
+ " dari ": {
+  "en": " of ",
+  "zh": " / ",
+  "ar": " من "
+ },
+ " (reset 00.00 WIB)": {
+  "en": " (resets at 00:00 WIB)",
+  "zh": "（WIB 00:00 重置）",
+  "ar": " (يُعاد ضبطه الساعة 00:00 بتوقيت WIB)"
+ },
+ "Cek Status Premium": {
+  "en": "Check Premium Status",
+  "zh": "查看 Premium 状态",
+  "ar": "التحقق من حالة Premium"
+ },
+ "Profil & Limit": {
+  "en": "Profile & Limit",
+  "zh": "个人资料与限额",
+  "ar": "الملف الشخصي والحد"
+ },
+ "Riwayat": {
+  "en": "History",
+  "zh": "历史记录",
+  "ar": "السجل"
+ },
+ "Inbox": {
+  "en": "Inbox",
+  "zh": "收件箱",
+  "ar": "صندوق البريد"
+ },
+ "Status Server": {
+  "en": "Server Status",
+  "zh": "服务器状态",
+  "ar": "حالة الخادم"
+ },
+ "Cek ID": {
+  "en": "Check ID",
+  "zh": "查看 ID",
+  "ar": "التحقق من المعرف"
+ },
+ "Transfer Limit": {
+  "en": "Transfer Limit",
+  "zh": "转账限额",
+  "ar": "تحويل الحد"
+ },
+ "Panduan": {
+  "en": "Guide",
+  "zh": "指南",
+  "ar": "الدليل"
+ },
+ "FAQ": {
+  "en": "FAQ",
+  "zh": "常见问题",
+  "ar": "الأسئلة الشائعة"
+ },
+ "Naik Role": {
+  "en": "Upgrade Role",
+  "zh": "提升角色",
+  "ar": "ترقية الدور"
+ },
+ "Web FIKMOTION": {
+  "en": "FIKMOTION Web",
+  "zh": "FIKMOTION 网站",
+  "ar": "موقع FIKMOTION"
+ },
+ "Fitur FIKMOTION": {
+  "en": "FIKMOTION Features",
+  "zh": "FIKMOTION 功能",
+  "ar": "ميزات FIKMOTION"
+ },
+ "Semua fitur lain ada di sini, menu utama tetap bersih.": {
+  "en": "All other features are here, keeping the main menu clean.",
+  "zh": "所有其他功能都在这里，主菜单保持简洁。",
+  "ar": "جميع الميزات الأخرى موجودة هنا، لتبقى القائمة الرئيسية نظيفة."
+ },
+ "Keterangan": {
+  "en": "Description",
+  "zh": "说明",
+  "ar": "الوصف"
+ },
+ "Periksa email di riwayat bot": {
+  "en": "Check emails in the bot history",
+  "zh": "查看机器人历史记录中的邮箱",
+  "ar": "التحقق من رسائل البريد في سجل البوت"
+ },
+ "Role, sisa limit, total generate": {
+  "en": "Role, remaining limit, total generated",
+  "zh": "角色、剩余限额、生成总数",
+  "ar": "الدور، الحد المتبقي، إجمالي الإنشاء"
+ },
+ "Akun tersimpan + export": {
+  "en": "Saved accounts + export",
+  "zh": "已保存账号 + 导出",
+  "ar": "الحسابات المحفوظة + التصدير"
+ },
+ "Baca inbox akun terakhir langsung di bot": {
+  "en": "Read the latest account's inbox directly in the bot",
+  "zh": "直接在机器人中阅读最新账号的收件箱",
+  "ar": "قراءة صندوق بريد أحدث حساب مباشرة في البوت"
+ },
+ "Server normal + up time": {
+  "en": "Server normal + uptime",
+  "zh": "服务器正常 + 运行时间",
+  "ar": "الخادم طبيعي + وقت التشغيل"
+ },
+ "Kartu ID saya atau user lain via username: foto, DC, warna profil, estimasi buat": {
+  "en": "My ID card or another user's via username: photo, DC, profile color, creation estimate",
+  "zh": "我的 ID 卡或通过用户名查看其他用户：照片、DC、资料颜色、创建估算",
+  "ar": "بطاقة معرّفي أو مستخدم آخر عبر اسم المستخدم: الصورة، DC، لون الملف الشخصي، تقدير الإنشاء"
+ },
+ "Kirim limit ke user lain, bebas tanpa batas": {
+  "en": "Send limit to other users, freely with no cap",
+  "zh": "向其他用户发送限额，自由无上限",
+  "ar": "إرسال الحد إلى مستخدمين آخرين، بحرية دون سقف"
+ },
+ "Undang teman, kumpulkan poin, tukar limit": {
+  "en": "Invite friends, collect points, exchange for limit",
+  "zh": "邀请朋友、收集积分、兑换限额",
+  "ar": "ادعُ الأصدقاء، واجمع النقاط، واستبدلها بحد"
+ },
+ "Bonus limit tiap hari + streak": {
+  "en": "Daily bonus limit + streak",
+  "zh": "每日奖励限额 + 连签",
+  "ar": "حد مكافأة يومي + سلسلة"
+ },
+ "Tukar kode dari admin jadi poin/limit": {
+  "en": "Redeem codes from admins for points/limit",
+  "zh": "将管理员的代码兑换为积分/限额",
+  "ar": "استرداد رموز المشرف مقابل نقاط/حد"
+ },
+ "Cara pakai lengkap": {
+  "en": "Complete how-to guide",
+  "zh": "完整使用方法",
+  "ar": "طريقة الاستخدام الكاملة"
+ },
+ "Pertanyaan yang sering ditanya": {
+  "en": "Frequently asked questions",
+  "zh": "常见问题",
+  "ar": "الأسئلة المتكررة"
+ },
+ "Minta limit lebih besar": {
+  "en": "Request a larger limit",
+  "zh": "申请更大的限额",
+  "ar": "طلب حد أكبر"
+ },
+ "Buka versi web": {
+  "en": "Open the web version",
+  "zh": "打开网页版",
+  "ar": "فتح نسخة الويب"
+ },
+ "Daftar fitur": {
+  "en": "Feature list",
+  "zh": "功能列表",
+  "ar": "قائمة الميزات"
+ },
+ "Pilih fitur di bawah.": {
+  "en": "Choose a feature below.",
+  "zh": "在下方选择功能。",
+  "ar": "اختر ميزة أدناه."
+ },
+ "Januari": {
+  "en": "January",
+  "zh": "一月",
+  "ar": "يناير"
+ },
+ "Februari": {
+  "en": "February",
+  "zh": "二月",
+  "ar": "فبراير"
+ },
+ "Maret": {
+  "en": "March",
+  "zh": "三月",
+  "ar": "مارس"
+ },
+ "April": {
+  "en": "April",
+  "zh": "四月",
+  "ar": "أبريل"
+ },
+ "Mei": {
+  "en": "May",
+  "zh": "五月",
+  "ar": "مايو"
+ },
+ "Juni": {
+  "en": "June",
+  "zh": "六月",
+  "ar": "يونيو"
+ },
+ "Juli": {
+  "en": "July",
+  "zh": "七月",
+  "ar": "يوليو"
+ },
+ "Agustus": {
+  "en": "August",
+  "zh": "八月",
+  "ar": "أغسطس"
+ },
+ "September": {
+  "en": "September",
+  "zh": "九月",
+  "ar": "سبتمبر"
+ },
+ "Oktober": {
+  "en": "October",
+  "zh": "十月",
+  "ar": "أكتوبر"
+ },
+ "November": {
+  "en": "November",
+  "zh": "十一月",
+  "ar": "نوفمبر"
+ },
+ "Desember": {
+  "en": "December",
+  "zh": "十二月",
+  "ar": "ديسمبر"
+ },
+ "Rendah (di luar data)": {
+  "en": "Low (outside data)",
+  "zh": "低（数据范围外）",
+  "ar": "منخفض (خارج البيانات)"
+ },
+ "Tinggi": {
+  "en": "High",
+  "zh": "高",
+  "ar": "مرتفع"
+ },
+ "Sedang": {
+  "en": "Medium",
+  "zh": "中",
+  "ar": "متوسط"
+ },
+ "Rendah": {
+  "en": "Low",
+  "zh": "低",
+  "ar": "منخفض"
+ },
+ "Merah": {
+  "en": "Red",
+  "zh": "红色",
+  "ar": "أحمر"
+ },
+ "Oranye": {
+  "en": "Orange",
+  "zh": "橙色",
+  "ar": "برتقالي"
+ },
+ "Ungu": {
+  "en": "Purple",
+  "zh": "紫色",
+  "ar": "بنفسجي"
+ },
+ "Hijau": {
+  "en": "Green",
+  "zh": "绿色",
+  "ar": "أخضر"
+ },
+ "Cyan": {
+  "en": "Cyan",
+  "zh": "青色",
+  "ar": "سماوي"
+ },
+ "Biru": {
+  "en": "Blue",
+  "zh": "蓝色",
+  "ar": "أزرق"
+ },
+ "Pink": {
+  "en": "Pink",
+  "zh": "粉色",
+  "ar": "وردي"
+ },
+ "Warna ": {
+  "en": "Color ",
+  "zh": "颜色 ",
+  "ar": "اللون "
+ },
+ "User Normal": {
+  "en": "Normal User",
+  "zh": "普通用户",
+  "ar": "مستخدم عادي"
+ },
+ "DC tidak terdeteksi": {
+  "en": "DC not detected",
+  "zh": "未检测到数据中心",
+  "ar": "لم يتم اكتشاف مركز البيانات"
+ },
+ "Tidak": {
+  "en": "No",
+  "zh": "否",
+  "ar": "لا"
+ },
+ "Ya": {
+  "en": "Yes",
+  "zh": "是",
+  "ar": "نعم"
+ },
+ "NAMA LENGKAP": {
+  "en": "FULL NAME",
+  "zh": "全名",
+  "ar": "الاسم الكامل"
+ },
+ "WARNA PROFIL": {
+  "en": "PROFILE COLOR",
+  "zh": "资料颜色",
+  "ar": "لون الملف الشخصي"
+ },
+ "STATUS AKUN": {
+  "en": "ACCOUNT STATUS",
+  "zh": "账号状态",
+  "ar": "حالة الحساب"
+ },
+ "ESTIMASI BUAT": {
+  "en": "ESTIMATED CREATION",
+  "zh": "预估创建时间",
+  "ar": "الإنشاء التقديري"
+ },
+ "Peringkat referral, generate, aktivasi email sendiri, poin": {
+  "en": "Referral, generate, own-email activation, and point rankings",
+  "zh": "推荐、生成、自己邮箱激活和积分排名",
+  "ar": "ترتيب الإحالة والإنشاء وتفعيل البريد الخاص والنقاط"
+ },
+ "Kartu ID Telegram. Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.": {
+  "en": "Telegram ID card. Tap the ID to copy it, or use the Copy button below.",
+  "zh": "Telegram ID 卡。点按 ID 即可复制，或使用下方的复制按钮。",
+  "ar": "بطاقة معرف تيليغرام. اضغط على المعرف لنسخه، أو استخدم زر النسخ بالأسفل."
+ },
+ "Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.": {
+  "en": "Tap the ID to copy it, or use the Copy button below.",
+  "zh": "点按 ID 即可复制，或使用下方的复制按钮。",
+  "ar": "اضغط على المعرف لنسخه، أو استخدم زر النسخ بالأسفل."
+ },
+ "Cek ID Saya": {
+  "en": "Check My ID",
+  "zh": "查看我的 ID",
+  "ar": "تحقق من معرفي"
+ },
+ "Cek ID User Lain": {
+  "en": "Check Another User's ID",
+  "zh": "查看其他用户的 ID",
+  "ar": "تحقق من معرف مستخدم آخر"
+ },
+ "Pilih User / Bot / Group / Channel": {
+  "en": "Choose User / Bot / Group / Channel",
+  "zh": "选择用户 / 机器人 / 群组 / 频道",
+  "ar": "اختر مستخدمًا / روبوتًا / مجموعة / قناة"
+ },
+ "Cek ID Telegram": {
+  "en": "Check Telegram ID",
+  "zh": "查看 Telegram ID",
+  "ar": "تحقق من معرف تيليغرام"
+ },
+ "Lihat kartu ID kamu, atau cek kartu ID pengguna Telegram lain.": {
+  "en": "View your ID card, or check another Telegram user's ID card.",
+  "zh": "查看你的 ID 卡，或查看其他 Telegram 用户的 ID 卡。",
+  "ar": "اعرض بطاقة معرفك، أو تحقق من بطاقة معرف مستخدم تيليغرام آخر."
+ },
+ "Kartu ID akun kamu": {
+  "en": "Your account ID card",
+  "zh": "你的账户 ID 卡",
+  "ar": "بطاقة معرف حسابك"
+ },
+ "Kirim @username, ID Telegram, forward pesan target, atau share kontak target": {
+  "en": "Send an @username, Telegram ID, forward the target's message, or share the target's contact",
+  "zh": "发送 @用户名、Telegram ID、转发目标消息，或分享目标联系人",
+  "ar": "أرسل @اسم المستخدم أو معرف تيليغرام، أو أعد توجيه رسالة الهدف، أو شارك جهة اتصال الهدف"
+ },
+ "Pilih Chat": {
+  "en": "Choose Chat",
+  "zh": "选择聊天",
+  "ar": "اختر محادثة"
+ },
+ "Pilih user, bot, group, atau channel dari daftar kontak Telegram kamu": {
+  "en": "Choose a user, bot, group, or channel from your Telegram contacts list",
+  "zh": "从你的 Telegram 联系人列表中选择用户、机器人、群组或频道",
+  "ar": "اختر مستخدمًا أو روبوتًا أو مجموعة أو قناة من قائمة جهات اتصال تيليغرام لديك"
+ },
+ "Kartu berisi foto profil, nama, ID, username, data center, warna profil, Premium, status akun, dan estimasi tanggal buat.": {
+  "en": "The card contains the profile photo, name, ID, username, data center, profile color, Premium, account status, and estimated creation date.",
+  "zh": "卡片包含头像、名称、ID、用户名、数据中心、资料颜色、Premium、账户状态和预估创建日期。",
+  "ar": "تحتوي البطاقة على صورة الملف الشخصي والاسم والمعرف واسم المستخدم ومركز البيانات ولون الملف الشخصي وPremium وحالة الحساب وتاريخ الإنشاء التقديري."
+ },
+ "Lihat kartu ID kamu, atau cek pengguna lain.": {
+  "en": "View your ID card, or check another user.",
+  "zh": "查看你的 ID 卡，或查看其他用户。",
+  "ar": "اعرض بطاقة معرفك، أو تحقق من مستخدم آخر."
+ },
+ "Pilih di bawah.": {
+  "en": "Choose below.",
+  "zh": "请在下方选择。",
+  "ar": "اختر من الأسفل."
+ },
+ "Pilih User": {
+  "en": "Choose User",
+  "zh": "选择用户",
+  "ar": "اختر مستخدمًا"
+ },
+ "Pilih Bot": {
+  "en": "Choose Bot",
+  "zh": "选择机器人",
+  "ar": "اختر روبوتًا"
+ },
+ "Pilih Group": {
+  "en": "Choose Group",
+  "zh": "选择群组",
+  "ar": "اختر مجموعة"
+ },
+ "Pilih Channel": {
+  "en": "Choose Channel",
+  "zh": "选择频道",
+  "ar": "اختر قناة"
+ },
+ "Pilih user, bot, group, atau channel": {
+  "en": "Choose a user, bot, group, or channel",
+  "zh": "选择用户、机器人、群组或频道",
+  "ar": "اختر مستخدمًا أو روبوتًا أو مجموعة أو قناة"
+ },
+ "Tekan tombol di bawah, lalu pilih dari daftar Telegram kamu:": {
+  "en": "Press a button below, then choose from your Telegram list:",
+  "zh": "按下方按钮，然后从你的 Telegram 列表中选择：",
+  "ar": "اضغط على زر بالأسفل، ثم اختر من قائمة تيليغرام لديك:"
+ },
+ "untuk kontak,": {
+  "en": "for contacts,",
+  "zh": "用于联系人，",
+  "ar": "لجهات الاتصال،"
+ },
+ "untuk bot,": {
+  "en": "for bots,",
+  "zh": "用于机器人，",
+  "ar": "للروبوتات،"
+ },
+ "untuk group,": {
+  "en": "for groups,",
+  "zh": "用于群组，",
+  "ar": "للمجموعات،"
+ },
+ "untuk channel.": {
+  "en": "for channels.",
+  "zh": "用于频道。",
+  "ar": "للقنوات."
+ },
+ "Tekan": {
+  "en": "Press",
+  "zh": "按",
+  "ar": "اضغط"
+ },
+ "untuk kembali.": {
+  "en": "to go back.",
+  "zh": "即可返回。",
+  "ar": "للعودة."
+ },
+ "Picker ditutup.": {
+  "en": "Picker closed.",
+  "zh": "选择器已关闭。",
+  "ar": "تم إغلاق أداة الاختيار."
+ },
+ "NAMA CHANNEL": {
+  "en": "CHANNEL NAME",
+  "zh": "频道名称",
+  "ar": "اسم القناة"
+ },
+ "NAMA GROUP": {
+  "en": "GROUP NAME",
+  "zh": "群组名称",
+  "ar": "اسم المجموعة"
+ },
+ "TIPE": {
+  "en": "TYPE",
+  "zh": "类型",
+  "ar": "النوع"
+ },
+ "JUMLAH MEMBER": {
+  "en": "MEMBER COUNT",
+  "zh": "成员数量",
+  "ar": "عدد الأعضاء"
+ },
+ "Salin ID": {
+  "en": "Copy ID",
+  "zh": "复制 ID",
+  "ar": "نسخ المعرف"
+ },
+ "Salin Username": {
+  "en": "Copy Username",
+  "zh": "复制用户名",
+  "ar": "نسخ اسم المستخدم"
+ },
+ "Tipe": {
+  "en": "Type",
+  "zh": "类型",
+  "ar": "النوع"
+ },
+ "Member": {
+  "en": "Members",
+  "zh": "成员",
+  "ar": "الأعضاء"
+ },
+ "Estimasi Buat": {
+  "en": "Estimated Creation",
+  "zh": "预估创建时间",
+  "ar": "الإنشاء التقديري"
+ },
+ "Nama Channel": {
+  "en": "Channel Name",
+  "zh": "频道名称",
+  "ar": "اسم القناة"
+ },
+ "Nama Group": {
+  "en": "Group Name",
+  "zh": "群组名称",
+  "ar": "اسم المجموعة"
+ },
+ "Warna Profil": {
+  "en": "Profile Color",
+  "zh": "资料颜色",
+  "ar": "لون الملف الشخصي"
+ },
+ "Jumlah Member": {
+  "en": "Member Count",
+  "zh": "成员数量",
+  "ar": "عدد الأعضاء"
+ },
+ "Rentang Kemungkinan": {
+  "en": "Possible Range",
+  "zh": "可能范围",
+  "ar": "النطاق المحتمل"
+ },
+ "Keyakinan Estimasi": {
+  "en": "Estimate Confidence",
+  "zh": "预估可信度",
+  "ar": "ثقة التقدير"
+ },
+ "Memproses pilihan kamu...": {
+  "en": "Processing your selection...",
+  "zh": "正在处理你的选择...",
+  "ar": "جارٍ معالجة اختيارك..."
+ },
+ "Pilihan user tidak terbaca. Coba Pilih Chat lagi.": {
+  "en": "The user selection could not be read. Try Choose Chat again.",
+  "zh": "无法读取所选用户。请再次尝试选择聊天。",
+  "ar": "تعذر قراءة اختيار المستخدم. حاول اختيار محادثة مرة أخرى."
+ },
+ "Pilihan chat tidak terbaca. Coba Pilih Chat lagi.": {
+  "en": "The chat selection could not be read. Try Choose Chat again.",
+  "zh": "无法读取所选聊天。请再次尝试选择聊天。",
+  "ar": "تعذر قراءة اختيار المحادثة. حاول اختيار محادثة مرة أخرى."
+ },
+ "Kirim salah satu cara ini ke chat ini:": {
+  "en": "Send one of these to this chat:",
+  "zh": "将以下任一内容发送到此聊天：",
+  "ar": "أرسل أحد هذه إلى هذه المحادثة:"
+ },
+ "@username pengguna Telegram": {
+  "en": "A Telegram user's @username",
+  "zh": "Telegram 用户的 @用户名",
+  "ar": "@اسم مستخدم تيليغرام"
+ },
+ "ID Telegram numerik": {
+  "en": "Numeric Telegram ID",
+  "zh": "数字 Telegram ID",
+  "ar": "معرف تيليغرام الرقمي"
+ },
+ "Forward pesan dari target ke bot ini": {
+  "en": "Forward a message from the target to this bot",
+  "zh": "将目标的消息转发给此机器人",
+  "ar": "أعد توجيه رسالة من الهدف إلى هذا الروبوت"
+ },
+ "Share kontak target ke bot ini": {
+  "en": "Share the target's contact with this bot",
+  "zh": "将目标联系人分享给此机器人",
+  "ar": "شارك جهة اتصال الهدف مع هذا الروبوت"
+ },
+ "Contoh username": {
+  "en": "Example username",
+  "zh": "用户名示例",
+  "ar": "مثال على اسم المستخدم"
+ },
+ "Contoh link": {
+  "en": "Example link",
+  "zh": "链接示例",
+  "ar": "مثال على الرابط"
+ },
+ "Contoh ID": {
+  "en": "Example ID",
+  "zh": "ID 示例",
+  "ar": "مثال على المعرف"
+ },
+ "Username user pribadi yang belum pernah interaksi dengan bot ini kadang tidak bisa di-resolve Telegram dari username saja. Kalau itu terjadi, forward pesan target atau share kontaknya, bot langsung bisa membuat kartunya.": {
+  "en": "A private user's username who has never interacted with this bot sometimes cannot be resolved by Telegram from the username alone. If that happens, forward the target's message or share their contact and the bot can create the card right away.",
+  "zh": "从未与此机器人互动过的私人用户，有时 Telegram 无法仅凭用户名解析。如遇此情况，请转发目标消息或分享其联系人，机器人即可立即生成卡片。",
+  "ar": "أحيانًا لا يستطيع تيليغرام حل اسم مستخدم خاص لم يتفاعل من قبل مع هذا الروبوت من اسم المستخدم وحده. إذا حدث ذلك، أعد توجيه رسالة الهدف أو شارك جهة اتصاله وسيتمكن الروبوت من إنشاء البطاقة فورًا."
+ },
+ "Kirim": {
+  "en": "Send",
+  "zh": "发送",
+  "ar": "أرسل"
+ },
+ ", ID Telegram, forward pesan dari target, atau share kontak target ke chat ini.": {
+  "en": ", a Telegram ID, forward a message from the target, or share the target's contact to this chat.",
+  "zh": "、Telegram ID、转发目标消息，或将目标联系人分享到此聊天。",
+  "ar": "، أو معرف تيليغرام، أو أعد توجيه رسالة من الهدف، أو شارك جهة اتصال الهدف في هذه المحادثة."
+ },
+ "Contoh:": {
+  "en": "Example:",
+  "zh": "示例：",
+  "ar": "مثال:"
+ },
+ "atau ID": {
+  "en": "or ID",
+  "zh": "或 ID",
+  "ar": "أو المعرف"
+ },
+ "Itu channel atau grup, bukan akun pengguna. Kartu ID hanya bisa untuk pengguna atau bot Telegram.": {
+  "en": "That is a channel or group, not a user account. ID cards are only for Telegram users or bots.",
+  "zh": "那是频道或群组，不是用户账户。ID 卡仅适用于 Telegram 用户或机器人。",
+  "ar": "هذا قناة أو مجموعة، وليس حساب مستخدم. بطاقات المعرف مخصصة لمستخدمي أو روبوتات تيليغرام فقط."
+ },
+ "Format tidak valid. Kirim @username, t.me/username, ID Telegram, forward pesan target, atau share kontak target.": {
+  "en": "Invalid format. Send an @username, t.me/username, Telegram ID, forward the target's message, or share the target's contact.",
+  "zh": "格式无效。请发送 @用户名、t.me/用户名、Telegram ID、转发目标消息，或分享目标联系人。",
+  "ar": "تنسيق غير صالح. أرسل @اسم المستخدم أو t.me/اسم المستخدم أو معرف تيليغرام، أو أعد توجيه رسالة الهدف، أو شارك جهة اتصال الهدف."
+ },
+ "Pengguna dari pesan/kontak itu tidak bisa dibaca. Coba forward pesan lain dari target atau kirim ID Telegram-nya.": {
+  "en": "The user from that message/contact could not be read. Try forwarding another message from the target or send their Telegram ID.",
+  "zh": "无法读取该消息/联系人中的用户。请尝试转发目标的其他消息，或发送其 Telegram ID。",
+  "ar": "تعذر قراءة المستخدم من تلك الرسالة/جهة الاتصال. حاول إعادة توجيه رسالة أخرى من الهدف أو أرسل معرف تيليغرام الخاص به."
+ },
+ "Pengguna tidak bisa diakses bot ini. Coba forward pesan target atau share kontaknya.": {
+  "en": "This bot cannot access that user. Try forwarding the target's message or sharing their contact.",
+  "zh": "此机器人无法访问该用户。请尝试转发目标消息或分享其联系人。",
+  "ar": "لا يستطيع هذا الروبوت الوصول إلى ذلك المستخدم. حاول إعادة توجيه رسالة الهدف أو مشاركة جهة اتصاله."
+ },
+ "Pesan itu diteruskan dengan privasi forward tersembunyi, jadi pengirim aslinya tidak diberikan Telegram ke bot. Solusinya: share kontak target, kirim ID Telegram numeriknya, atau target pernah start bot ini dulu.": {
+  "en": "That message was forwarded with hidden forwarding privacy, so Telegram does not give the original sender to the bot. Solution: share the target's contact, send their numeric Telegram ID, or have the target start this bot first.",
+  "zh": "该消息以隐藏转发隐私方式转发，因此 Telegram 不会向机器人提供原始发送者。解决方法：分享目标联系人、发送其数字 Telegram ID，或让目标先启动此机器人。",
+  "ar": "أُعيد توجيه تلك الرسالة مع إخفاء خصوصية إعادة التوجيه، لذا لا يعطي تيليغرام المرسل الأصلي للروبوت. الحل: شارك جهة اتصال الهدف، أو أرسل معرف تيليغرام الرقمي الخاص به، أو اجعل الهدف يبدأ هذا الروبوت أولًا."
+ },
+ "Pesan itu berasal dari channel atau grup, bukan akun pengguna. Forward pesan yang dikirim langsung oleh target, atau share kontak target.": {
+  "en": "That message came from a channel or group, not a user account. Forward a message sent directly by the target, or share the target's contact.",
+  "zh": "该消息来自频道或群组，不是用户账户。请转发目标直接发送的消息，或分享目标联系人。",
+  "ar": "جاءت تلك الرسالة من قناة أو مجموعة، وليس من حساب مستخدم. أعد توجيه رسالة أرسلها الهدف مباشرة، أو شارك جهة اتصال الهدف."
+ },
+ "Kontak itu tidak punya ID Telegram yang bisa dibaca bot, kemungkinan hanya kontak nomor telepon. Solusinya: forward pesan target ke bot ini atau kirim ID Telegram numeriknya.": {
+  "en": "That contact has no Telegram ID the bot can read; it is probably only a phone-number contact. Solution: forward the target's message to this bot or send their numeric Telegram ID.",
+  "zh": "该联系人没有机器人可读取的 Telegram ID，可能只是电话号码联系人。解决方法：将目标消息转发给此机器人，或发送其数字 Telegram ID。",
+  "ar": "ليس لدى جهة الاتصال تلك معرف تيليغرام يمكن للروبوت قراءته؛ ربما هي جهة اتصال برقم هاتف فقط. الحل: أعد توجيه رسالة الهدف إلى هذا الروبوت أو أرسل معرف تيليغرام الرقمي الخاص به."
+ },
+ "Coba Lagi": {
+  "en": "Try Again",
+  "zh": "重试",
+  "ar": "حاول مرة أخرى"
+ },
+ "Nama Lengkap": {
+  "en": "Full Name",
+  "zh": "全名",
+  "ar": "الاسم الكامل"
+ },
+ "Status Akun": {
+  "en": "Account Status",
+  "zh": "账户状态",
+  "ar": "حالة الحساب"
+ },
+ "Pengguna:": {
+  "en": "User:",
+  "zh": "用户：",
+  "ar": "المستخدم:"
+ },
+ "Role kamu tanpa batas, jadi yang bisa ditransfer hanya bonus limit hari ini yang benar-benar kamu miliki. Kuota tanpa batas tidak bisa dicetak jadi saldo transfer.": {
+  "en": "Your role is unlimited, so only today's bonus limit that you actually have can be transferred. Unlimited quota cannot be turned into transfer balance.",
+  "zh": "你的角色为无限制，因此只能转移你实际拥有的今日奖励额度。无限制配额不能变成可转移余额。",
+  "ar": "دورك غير محدود، لذا لا يمكن تحويل سوى حد المكافأة لليوم الذي تمتلكه فعليًا. لا يمكن تحويل الحصة غير المحدودة إلى رصيد قابل للتحويل."
+ },
+ "Saldo transfer adalah sisa limit hari ini kamu. Limit yang diterima penerima berlaku hari ini dan reset 00.00 WIB.": {
+  "en": "Your transfer balance is your remaining limit today. Limit received by the recipient is valid today and resets at 00:00 WIB.",
+  "zh": "可转移余额是你今日的剩余额度。接收者收到的额度今日有效，并在 00:00 WIB 重置。",
+  "ar": "رصيد التحويل هو حدك المتبقي اليوم. الحد الذي يتلقاه المستلم صالح اليوم ويُعاد تعيينه في 00:00 WIB."
+ },
+ "Kirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda.": {
+  "en": "Send limit to other users freely with no limit on amount, frequency, fees, or cooldown.",
+  "zh": "可自由向其他用户发送额度，不限金额、次数、费用和冷却时间。",
+  "ar": "أرسل الحد إلى مستخدمين آخرين بحرية دون حد للمبلغ أو التكرار أو الرسوم أو فترة الانتظار."
+ },
+ "Saldo bisa ditransfer": {
+  "en": "Transferable balance",
+  "zh": "可转移余额",
+  "ar": "الرصيد القابل للتحويل"
+ },
+ "Cara Transfer": {
+  "en": "How to Transfer",
+  "zh": "转移方法",
+  "ar": "طريقة التحويل"
+ },
+ "Kirim ID Telegram atau username penerima dan jumlahnya.": {
+  "en": "Send the recipient's Telegram ID or username and the amount.",
+  "zh": "发送接收者的 Telegram ID 或用户名及金额。",
+  "ar": "أرسل معرف تيليغرام للمستلم أو اسم المستخدم والمبلغ."
+ },
+ "Contoh: 123456789 5": {
+  "en": "Example: 123456789 5",
+  "zh": "示例：123456789 5",
+  "ar": "مثال: 123456789 5"
+ },
+ "Contoh: @username 10": {
+  "en": "Example: @username 10",
+  "zh": "示例：@username 10",
+  "ar": "مثال: @username 10"
+ },
+ "Penerima harus sudah pernah membuka bot ini.": {
+  "en": "The recipient must have opened this bot before.",
+  "zh": "接收者必须曾经打开过此机器人。",
+  "ar": "يجب أن يكون المستلم قد فتح هذا الروبوت من قبل."
+ },
+ "Periksa layar konfirmasi, lalu tekan Kirim Sekarang.": {
+  "en": "Check the confirmation screen, then press Send Now.",
+  "zh": "检查确认界面，然后按立即发送。",
+  "ar": "تحقق من شاشة التأكيد، ثم اضغط إرسال الآن."
+ },
+ "Kirim ID Telegram atau username penerima dan jumlahnya.\\nContoh:": {
+  "en": "Send the recipient's Telegram ID or username and the amount.\\nExample:",
+  "zh": "发送接收者的 Telegram ID 或用户名及金额。\\n示例：",
+  "ar": "أرسل معرف تيليغرام للمستلم أو اسم المستخدم والمبلغ.\\nمثال:"
+ },
+ "Penerima tidak ditemukan. Penerima harus sudah pernah membuka bot ini, lalu kirim ID Telegram atau username-nya yang benar.": {
+  "en": "Recipient not found. The recipient must have opened this bot before; then send their correct Telegram ID or username.",
+  "zh": "未找到接收者。接收者必须曾经打开过此机器人，然后发送其正确的 Telegram ID 或用户名。",
+  "ar": "لم يتم العثور على المستلم. يجب أن يكون المستلم قد فتح هذا الروبوت من قبل، ثم أرسل معرف تيليغرام أو اسم المستخدم الصحيح."
+ },
+ "Tidak bisa transfer ke diri sendiri.": {
+  "en": "You cannot transfer to yourself.",
+  "zh": "不能转账给自己。",
+  "ar": "لا يمكنك التحويل إلى نفسك."
+ },
+ "Penerima sedang diblokir admin.": {
+  "en": "The recipient is currently blocked by the admin.",
+  "zh": "接收者目前已被管理员封禁。",
+  "ar": "المستلم محظور حاليًا من قبل المشرف."
+ },
+ "Kirim Sekarang": {
+  "en": "Send Now",
+  "zh": "立即发送",
+  "ar": "إرسال الآن"
+ },
+ "Konfirmasi Transfer Limit": {
+  "en": "Confirm Limit Transfer",
+  "zh": "确认转移额度",
+  "ar": "تأكيد تحويل الحد"
+ },
+ "Ke": {
+  "en": "To",
+  "zh": "至",
+  "ar": "إلى"
+ },
+ "Jumlah": {
+  "en": "Amount",
+  "zh": "数量",
+  "ar": "المبلغ"
+ },
+ "Saldo kamu sekarang": {
+  "en": "Your current balance",
+  "zh": "你当前的余额",
+  "ar": "رصيدك الحالي"
+ },
+ "Saldo kamu setelah transfer": {
+  "en": "Your balance after transfer",
+  "zh": "转移后你的余额",
+  "ar": "رصيدك بعد التحويل"
+ },
+ "Berlaku penerima": {
+  "en": "Valid for recipient",
+  "zh": "接收者有效期",
+  "ar": "صالح للمستلم"
+ },
+ "Hari ini, reset 00.00 WIB": {
+  "en": "Today, resets at 00:00 WIB",
+  "zh": "今天，00:00 WIB 重置",
+  "ar": "اليوم، يُعاد ضبطه في 00:00 WIB"
+ },
+ "Periksa penerima dan jumlahnya. Transfer yang sudah terkirim tidak bisa dibatalkan.": {
+  "en": "Check the recipient and amount. A sent transfer cannot be cancelled.",
+  "zh": "请检查接收者和金额。已发送的转移无法取消。",
+  "ar": "تحقق من المستلم والمبلغ. لا يمكن إلغاء تحويل تم إرساله."
+ },
+ "Saldo kamu:": {
+  "en": "Your balance:",
+  "zh": "你的余额：",
+  "ar": "رصيدك:"
+ },
+ "menjadi": {
+  "en": "becomes",
+  "zh": "变为",
+  "ar": "يصبح"
+ },
+ "Transfer yang sudah terkirim tidak bisa dibatalkan.": {
+  "en": "A sent transfer cannot be cancelled.",
+  "zh": "已发送的转移无法取消。",
+  "ar": "لا يمكن إلغاء تحويل تم إرساله."
+ },
+ "Format tidak valid. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5 atau @username 10.": {
+  "en": "Invalid format. Send the recipient's Telegram ID or username and the amount, e.g. 123456789 5 or @username 10.",
+  "zh": "格式无效。请发送接收者的 Telegram ID 或用户名及金额，例如 123456789 5 或 @username 10。",
+  "ar": "تنسيق غير صالح. أرسل معرف تيليغرام للمستلم أو اسم المستخدم والمبلغ، مثال 123456789 5 أو @username 10."
+ },
+ "Minggu": {
+  "en": "Sunday",
+  "zh": "星期日",
+  "ar": "الأحد"
+ },
+ "Senin": {
+  "en": "Monday",
+  "zh": "星期一",
+  "ar": "الاثنين"
+ },
+ "Selasa": {
+  "en": "Tuesday",
+  "zh": "星期二",
+  "ar": "الثلاثاء"
+ },
+ "Rabu": {
+  "en": "Wednesday",
+  "zh": "星期三",
+  "ar": "الأربعاء"
+ },
+ "Kamis": {
+  "en": "Thursday",
+  "zh": "星期四",
+  "ar": "الخميس"
+ },
+ "Jumat": {
+  "en": "Friday",
+  "zh": "星期五",
+  "ar": "الجمعة"
+ },
+ "Sabtu": {
+  "en": "Saturday",
+  "zh": "星期六",
+  "ar": "السبت"
+ },
+ "pukul": {
+  "en": "at",
+  "zh": "于",
+  "ar": "في الساعة"
+ },
+ "dari": {
+  "en": "of",
+  "zh": "/",
+  "ar": "من"
+ },
+ "Riwayat:": {
+  "en": "History:",
+  "zh": "记录：",
+  "ar": "السجل:"
+ },
+ "Cara Penggunaan": {
+  "en": "How to Use",
+  "zh": "使用方法",
+  "ar": "طريقة الاستخدام"
+ },
+ "1. Generate Akun Premium": {
+  "en": "1. Generate a Premium Account",
+  "zh": "1. 生成 Premium 账户",
+  "ar": "1. إنشاء حساب Premium"
+ },
+ "Tekan Generate, pilih provider, pilih jumlah (1 sampai": {
+  "en": "Press Generate, choose a provider, choose the amount (1 to",
+  "zh": "按生成，选择提供商，选择数量（1 到",
+  "ar": "اضغط إنشاء، واختر مزودًا، واختر العدد (من 1 إلى"
+ },
+ "Akun dibuat dan Premium langsung aktif. Hasil berisi email dan tombol Buka Inbox di Bot, Buka di Provider, Salin Email, dan Salin Link Inbox. Inbox bisa dibaca langsung di Telegram, lengkap dengan kode dan link aktivasi. Simpan emailnya, itu akun kamu.": {
+  "en": "The account is created and Premium is active immediately. The result contains the email and Open Inbox in Bot, Open at Provider, Copy Email, and Copy Inbox Link buttons. The inbox can be read directly in Telegram, complete with codes and activation links. Save the email; it is your account.",
+  "zh": "账户创建后 Premium 立即激活。结果包含邮箱以及在机器人中打开收件箱、在提供商处打开、复制邮箱和复制收件箱链接按钮。收件箱可直接在 Telegram 中阅读，包含验证码和激活链接。请保存邮箱，那是你的账户。",
+  "ar": "يتم إنشاء الحساب ويصبح Premium نشطًا فورًا. تحتوي النتيجة على البريد الإلكتروني وأزرار فتح صندوق الوارد في الروبوت، والفتح لدى المزود، ونسخ البريد، ونسخ رابط صندوق الوارد. يمكن قراءة صندوق الوارد مباشرة في تيليغرام، مع الرموز وروابط التفعيل. احفظ البريد الإلكتروني؛ إنه حسابك."
+ },
+ "2. Aktivasi Email Sendiri": {
+  "en": "2. Activate Own Email",
+  "zh": "2. 激活自己的邮箱",
+  "ar": "2. تفعيل بريدك الإلكتروني"
+ },
+ "Tekan Aktivasi, kirim alamat email kamu.": {
+  "en": "Tap Activate and send your email address.",
+  "zh": "点击激活，发送你的邮箱地址。",
+  "ar": "اضغط تفعيل وأرسل عنوان بريدك الإلكتروني."
+ },
+ "Aktivasi email sendiri dikirim ke email itu.": {
+  "en": "The magic link is sent to that email.",
+  "zh": "魔法链接会发送到该邮箱。",
+  "ar": "يُرسل الرابط السحري إلى ذلك البريد."
+ },
+ "Buka inbox atau spam, salin link-nya, kirim balik ke bot ini. Premium langsung aktif di email kamu.": {
+  "en": "Open the inbox or spam folder, copy the link, and send it back to this bot. Premium becomes active on your email immediately.",
+  "zh": "打开收件箱或垃圾邮件，复制链接，并将其发回此机器人。Premium 会立即在你的邮箱上激活。",
+  "ar": "افتح صندوق الوارد أو البريد المزعج، وانسخ الرابط، وأرسله مرة أخرى إلى هذا الروبوت. يصبح Premium نشطًا على بريدك فورًا."
+ },
+ "3. Cek Status Premium": {
+  "en": "3. Check Premium Status",
+  "zh": "3. 查看 Premium 状态",
+  "ar": "3. التحقق من حالة Premium"
+ },
+ "Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.": {
+  "en": "Send an email address and the bot checks your account history in this bot.",
+  "zh": "发送邮箱地址，机器人会检查你在此机器人中的账户记录。",
+  "ar": "أرسل عنوان بريد إلكتروني وسيتحقق الروبوت من سجل حسابك في هذا الروبوت."
+ },
+ "4. Bonus Harian, Redeem, Leaderboard": {
+  "en": "4. Daily Bonus, Redeem, Leaderboard",
+  "zh": "4. 每日奖励、兑换、排行榜",
+  "ar": "4. المكافأة اليومية والاستبدال ولوحة الصدارة"
+ },
+ "Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next.": {
+  "en": "In the Features menu there is Claim Daily Bonus for a daily limit bonus plus streak, Redeem Code to exchange admin codes for points or bonus limit (new codes are announced automatically to all users with a one-tap Redeem Now button), and a Leaderboard for Referral, Generate, Activate Own Email, and Points rankings with category buttons plus Back and Next.",
+  "zh": "功能菜单中有领取每日奖励，可获得每日额度奖励和连续签到；兑换码可将管理员代码兑换为积分或奖励额度（新代码会自动通知所有用户，并带一键立即兑换按钮）；排行榜包含推荐、生成、激活自己的邮箱和积分排名，并有类别按钮以及返回和下一页。",
+  "ar": "في قائمة الميزات يوجد المطالبة بالمكافأة اليومية للحصول على مكافأة حد يومية بالإضافة إلى سلسلة، ورمز الاسترداد لاستبدال رموز المسؤول بنقاط أو حد إضافي (تُعلن الرموز الجديدة تلقائيًا لجميع المستخدمين مع زر استرد الآن بضغطة واحدة)، ولوحة صدارة لتصنيفات الإحالة والإنشاء وتفعيل بريدك الإلكتروني والنقاط مع أزرار فئات بالإضافة إلى رجوع والتالي."
+ },
+ "5. Transfer Limit dan Cek ID": {
+  "en": "5. Transfer Limit and Check ID",
+  "zh": "5. 转账限额与查看 ID",
+  "ar": "5. تحويل الحد والتحقق من المعرف"
+ },
+ "Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda.": {
+  "en": "In the Features menu there is Transfer Limit to send limit to other users freely with no limit on amount, frequency, fees, or cooldown.",
+  "zh": "功能菜单中有转移额度，可自由向其他用户发送额度，不限金额、次数、费用和冷却时间。",
+  "ar": "في قائمة الميزات يوجد تحويل الحد لإرسال الحد إلى مستخدمين آخرين بحرية دون حد للمبلغ أو التكرار أو الرسوم أو فترة الانتظار."
+ },
+ "Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5.": {
+  "en": "Send the recipient's Telegram ID or username and the amount, e.g. 123456789 5.",
+  "zh": "发送接收者的 Telegram ID 或用户名及金额，例如 123456789 5。",
+  "ar": "أرسل معرف تيليغرام للمستلم أو اسم المستخدم والمبلغ، مثال 123456789 5."
+ },
+ "Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat.": {
+  "en": "Check ID shows your ID card or another user's via username, containing profile photo, name, ID, username, data center, profile color, Premium status, account status, and estimated creation date.",
+  "zh": "查看 ID 会通过用户名显示你或其他用户的 ID 卡，包含头像、名称、ID、用户名、数据中心、资料颜色、Premium 状态、账户状态和预估创建日期。",
+  "ar": "يعرض التحقق من المعرف بطاقة معرفك أو مستخدم آخر عبر اسم المستخدم، وتحتوي على صورة الملف الشخصي والاسم والمعرف واسم المستخدم ومركز البيانات ولون الملف الشخصي وحالة Premium وحالة الحساب وتاريخ الإنشاء التقديري."
+ },
+ "Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai, admin tetap bisa memakai bot.": {
+  "en": "When maintenance is active, generate and Activate Own Email are held until it finishes; admins can still use the bot.",
+  "zh": "维护期间，生成和激活自己的邮箱会暂停至维护结束；管理员仍可使用机器人。",
+  "ar": "عند نشاط الصيانة، يتوقف الإنشاء وتفعيل بريدك الإلكتروني حتى تنتهي؛ ولا يزال بإمكان المسؤولين استخدام الروبوت."
+ },
+ "Limit": {
+  "en": "Limit",
+  "zh": "限额",
+  "ar": "الحد"
+ },
+ "User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas.": {
+  "en": "User 10 per day, Reseller 500 per day, Partner 1,500 per day, Admin unlimited.",
+  "zh": "用户每天 10，经销商每天 500，合作伙伴每天 1,500，管理员无限制。",
+  "ar": "المستخدم 10 يوميًا، والموزع 500 يوميًا، والشريك 1500 يوميًا، والمسؤول غير محدود."
+ },
+ "Sekali generate maksimal": {
+  "en": "Maximum per generate",
+  "zh": "每次生成最多",
+  "ar": "الحد الأقصى لكل إنشاء"
+ },
+ "akun, jeda antar generate": {
+  "en": "accounts, cooldown between generates",
+  "zh": "个账户，生成间隔",
+  "ar": "حسابات، فترة الانتظار بين عمليات الإنشاء"
+ },
+ "detik. Limit reset 00.00 WIB.": {
+  "en": "seconds. Limit resets at 00:00 WIB.",
+  "zh": "秒。额度在 00:00 WIB 重置。",
+  "ar": "ثانية. يُعاد تعيين الحد في 00:00 WIB."
+ },
+ "Catatan": {
+  "en": "Notes",
+  "zh": "备注",
+  "ar": "ملاحظات"
+ },
+ "Proses generate biasanya sekitar 30-60 detik per akun. Akun hasil generate tidak memakai kata sandi, masuk Alight Motion memakai email tersebut dan kode atau link dari inbox-nya. Jangan bagikan inbox kamu ke orang lain.": {
+  "en": "Generating usually takes about 30-60 seconds per account. Generated accounts have no password; sign in to Alight Motion using that email and the code or link from its inbox. Do not share your inbox with anyone.",
+  "zh": "生成通常每个账户约 30-60 秒。生成的账户没有密码；使用该邮箱及其收件箱中的验证码或链接登录 Alight Motion。不要与他人分享你的收件箱。",
+  "ar": "يستغرق الإنشاء عادة حوالي 30-60 ثانية لكل حساب. الحسابات المنشأة ليس لها كلمة مرور؛ سجّل الدخول إلى Alight Motion باستخدام ذلك البريد والرمز أو الرابط من صندوق الوارد. لا تشارك صندوق الوارد مع أي شخص."
+ },
+ "Tanya Jawab": {
+  "en": "Questions and Answers",
+  "zh": "问答",
+  "ar": "الأسئلة والأجوبة"
+ },
+ "Apakah gratis?": {
+  "en": "Is it free?",
+  "zh": "是免费的吗？",
+  "ar": "هل هو مجاني؟"
+ },
+ "Ya. FIKMOTION gratis untuk user.": {
+  "en": "Yes. FIKMOTION is free for users.",
+  "zh": "是的，FIKMOTION 对用户免费。",
+  "ar": "نعم. FIKMOTION مجاني للمستخدمين."
+ },
+ "Provider apa yang dipilih?": {
+  "en": "Which provider should I choose?",
+  "zh": "应该选择哪个服务商？",
+  "ar": "ما المزود الذي يجب اختياره؟"
+ },
+ "Semua provider sama-sama menghasilkan akun Premium. Kalau satu provider gagal, coba provider lain atau Random.": {
+  "en": "All providers produce Premium accounts equally. If one provider fails, try another provider or Random.",
+  "zh": "所有提供商都能生成 Premium 账户。如果某个提供商失败，请尝试其他提供商或随机。",
+  "ar": "جميع المزودين ينتجون حسابات Premium بالتساوي. إذا فشل مزود، جرّب مزودًا آخر أو عشوائي."
+ },
+ "Generate gagal, limit kepotong?": {
+  "en": "If generation fails, is my limit deducted?",
+  "zh": "生成失败会扣限额吗？",
+  "ar": "إذا فشل الإنشاء، هل يُخصم حدي؟"
+ },
+ "Tidak. Limit hanya berkurang untuk akun yang berhasil dibuat.": {
+  "en": "No. The limit is only reduced for accounts that are successfully created.",
+  "zh": "不会。限额只会因成功创建的账户而减少。",
+  "ar": "لا. ينخفض الحد فقط مقابل الحسابات التي تُنشأ بنجاح."
+ },
+ "Aktivasi email sendiri tidak masuk?": {
+  "en": "The magic link did not arrive?",
+  "zh": "魔法链接没有收到？",
+  "ar": "لم يصل الرابط السحري؟"
+ },
+ "Periksa folder spam atau promosi, tunggu 1 sampai 2 menit, lalu kirim ulang dari menu Aktivasi.": {
+  "en": "Check your spam or promotions folder, wait 1 to 2 minutes, then resend it from the Activation menu.",
+  "zh": "检查垃圾邮件或促销文件夹，等待 1 到 2 分钟，然后从激活菜单重新发送。",
+  "ar": "تحقق من مجلد البريد المزعج أو العروض الترويجية، انتظر من دقيقة إلى دقيقتين، ثم أعد الإرسال من قائمة التفعيل."
+ },
+ "Mau limit lebih besar?": {
+  "en": "Want a larger limit?",
+  "zh": "想要更大的限额？",
+  "ar": "هل تريد حدًا أكبر؟"
+ },
+ "Tekan Minta Naik Role. Admin memeriksa dan memutuskan.": {
+  "en": "Tap Request Role Upgrade. The admin will review and decide.",
+  "zh": "点击申请提升角色，管理员会审核并决定。",
+  "ar": "اضغط طلب ترقية الدور. سيراجع المشرف ويقرر."
+ },
+ "Akun bisa dipakai di berapa perangkat?": {
+  "en": "How many devices can the account be used on?",
+  "zh": "账户可在多少台设备上使用？",
+  "ar": "على كم جهاز يمكن استخدام الحساب؟"
+ },
+ "Ikuti ketentuan Alight Motion. Simpan email dan inbox kamu baik-baik.": {
+  "en": "Follow Alight Motion's terms. Keep your email and inbox safe.",
+  "zh": "请遵循 Alight Motion 的条款。妥善保管你的邮箱和收件箱。",
+  "ar": "اتبع شروط Alight Motion. حافظ على بريدك وصندوق الوارد بأمان."
+ },
+ "Masih Diproses": {
+  "en": "Still Processing",
+  "zh": "仍在处理中",
+  "ar": "لا يزال قيد المعالجة"
+ },
+ "Generate kamu sebelumnya masih berjalan. Tunggu sampai selesai ya.": {
+  "en": "Your previous generate is still running. Please wait until it finishes.",
+  "zh": "你之前的生成仍在进行。请等待完成。",
+  "ar": "لا يزال إنشاؤك السابق قيد التشغيل. يرجى الانتظار حتى ينتهي."
+ },
+ "Server Sibuk": {
+  "en": "Server Busy",
+  "zh": "服务器繁忙",
+  "ar": "الخادم مشغول"
+ },
+ "Banyak pengguna sedang generate. Coba lagi sebentar lagi.": {
+  "en": "Many users are generating. Try again shortly.",
+  "zh": "许多用户正在生成。请稍后重试。",
+  "ar": "يقوم العديد من المستخدمين بالإنشاء. حاول مرة أخرى بعد قليل."
+ },
+ "sedang dinonaktifkan admin. Pilih provider lain.": {
+  "en": "is disabled by the admin. Choose another provider.",
+  "zh": "已被管理员禁用。请选择其他提供商。",
+  "ar": "معطل من قبل المسؤول. اختر مزودًا آخر."
+ },
+ "Pilih Provider Lain": {
+  "en": "Choose Another Provider",
+  "zh": "选择其他服务商",
+  "ar": "اختر مزودًا آخر"
+ },
+ "Tunggu": {
+  "en": "Wait",
+  "zh": "等待",
+  "ar": "انتظر"
+ },
+ "detik": {
+  "en": "seconds",
+  "zh": "秒",
+  "ar": "ثوانٍ"
+ },
+ "sebelum generate lagi.": {
+  "en": "before generating again.",
+  "zh": "后再生成。",
+  "ar": "قبل الإنشاء مرة أخرى."
+ },
+ "Limit tidak cukup. Sisa hari ini": {
+  "en": "Insufficient limit. Remaining today",
+  "zh": "额度不足。今日剩余",
+  "ar": "الحد غير كافٍ. المتبقي اليوم"
+ },
+ ", kamu meminta": {
+  "en": ", you requested",
+  "zh": "，你请求了",
+  "ar": "، طلبت"
+ },
+ "Layanan belum dikonfigurasi admin. Coba lagi nanti.": {
+  "en": "The service has not been configured by the admin. Try again later.",
+  "zh": "管理员尚未配置服务。请稍后重试。",
+  "ar": "لم يقم المسؤول بتكوين الخدمة بعد. حاول مرة أخرى لاحقًا."
+ },
+ "Semua provider sedang dinonaktifkan admin.": {
+  "en": "All providers are disabled by the admin.",
+  "zh": "所有提供商均已被管理员禁用。",
+  "ar": "جميع المزودين معطلون من قبل المسؤول."
+ },
+ "Memproses...": {
+  "en": "Processing...",
+  "zh": "处理中...",
+  "ar": "جارٍ المعالجة..."
+ },
+ "Biasanya 30-60 detik per akun.": {
+  "en": "Usually 30-60 seconds per account.",
+  "zh": "通常每个账户 30-60 秒。",
+  "ar": "عادة 30-60 ثانية لكل حساب."
+ },
+ "Memproses Generate": {
+  "en": "Processing Generate",
+  "zh": "正在处理生成",
+  "ar": "معالجة الإنشاء"
+ },
+ "Estimasi": {
+  "en": "Estimate",
+  "zh": "预计",
+  "ar": "المدة التقديرية"
+ },
+ "30-60 detik per akun": {
+  "en": "30-60 seconds per account",
+  "zh": "每个账户 30-60 秒",
+  "ar": "30-60 ثانية لكل حساب"
+ },
+ "Generate Gagal": {
+  "en": "Generate Failed",
+  "zh": "生成失败",
+  "ar": "فشل الإنشاء"
+ },
+ "Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi.": {
+  "en": "Connection timed out. The bot does not retry automatically because the account may still be processing. Check first before trying again.",
+  "zh": "连接超时。机器人不会自动重试，因为账户可能仍在处理中。重试前请先检查。",
+  "ar": "انتهت مهلة الاتصال. لا يعيد الروبوت المحاولة تلقائيًا لأن الحساب قد لا يزال قيد المعالجة. تحقق أولًا قبل المحاولة مرة أخرى."
+ },
+ "Gagal": {
+  "en": "Failed",
+  "zh": "失败",
+  "ar": "فشل"
+ },
+ "Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.": {
+  "en": "Connection timed out. The bot does not retry automatically because the account may still be processing.",
+  "zh": "连接超时。机器人不会自动重试，因为账户可能仍在处理中。",
+  "ar": "انتهت مهلة الاتصال. لا يعيد الروبوت المحاولة تلقائيًا لأن الحساب قد لا يزال قيد المعالجة."
+ },
+ "Limit bot tidak dipotong. Bot tidak retry otomatis.": {
+  "en": "Bot limit was not deducted. The bot does not retry automatically.",
+  "zh": "未扣除机器人额度。机器人不会自动重试。",
+  "ar": "لم يُخصم حد الروبوت. لا يعيد الروبوت المحاولة تلقائيًا."
+ },
+ "Limit bot tidak dipotong.": {
+  "en": "Bot limit was not deducted.",
+  "zh": "未扣除机器人额度。",
+  "ar": "لم يُخصم حد الروبوت."
+ },
+ "Provider Lain": {
+  "en": "Other Provider",
+  "zh": "其他提供商",
+  "ar": "مزود آخر"
+ },
+ "Akun Premium Aktif": {
+  "en": "Premium Accounts Active",
+  "zh": "个 Premium 账户已激活",
+  "ar": "حسابات Premium نشطة"
+ },
+ "Simpan email di bawah, jangan dibagikan.": {
+  "en": "Save the email below; do not share it.",
+  "zh": "保存下方邮箱，不要分享。",
+  "ar": "احفظ البريد الإلكتروني بالأسفل؛ لا تشاركه."
+ },
+ "Kata sandi:": {
+  "en": "Password:",
+  "zh": "密码：",
+  "ar": "كلمة المرور:"
+ },
+ "Buka Inbox di Bot": {
+  "en": "Open Inbox in Bot",
+  "zh": "在机器人中打开收件箱",
+  "ar": "فتح البريد الوارد في البوت"
+ },
+ "Sisa limit hari ini:": {
+  "en": "Remaining limit today:",
+  "zh": "今日剩余额度：",
+  "ar": "الحد المتبقي اليوم:"
+ },
+ "Hasil generate": {
+  "en": "Generate results",
+  "zh": "生成结果",
+  "ar": "نتائج الإنشاء"
+ },
+ "Kata sandi akun": {
+  "en": "Account passwords",
+  "zh": "账户密码",
+  "ar": "كلمات مرور الحساب"
+ },
+ "Berhasil": {
+  "en": "Succeeded",
+  "zh": "成功",
+  "ar": "نجح"
+ },
+ "Generate Lagi": {
+  "en": "Generate Again",
+  "zh": "再次生成",
+  "ar": "إنشاء مرة أخرى"
+ },
+ "Akun kamu diblokir admin.": {
+  "en": "Your account has been blocked by the admin.",
+  "zh": "你的账户已被管理员封禁。",
+  "ar": "تم حظر حسابك من قبل المشرف."
+ },
+ "Pendaftaran pengguna baru sedang ditutup admin.": {
+  "en": "New user registration is closed by the admin.",
+  "zh": "管理员已关闭新用户注册。",
+  "ar": "تسجيل المستخدمين الجدد مغلق من قبل المسؤول."
+ },
+ "Alamat email tidak valid.": {
+  "en": "Invalid email address.",
+  "zh": "邮箱地址无效。",
+  "ar": "عنوان البريد الإلكتروني غير صالح."
+ },
+ "Sedang maintenance. Coba lagi nanti.": {
+  "en": "Under maintenance. Try again later.",
+  "zh": "正在维护。请稍后重试。",
+  "ar": "قيد الصيانة. حاول مرة أخرى لاحقًا."
+ },
+ "Mengirim Aktivasi Email Sendiri": {
+  "en": "Sending Activate Own Email Link",
+  "zh": "正在发送激活自己的邮箱链接",
+  "ar": "إرسال رابط تفعيل بريدك الإلكتروني"
+ },
+ "Aktivasi Gagal": {
+  "en": "Activation Failed",
+  "zh": "激活失败",
+  "ar": "فشل التفعيل"
+ },
+ "Aktivasi Email Sendiri Terkirim": {
+  "en": "Activate Own Email Link Sent",
+  "zh": "激活自己的邮箱链接已发送",
+  "ar": "تم إرسال رابط تفعيل بريدك الإلكتروني"
+ },
+ "Menunggu link aktivasi": {
+  "en": "Waiting for activation link",
+  "zh": "等待激活链接",
+  "ar": "بانتظار رابط التفعيل"
+ },
+ "Langkah Berikutnya": {
+  "en": "Next Steps",
+  "zh": "下一步",
+  "ar": "الخطوات التالية"
+ },
+ "Buka inbox atau spam email tersebut.": {
+  "en": "Open that email's inbox or spam folder.",
+  "zh": "打开该邮箱的收件箱或垃圾邮件文件夹。",
+  "ar": "افتح صندوق وارد ذلك البريد أو مجلد البريد المزعج."
+ },
+ "Salin link aktivasi dari Alight Motion.": {
+  "en": "Copy the activation link from Alight Motion.",
+  "zh": "复制 Alight Motion 的激活链接。",
+  "ar": "انسخ رابط التفعيل من Alight Motion."
+ },
+ "Kirim link-nya ke chat ini.": {
+  "en": "Send the link to this chat.",
+  "zh": "将链接发送到此聊天。",
+  "ar": "أرسل الرابط إلى هذه المحادثة."
+ },
+ "Buka inbox atau spam email itu, salin link aktivasi dari Alight Motion, lalu": {
+  "en": "Open that email's inbox or spam, copy the activation link from Alight Motion, then",
+  "zh": "打开该邮箱的收件箱或垃圾邮件，复制 Alight Motion 的激活链接，然后",
+  "ar": "افتح صندوق وارد ذلك البريد أو البريد المزعج، وانسخ رابط التفعيل من Alight Motion، ثم"
+ },
+ "kirim link-nya ke chat ini": {
+  "en": "send the link to this chat",
+  "zh": "将链接发送到此聊天",
+  "ar": "أرسل الرابط إلى هذه المحادثة"
+ },
+ "Koneksi timeout. Bot tidak mencoba ulang otomatis.": {
+  "en": "Connection timed out. The bot does not retry automatically.",
+  "zh": "连接超时。机器人不会自动重试。",
+  "ar": "انتهت مهلة الاتصال. لا يعيد الروبوت المحاولة تلقائيًا."
+ },
+ "Itu bukan link. Salin link aktivasi dari email kamu lalu kirim ke sini.": {
+  "en": "That is not a link. Copy the activation link from your email and send it here.",
+  "zh": "那不是链接。请复制邮箱中的激活链接并发送到这里。",
+  "ar": "هذا ليس رابطًا. انسخ رابط التفعيل من بريدك وأرسله هنا."
+ },
+ "Limit hari ini habis. Reset 00.00 WIB.": {
+  "en": "Today's limit is used up. Resets at 00:00 WIB.",
+  "zh": "今日额度已用完。00:00 WIB 重置。",
+  "ar": "انتهى حد اليوم. يُعاد تعيينه في 00:00 WIB."
+ },
+ "Memverifikasi Aktivasi": {
+  "en": "Verifying Activation",
+  "zh": "正在验证激活",
+  "ar": "التحقق من التفعيل"
+ },
+ "Minta Link Baru": {
+  "en": "Request New Link",
+  "zh": "请求新链接",
+  "ar": "طلب رابط جديد"
+ },
+ "Premium Aktif": {
+  "en": "Premium Active",
+  "zh": "Premium 已激活",
+  "ar": "Premium نشط"
+ },
+ "Premium aktif": {
+  "en": "Premium active",
+  "zh": "Premium 已激活",
+  "ar": "Premium نشط"
+ },
+ "Berlaku sampai": {
+  "en": "Valid until",
+  "zh": "有效期至",
+  "ar": "صالح حتى"
+ },
+ "Masuk Alight Motion memakai email ini.": {
+  "en": "Sign in to Alight Motion using this email.",
+  "zh": "使用此邮箱登录 Alight Motion。",
+  "ar": "سجّل الدخول إلى Alight Motion باستخدام هذا البريد."
+ },
+ "Koneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.": {
+  "en": "Connection timed out. The bot does not retry automatically because activation may still be processing.",
+  "zh": "连接超时。机器人不会自动重试，因为激活可能仍在处理中。",
+  "ar": "انتهت مهلة الاتصال. لا يعيد الروبوت المحاولة تلقائيًا لأن التفعيل قد لا يزال قيد المعالجة."
+ },
+ "Status Premium": {
+  "en": "Premium Status",
+  "zh": "Premium 状态",
+  "ar": "حالة Premium"
+ },
+ "Tercatat": {
+  "en": "Recorded",
+  "zh": "已记录",
+  "ar": "مسجل"
+ },
+ "Tidak aktif": {
+  "en": "Inactive",
+  "zh": "未激活",
+  "ar": "غير نشط"
+ },
+ "Premium tercatat aktif.": {
+  "en": "Premium is recorded as active.",
+  "zh": "Premium 记录为已激活。",
+  "ar": "Premium مسجل كنشط."
+ },
+ "Premium tidak tercatat aktif.": {
+  "en": "Premium is not recorded as active.",
+  "zh": "Premium 未记录为已激活。",
+  "ar": "Premium غير مسجل كنشط."
+ },
+ "Cek Email Lain": {
+  "en": "Check Another Email",
+  "zh": "查看其他邮箱",
+  "ar": "التحقق من بريد آخر"
+ },
+ "Email ini tercatat di riwayat bot kamu sebagai akun Premium.": {
+  "en": "This email is recorded in your bot history as a Premium account.",
+  "zh": "此邮箱在你的机器人记录中登记为 Premium 账户。",
+  "ar": "هذا البريد مسجل في سجل الروبوت لديك كحساب Premium."
+ },
+ "Email ini tidak tercatat di riwayat bot kamu, jadi bot tidak bisa memastikan status email di luar riwayat ini.": {
+  "en": "This email is not recorded in your bot history, so the bot cannot confirm the status of emails outside this history.",
+  "zh": "此邮箱未记录在你的机器人记录中，因此机器人无法确认此记录之外邮箱的状态。",
+  "ar": "هذا البريد غير مسجل في سجل الروبوت لديك، لذا لا يستطيع الروبوت تأكيد حالة البريد خارج هذا السجل."
+ },
+ "Tercatat di riwayat bot": {
+  "en": "Recorded in bot history",
+  "zh": "已记录在机器人记录中",
+  "ar": "مسجل في سجل الروبوت"
+ },
+ "Premium menurut riwayat bot": {
+  "en": "Premium according to bot history",
+  "zh": "根据机器人记录的 Premium",
+  "ar": "Premium وفقًا لسجل الروبوت"
+ },
+ "Tidak tercatat": {
+  "en": "Not recorded",
+  "zh": "未记录",
+  "ar": "غير مسجل"
+ },
+ "Dicatat": {
+  "en": "Recorded on",
+  "zh": "记录于",
+  "ar": "سُجل في"
+ },
+ "AKTIF (manual)": {
+  "en": "ACTIVE (manual)",
+  "zh": "已开启（手动）",
+  "ar": "نشط (يدوي)"
+ },
+ "AKTIF (jadwal, selesai ${nowWIB(sch.endAt)})": {
+  "en": "ACTIVE (scheduled, ends ${nowWIB(sch.endAt)})",
+  "zh": "已开启（定时，结束于 ${nowWIB(sch.endAt)}）",
+  "ar": "نشط (مجدول، ينتهي في ${nowWIB(sch.endAt)})"
+ },
+ "Terjadwal ${nowWIB(sch.startAt)} sampai ${nowWIB(sch.endAt)}": {
+  "en": "Scheduled ${nowWIB(sch.startAt)} to ${nowWIB(sch.endAt)}",
+  "zh": "已安排 ${nowWIB(sch.startAt)} 至 ${nowWIB(sch.endAt)}",
+  "ar": "مجدول من ${nowWIB(sch.startAt)} إلى ${nowWIB(sch.endAt)}"
+ },
+ "Mati": {
+  "en": "Off",
+  "zh": "关闭",
+  "ar": "متوقف"
+ },
+ "Layanan sedang dirawat. Coba lagi nanti.": {
+  "en": "The service is under maintenance. Please try again later.",
+  "zh": "服务正在维护中，请稍后再试。",
+  "ar": "الخدمة قيد الصيانة. حاول مرة أخرى لاحقًا."
+ },
+ "Penerima tidak ditemukan. Penerima harus sudah pernah membuka bot ini.": {
+  "en": "Recipient not found. The recipient must have opened this bot before.",
+  "zh": "未找到接收者。接收者必须曾经打开过此机器人。",
+  "ar": "لم يتم العثور على المستلم. يجب أن يكون المستلم قد فتح هذا البوت من قبل."
+ },
+ "Jumlah harus angka bulat positif.": {
+  "en": "The amount must be a positive whole number.",
+  "zh": "数量必须是正整数。",
+  "ar": "يجب أن يكون المبلغ عددًا صحيحًا موجبًا."
+ },
+ "Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amt}.": {
+  "en": "Your transferable limit balance is insufficient. Your balance is ${balance}, and you want to transfer ${amt}.",
+  "zh": "可转限额余额不足。你的余额为 ${balance}，你想转账 ${amt}。",
+  "ar": "رصيد الحد القابل للتحويل غير كافٍ. رصيدك ${balance}، وتريد تحويل ${amt}."
+ },
+ "Kunci layanan tidak diterima. Hubungi admin.": {
+  "en": "The service key was not accepted. Please contact the admin.",
+  "zh": "服务密钥未被接受，请联系管理员。",
+  "ar": "لم يتم قبول مفتاح الخدمة. تواصل مع المشرف."
+ },
+ "Limit layanan habis. Coba lagi nanti.": {
+  "en": "The service limit has run out. Please try again later.",
+  "zh": "服务限额已用完，请稍后再试。",
+  "ar": "نفد حد الخدمة. حاول مرة أخرى لاحقًا."
+ },
+ "Server sibuk.": {
+  "en": "The server is busy.",
+  "zh": "服务器繁忙。",
+  "ar": "الخادم مشغول."
+ },
+ "Tunggu ${retry} detik sebelum mencoba lagi.": {
+  "en": "Wait ${retry} seconds before trying again.",
+  "zh": "请等待 ${retry} 秒后再试。",
+  "ar": "انتظر ${retry} ثانية قبل المحاولة مرة أخرى."
+ },
+ "Coba lagi nanti.": {
+  "en": "Please try again later.",
+  "zh": "请稍后再试。",
+  "ar": "حاول مرة أخرى لاحقًا."
+ },
+ "Server sedang maintenance. Coba lagi nanti.": {
+  "en": "The server is under maintenance. Please try again later.",
+  "zh": "服务器正在维护中，请稍后再试。",
+  "ar": "الخادم قيد الصيانة. حاول مرة أخرى لاحقًا."
+ },
+ "Server gangguan. Coba lagi nanti.": {
+  "en": "The server is having trouble. Please try again later.",
+  "zh": "服务器出现故障，请稍后再试。",
+  "ar": "الخادم يواجه مشكلة. حاول مرة أخرى لاحقًا."
+ },
+ "Belum join semua. Join dulu ya.": {
+  "en": "You have not joined everything yet. Please join first.",
+  "zh": "你还没有加入全部，请先加入。",
+  "ar": "لم تنضم إلى الكل بعد. انضم أولاً."
+ },
+ "Sudah join. Selamat memakai FIKMOTION.": {
+  "en": "You have joined. Enjoy using FIKMOTION.",
+  "zh": "已加入，欢迎使用 FIKMOTION。",
+  "ar": "لقد انضممت. استمتع باستخدام FIKMOTION."
+ },
+ "Join dulu ya.": {
+  "en": "Please join first.",
+  "zh": "请先加入。",
+  "ar": "انضم أولاً من فضلك."
+ },
+ "Transfer dibatalkan.": {
+  "en": "Transfer cancelled.",
+  "zh": "转账已取消。",
+  "ar": "تم إلغاء التحويل."
+ },
+ "Konfirmasi kedaluwarsa. Ulangi transfer ya.": {
+  "en": "The confirmation has expired. Please repeat the transfer.",
+  "zh": "确认已过期，请重新转账。",
+  "ar": "انتهت صلاحية التأكيد. كرر التحويل من فضلك."
+ },
+ "Transfer gagal.": {
+  "en": "Transfer failed.",
+  "zh": "转账失败。",
+  "ar": "فشل التحويل."
+ },
+ "Transfer Limit Gagal": {
+  "en": "Limit Transfer Failed",
+  "zh": "限额转账失败",
+  "ar": "فشل تحويل الحد"
+ },
+ "Transfer terkirim.": {
+  "en": "Transfer sent.",
+  "zh": "转账已发送。",
+  "ar": "تم إرسال التحويل."
+ },
+ "Limit Diterima": {
+  "en": "Limit Received",
+  "zh": "已收到限额",
+  "ar": "تم استلام الحد"
+ },
+ "Sisa limit kamu hari ini": {
+  "en": "Your remaining limit today",
+  "zh": "你今天的剩余限额",
+  "ar": "حدك المتبقي اليوم"
+ },
+ "Berlaku": {
+  "en": "Valid",
+  "zh": "有效期",
+  "ar": "صالح"
+ },
+ "Kamu menerima": {
+  "en": "You received",
+  "zh": "你收到了",
+  "ar": "لقد استلمت"
+ },
+ "Berlaku hari ini, reset 00.00 WIB.": {
+  "en": "Valid today, resets at 00:00 WIB.",
+  "zh": "今天有效，00:00 WIB 重置。",
+  "ar": "صالح اليوم، ويُعاد ضبطه في 00:00 WIB."
+ },
+ "Transfer Limit Terkirim": {
+  "en": "Limit Transfer Sent",
+  "zh": "限额转账已发送",
+  "ar": "تم إرسال تحويل الحد"
+ },
+ "Saldo bisa ditransfer sekarang": {
+  "en": "Balance available to transfer now",
+  "zh": "当前可转余额",
+  "ar": "الرصيد القابل للتحويل الآن"
+ },
+ "Transfer Lagi": {
+  "en": "Transfer Again",
+  "zh": "再次转账",
+  "ar": "حوّل مرة أخرى"
+ },
+ "terkirim ke": {
+  "en": "sent to",
+  "zh": "已发送给",
+  "ar": "أُرسل إلى"
+ },
+ "Mengklaim bonus...": {
+  "en": "Claiming bonus...",
+  "zh": "正在领取奖励...",
+  "ar": "جارٍ المطالبة بالمكافأة..."
+ },
+ "Menukar kode...": {
+  "en": "Redeeming code...",
+  "zh": "正在兑换代码...",
+  "ar": "جارٍ استبدال الرمز..."
+ },
+ "Kirim kode redeem kamu ke chat ini.": {
+  "en": "Send your redeem code to this chat.",
+  "zh": "将你的兑换码发送到此聊天。",
+  "ar": "أرسل رمز الاستبدال الخاص بك إلى هذه المحادثة."
+ },
+ "Hadiah poin atau bonus limit langsung ditambahkan bila kode valid.": {
+  "en": "Point rewards or limit bonuses are added immediately if the code is valid.",
+  "zh": "如果代码有效，积分奖励或限额奖励会立即添加。",
+  "ar": "تُضاف مكافآت النقاط أو حد إضافي فورًا إذا كان الرمز صالحًا."
+ },
+ "Membuka inbox...": {
+  "en": "Opening inbox...",
+  "zh": "正在打开收件箱...",
+  "ar": "جارٍ فتح البريد الوارد..."
+ },
+ "Belum ada akun di riwayat. Generate dulu, lalu inbox bisa dibuka dari sini, hasil generate, atau Riwayat.": {
+  "en": "There are no accounts in your history yet. Generate one first, then the inbox can be opened from here, the generation result, or History.",
+  "zh": "历史记录中还没有账户。先生成一个，然后可从这里、生成结果或历史记录打开收件箱。",
+  "ar": "لا توجد حسابات في سجلك بعد. أنشئ حسابًا أولاً، ثم يمكن فتح البريد الوارد من هنا أو من نتيجة الإنشاء أو السجل."
+ },
+ "Belum ada akun di riwayat. Generate dulu ya.": {
+  "en": "There are no accounts in your history yet. Please generate one first.",
+  "zh": "历史记录中还没有账户，请先生成一个。",
+  "ar": "لا توجد حسابات في سجلك بعد. أنشئ حسابًا أولاً."
+ },
+ "Generate Akun Premium": {
+  "en": "Generate Premium Account",
+  "zh": "生成 Premium 账户",
+  "ar": "إنشاء حساب Premium"
+ },
+ "Pilih provider. Semua menghasilkan akun Premium aktif, inbox bisa dibuka langsung di bot.": {
+  "en": "Choose a provider. All of them produce active Premium accounts, and the inbox can be opened directly in the bot.",
+  "zh": "选择服务商。所有服务商都会生成已激活的 Premium 账户，收件箱可直接在机器人中打开。",
+  "ar": "اختر مزودًا. جميعها تنتج حسابات Premium نشطة، ويمكن فتح البريد الوارد مباشرة في البوت."
+ },
+ "Pilih provider. Semua menghasilkan akun Premium aktif.": {
+  "en": "Choose a provider. All of them produce active Premium accounts.",
+  "zh": "选择服务商。所有服务商都会生成已激活的 Premium 账户。",
+  "ar": "اختر مزودًا. جميعها تنتج حسابات Premium نشطة."
+ },
+ "Provider": {
+  "en": "Provider",
+  "zh": "服务商",
+  "ar": "المزود"
+ },
+ "Maksimal sekali generate": {
+  "en": "Maximum per generation",
+  "zh": "单次生成上限",
+  "ar": "الحد الأقصى لكل إنشاء"
+ },
+ "Pilih jumlah akun di bawah.": {
+  "en": "Choose the number of accounts below.",
+  "zh": "在下方选择账户数量。",
+  "ar": "اختر عدد الحسابات أدناه."
+ },
+ "Pilih jumlah akun": {
+  "en": "Choose the number of accounts",
+  "zh": "选择账户数量",
+  "ar": "اختر عدد الحسابات"
+ },
+ "Kirim alamat email kamu ke chat ini. Aktivasi email sendiri akan dikirim ke email tersebut.": {
+  "en": "Send your email address to this chat. A magic link will be sent to that email.",
+  "zh": "将你的邮箱地址发送到此聊天，魔法链接将发送到该邮箱。",
+  "ar": "أرسل عنوان بريدك الإلكتروني إلى هذه المحادثة. سيتم إرسال رابط سحري إلى ذلك البريد."
+ },
+ "Kirim alamat email yang mau diperiksa.": {
+  "en": "Send the email address you want to check.",
+  "zh": "发送你要检查的邮箱地址。",
+  "ar": "أرسل عنوان البريد الإلكتروني الذي تريد التحقق منه."
+ },
+ "Limit dan Profil": {
+  "en": "Limit and Profile",
+  "zh": "限额与个人资料",
+  "ar": "الحد والملف الشخصي"
+ },
+ "Pengguna": {
+  "en": "User",
+  "zh": "用户",
+  "ar": "المستخدم"
+ },
+ "ID Telegram": {
+  "en": "Telegram ID",
+  "zh": "Telegram ID",
+  "ar": "معرف Telegram"
+ },
+ "Username": {
+  "en": "Username",
+  "zh": "用户名",
+  "ar": "اسم المستخدم"
+ },
+ "Role": {
+  "en": "Role",
+  "zh": "角色",
+  "ar": "الدور"
+ },
+ "Limit harian": {
+  "en": "Daily limit",
+  "zh": "每日限额",
+  "ar": "الحد اليومي"
+ },
+ "Sisa": {
+  "en": "Remaining",
+  "zh": "剩余",
+  "ar": "المتبقي"
+ },
+ "Poin referral": {
+  "en": "Referral points",
+  "zh": "推荐积分",
+  "ar": "نقاط الإحالة"
+ },
+ "Bergabung": {
+  "en": "Joined",
+  "zh": "加入时间",
+  "ar": "انضم في"
+ },
+ "Minta Naik Role": {
+  "en": "Request Role Upgrade",
+  "zh": "申请提升角色",
+  "ar": "طلب ترقية الدور"
+ },
+ "Belum ada akun. Generate dulu dari menu utama.": {
+  "en": "There are no accounts yet. Generate one first from the main menu.",
+  "zh": "还没有账户，请先从主菜单生成。",
+  "ar": "لا توجد حسابات بعد. أنشئ حسابًا أولاً من القائمة الرئيسية."
+ },
+ "10 terbaru dari": {
+  "en": "Latest 10 of",
+  "zh": "最新 10 个，共",
+  "ar": "أحدث 10 من"
+ },
+ "Riwayat akun": {
+  "en": "Account history",
+  "zh": "账户历史记录",
+  "ar": "سجل الحسابات"
+ },
+ "Export Riwayat (.txt)": {
+  "en": "Export History (.txt)",
+  "zh": "导出历史记录 (.txt)",
+  "ar": "تصدير السجل (.txt)"
+ },
+ "Menyiapkan file...": {
+  "en": "Preparing file...",
+  "zh": "正在准备文件...",
+  "ar": "جارٍ تجهيز الملف..."
+ },
+ "Kosong": {
+  "en": "Empty",
+  "zh": "空",
+  "ar": "فارغ"
+ },
+ "Riwayat akun FIKMOTION kamu.": {
+  "en": "Your FIKMOTION account history.",
+  "zh": "你的 FIKMOTION 账户历史记录。",
+  "ar": "سجل حسابات FIKMOTION الخاص بك."
+ },
+ "Memeriksa...": {
+  "en": "Checking...",
+  "zh": "正在检查...",
+  "ar": "جارٍ التحقق..."
+ },
+ "Server": {
+  "en": "Server",
+  "zh": "服务器",
+  "ar": "الخادم"
+ },
+ "Selesai": {
+  "en": "Finished",
+  "zh": "结束",
+  "ar": "ينتهي"
+ },
+ "Periksa Lagi": {
+  "en": "Check Again",
+  "zh": "再次检查",
+  "ar": "تحقق مرة أخرى"
+ },
+ "gangguan": {
+  "en": "having trouble",
+  "zh": "故障",
+  "ar": "يواجه مشكلة"
+ },
+ "Server gangguan": {
+  "en": "Server trouble",
+  "zh": "服务器故障",
+  "ar": "مشكلة في الخادم"
+ },
+ "Layanan Premium berjalan normal.": {
+  "en": "The Premium service is running normally.",
+  "zh": "Premium 服务运行正常。",
+  "ar": "خدمة Premium تعمل بشكل طبيعي."
+ },
+ "normal": {
+  "en": "normal",
+  "zh": "正常",
+  "ar": "طبيعي"
+ },
+ "Server normal": {
+  "en": "Server normal",
+  "zh": "服务器正常",
+  "ar": "الخادم طبيعي"
+ },
+ "Maintenance": {
+  "en": "Maintenance",
+  "zh": "维护",
+  "ar": "الصيانة"
+ },
+ "Tekan Generate, pilih provider, pilih jumlah (1 sampai ${MAX_BULK}).": {
+  "en": "Tap Generate, choose a provider, choose the quantity (1 to ${MAX_BULK}).",
+  "zh": "点击生成，选择服务商，选择数量（1 到 ${MAX_BULK}）。",
+  "ar": "اضغط إنشاء، اختر مزودًا، اختر العدد (1 إلى ${MAX_BULK})."
+ },
+ "Akun dibuat dan Premium langsung aktif.": {
+  "en": "The account is created and Premium is activated immediately.",
+  "zh": "账户创建后 Premium 会立即激活。",
+  "ar": "يُنشأ الحساب ويُفعَّل Premium فورًا."
+ },
+ "Hasil berisi email dengan tombol Buka Inbox di Bot, Buka di Provider, Salin Email, dan Salin Link Inbox.": {
+  "en": "The result contains the email with Open Inbox in Bot, Open at Provider, Copy Email, and Copy Inbox Link buttons.",
+  "zh": "结果包含邮箱，以及在机器人中打开收件箱、在服务商处打开、复制邮箱和复制收件箱链接按钮。",
+  "ar": "تحتوي النتيجة على البريد الإلكتروني مع أزرار فتح البريد الوارد في البوت، والفتح لدى المزود، ونسخ البريد الإلكتروني، ونسخ رابط البريد الوارد."
+ },
+ "2. Inbox di Bot": {
+  "en": "2. Inbox in the Bot",
+  "zh": "2. 机器人中的收件箱",
+  "ar": "2. البريد الوارد في البوت"
+ },
+ "Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram.": {
+  "en": "Tap Open Inbox in Bot to read messages directly in Telegram.",
+  "zh": "点击在机器人中打开收件箱，直接在 Telegram 中阅读消息。",
+  "ar": "اضغط فتح البريد الوارد في البوت لقراءة الرسائل مباشرة في Telegram."
+ },
+ "Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali.": {
+  "en": "There are Refresh Inbox, Read Message, Copy Code, Copy Activation Link, and a back button.",
+  "zh": "有刷新收件箱、阅读消息、复制代码、复制激活链接和返回按钮。",
+  "ar": "توجد أزرار تحديث البريد الوارد، وقراءة الرسالة، ونسخ الرمز، ونسخ رابط التفعيل، وزر الرجوع."
+ },
+ "Riwayat lama juga bisa membuka inbox yang sama.": {
+  "en": "Old history entries can also open the same inbox.",
+  "zh": "旧历史记录也可以打开同一个收件箱。",
+  "ar": "يمكن للسجلات القديمة أيضًا فتح البريد الوارد نفسه."
+ },
+ "3. Aktivasi Email Sendiri": {
+  "en": "3. Activate Your Own Email",
+  "zh": "3. 激活你自己的邮箱",
+  "ar": "3. تفعيل بريدك الإلكتروني"
+ },
+ "Buka inbox atau spam, salin link-nya, kirim balik ke bot ini.": {
+  "en": "Open your inbox or spam folder, copy the link, and send it back to this bot.",
+  "zh": "打开收件箱或垃圾邮件，复制链接，再发回此机器人。",
+  "ar": "افتح البريد الوارد أو البريد المزعج، انسخ الرابط، وأرسله مرة أخرى إلى هذا البوت."
+ },
+ "Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next.": {
+  "en": "In the Features menu there are Claim Daily Bonus, Redeem Code (new codes are announced automatically with a Redeem Now button), and a Leaderboard for Referral, Generate, Magic Link, and Points rankings with category buttons plus Back and Next.",
+  "zh": "功能菜单中有领取每日奖励、兑换码（新代码会通过立即兑换按钮自动公布），以及推荐、生成、魔法链接和积分排行榜，带有类别按钮以及返回和下一页。",
+  "ar": "في قائمة الميزات توجد المطالبة بالمكافأة اليومية ورمز الاستبدال (تُعلن الرموز الجديدة تلقائيًا بزر الاستبدال الآن) ولوحة صدارة لتصنيفات الإحالة والإنشاء والرابط السحري والنقاط مع أزرار الفئات وزرَّي الرجوع والتالي."
+ },
+ "Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun.": {
+  "en": "In the Features menu there is Transfer Limit to send limit to other users freely with no limits on amount, frequency, fees, or cooldown, and Check ID for your ID card or another user's via username, containing profile photo, ID, data center, profile color, estimated creation date, Premium status, and account status.",
+  "zh": "功能菜单中有转账限额，可自由向其他用户发送限额，数量、频率、费用和间隔均无限制；还有通过用户名查看你或其他用户的 ID 卡，包含头像、ID、数据中心、个人资料颜色、预计创建日期、Premium 状态和账户状态。",
+  "ar": "في قائمة الميزات يوجد تحويل الحد لإرسال الحد إلى مستخدمين آخرين بحرية دون حدود على المبلغ أو التكرار أو الرسوم أو فترة الانتظار، والتحقق من المعرف لبطاقة هويتك أو هوية مستخدم آخر عبر اسم المستخدم، وتشمل صورة الملف الشخصي والمعرف ومركز البيانات ولون الملف الشخصي وتاريخ الإنشاء التقديري وحالة Premium وحالة الحساب."
+ },
+ "Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai.": {
+  "en": "While maintenance is active, generation and magic links are held until it finishes.",
+  "zh": "维护期间，生成和魔法链接会暂停，直到维护结束。",
+  "ar": "أثناء الصيانة، يتوقف الإنشاء والروابط السحرية حتى تنتهي."
+ },
+ "Limit per hari": {
+  "en": "Limit per day",
+  "zh": "每日限额",
+  "ar": "الحد اليومي"
+ },
+ "Sekali generate maksimal ${MAX_BULK} akun.": {
+  "en": "A maximum of ${MAX_BULK} accounts per generation.",
+  "zh": "单次生成最多 ${MAX_BULK} 个账户。",
+  "ar": "الحد الأقصى ${MAX_BULK} حساب في كل إنشاء."
+ },
+ "Limit reset 00.00 WIB.": {
+  "en": "The limit resets at 00:00 WIB.",
+  "zh": "限额在 00:00 WIB 重置。",
+  "ar": "يُعاد ضبط الحد في 00:00 WIB."
+ },
+ "Proses generate biasanya 30-60 detik per akun.": {
+  "en": "The generation process usually takes 30-60 seconds per account.",
+  "zh": "生成过程通常每个账户需要 30-60 秒。",
+  "ar": "تستغرق عملية الإنشاء عادة 30-60 ثانية لكل حساب."
+ },
+ "Jangan bagikan inbox kamu ke orang lain.": {
+  "en": "Do not share your inbox with other people.",
+  "zh": "不要将你的收件箱分享给他人。",
+  "ar": "لا تشارك بريدك الوارد مع أشخاص آخرين."
+ },
+ "Baca Pesan": {
+  "en": "Read Message",
+  "zh": "阅读消息",
+  "ar": "قراءة الرسالة"
+ },
+ "Bonus Harian": {
+  "en": "Daily Bonus",
+  "zh": "每日奖励",
+  "ar": "المكافأة اليومية"
+ },
+ "foto profil": {
+  "en": "profile photo",
+  "zh": "头像",
+  "ar": "صورة الملف الشخصي"
+ },
+ "warna profil": {
+  "en": "profile color",
+  "zh": "个人资料颜色",
+  "ar": "لون الملف الشخصي"
+ },
+ "estimasi tanggal buat": {
+  "en": "estimated creation date",
+  "zh": "预计创建日期",
+  "ar": "تاريخ الإنشاء التقديري"
+ },
+ "status Premium": {
+  "en": "Premium status",
+  "zh": "Premium 状态",
+  "ar": "حالة Premium"
+ },
+ "status akun": {
+  "en": "account status",
+  "zh": "账户状态",
+  "ar": "حالة الحساب"
+ },
+ "Inbox bisa dibuka di bot?": {
+  "en": "Can the inbox be opened in the bot?",
+  "zh": "收件箱可以在机器人中打开吗？",
+  "ar": "هل يمكن فتح البريد الوارد في البوت؟"
+ },
+ "Bisa. Tekan Buka Inbox di Bot pada hasil generate atau riwayat, lalu Baca Pesan untuk melihat isi, kode, dan link aktivasi.": {
+  "en": "Yes. Tap Open Inbox in Bot on the generation result or history, then Read Message to see the contents, code, and activation link.",
+  "zh": "可以。在生成结果或历史记录中点击在机器人中打开收件箱，然后点击阅读消息查看内容、代码和激活链接。",
+  "ar": "نعم. اضغط فتح البريد الوارد في البوت في نتيجة الإنشاء أو السجل، ثم قراءة الرسالة لرؤية المحتوى والرمز ورابط التفعيل."
+ },
+ "Bila inbox belum terbaca, ada Refresh Inbox dan Buka di Provider sebagai cadangan.": {
+  "en": "If the inbox cannot be read yet, Refresh Inbox and Open at Provider are available as backups.",
+  "zh": "如果收件箱还无法读取，可用刷新收件箱和在服务商处打开作为备用。",
+  "ar": "إذا لم يُقرأ البريد الوارد بعد، يتوفر تحديث البريد الوارد والفتح لدى المزود كخيارين احتياطيين."
+ },
+ "Semua provider sama-sama menghasilkan akun Premium.": {
+  "en": "All providers produce Premium accounts equally.",
+  "zh": "所有服务商都会生成 Premium 账户。",
+  "ar": "جميع المزودين ينتجون حسابات Premium على حد سواء."
+ },
+ "Kalau satu provider gagal, coba provider lain atau Random.": {
+  "en": "If one provider fails, try another provider or Random.",
+  "zh": "如果一个服务商失败，请尝试其他服务商或随机。",
+  "ar": "إذا فشل أحد المزودين، جرّب مزودًا آخر أو عشوائي."
+ },
+ "Role kamu sudah": {
+  "en": "Your role is already",
+  "zh": "你的角色已经是",
+  "ar": "دورك بالفعل"
+ },
+ "Permintaan kamu sedang menunggu keputusan admin.": {
+  "en": "Your request is waiting for the admin's decision.",
+  "zh": "你的申请正在等待管理员决定。",
+  "ar": "طلبك بانتظار قرار المشرف."
+ },
+ "per hari": {
+  "en": "per day",
+  "zh": "每天",
+  "ar": "يوميًا"
+ },
+ "Kirim permintaan ke admin?": {
+  "en": "Send the request to the admin?",
+  "zh": "将申请发送给管理员？",
+  "ar": "هل ترسل الطلب إلى المشرف؟"
+ },
+ "Minta Reseller": {
+  "en": "Request Reseller",
+  "zh": "申请 Reseller",
+  "ar": "طلب Reseller"
+ },
+ "Minta Partner": {
+  "en": "Request Partner",
+  "zh": "申请 Partner",
+  "ar": "طلب Partner"
+ },
+ "Permintaan terkirim.": {
+  "en": "Request sent.",
+  "zh": "申请已发送。",
+  "ar": "تم إرسال الطلب."
+ },
+ "Permintaan terkirim. Admin akan memeriksa. Kamu diberi tahu hasilnya di sini.": {
+  "en": "Request sent. The admin will review it. You will be notified of the result here.",
+  "zh": "申请已发送，管理员会审核，结果会在这里通知你。",
+  "ar": "تم إرسال الطلب. سيراجعه المشرف، وسيتم إعلامك بالنتيجة هنا."
+ },
+ "Akun tidak ditemukan di riwayat.": {
+  "en": "Account not found in history.",
+  "zh": "历史记录中未找到该账户。",
+  "ar": "لم يتم العثور على الحساب في السجل."
+ },
+ "Refresh inbox...": {
+  "en": "Refreshing inbox...",
+  "zh": "正在刷新收件箱...",
+  "ar": "جارٍ تحديث البريد الوارد..."
+ },
+ "Membuka pesan...": {
+  "en": "Opening message...",
+  "zh": "正在打开消息...",
+  "ar": "جارٍ فتح الرسالة..."
+ }
+};
+const I18N_SORTED = Object.keys(I18N_PHRASES).sort((a, b) => b.length - a.length);
+function translateText(lang, text) {
+  let out = String(text ?? "");
+  if (!LANGS.includes(lang) || lang === "id" || !out) return out;
+  for (const idPhrase of I18N_SORTED) {
+    if (!out.includes(idPhrase)) continue;
+    const rep = I18N_PHRASES[idPhrase][lang];
+    if (!rep) continue;
+    const escRe = idPhrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escRe}(?![\\p{L}\\p{N}_])`, "gu"), rep);
+  }
+  return out;
+}
+const tr = (text) => translateText(curLang(), text);
+function translateRows(rows) {
+  const lang = curLang();
+  if (lang === "id" || !Array.isArray(rows)) return rows;
+  return rows.map((row) => (Array.isArray(row) ? row.map((b) => {
+    if (!b || typeof b !== "object" || !b.text) return b;
+    if (b.callback_data === "lang" || String(b.callback_data || "").startsWith("lang:")) return b;
+    return { ...b, text: translateText(lang, b.text) };
+  }) : row));
+}
+const langButtonLabel = (u) => `${t(LANGS.includes(u?.lang) ? u.lang : "id", "language")}: ${(LANGS.includes(u?.lang) ? u.lang : "id").toUpperCase()}`;
+async function showLanguage(chatId, msgId, u) {
+  const lang = LANGS.includes(u.lang) ? u.lang : "id";
+  const rows = LANGS.map((l) => [btn(`${l === lang ? "• " : ""}${LANG_NAMES[l]}`, `lang:${l}`, l === lang ? "success" : "primary")]);
+  rows.push(backRow());
+  const rich = richDoc(richTitle(t(lang, "chooseLanguage")),
+    richQuote("Bahasa Indonesia / English / 中文（简体） / العربية"),
+    richKv([[t(lang, "language"), LANG_NAMES[lang]]]), richFooter(nowWIB(Date.now())));
+  const text = `<b>${t(lang, "chooseLanguage")}</b>`;
+  // Layar picker tampil apa adanya (label bahasa tidak diterjemahkan).
+  return langAls.run({ lang: "id" }, () =>
+    msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows));
+}
+// Menu command "/" dihapus: bot full tombol, command ketik tetap jalan.
+async function deleteCommandMenu(apiFn) {
+  const fn = apiFn || tg;
+  try { return await fn("deleteMyCommands", {}); }
+  catch { return fn("setMyCommands", { commands: [] }); }
+}
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
@@ -1175,7 +4304,7 @@ function getUser(from) {
       banned: false, bonus: 0, usedToday: 0, quotaDate: todayWIB(), totalUsed: 0,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
       generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "",
-      lastGenerateAt: 0, history: [], createdAt: Date.now(), lastSeen: Date.now(),
+      lastGenerateAt: 0, history: [], lang: "id", createdAt: Date.now(), lastSeen: Date.now(),
     };
     save();
     // Pengguna baru hanya dinotifikasi ke admin, TIDAK masuk log channel.
@@ -1192,6 +4321,7 @@ function getUser(from) {
   u.dailyBonus = u.dailyBonus || 0; u.dailyBonusDate = u.dailyBonusDate || "";
   u.redeemBonus = u.redeemBonus || 0; u.redeemBonusDate = u.redeemBonusDate || "";
   u.referredBy = u.referredBy ?? null; u.refBonus = u.refBonus || 0; u.refBonusDate = u.refBonusDate || "";
+  u.lang = LANGS.includes(u.lang) ? u.lang : "id";
   u.name = [from.first_name, from.last_name].filter(Boolean).join(" ") || u.name;
   u.isPremium = !!from.is_premium;
   u.username = from.username || u.username;
@@ -1789,10 +4919,10 @@ function buttonStyleFor(text, data = "") {
 const btn = (text, data, style) => ({ text: cleanDisplay(text), callback_data: data, style: style || buttonStyleFor(text, data) });
 const urlBtn = (text, url, style = "primary") => ({ text: cleanDisplay(text), url, style });
 const copyBtn = (text, copy) => ({ text: cleanDisplay(text), copy_text: { text: String(copy).slice(0, 256) }, style: "success" });
-const kb = (rows) => ({ inline_keyboard: rows });
+const kb = (rows) => ({ inline_keyboard: translateRows(rows) });
 // Jalur plain HANYA fallback bila Rich Message ditolak Telegram.
 async function sendPlain(chatId, text, rows) {
-  return tg("sendMessage", { chat_id: chatId, text: cleanDisplay(text), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
+  return tg("sendMessage", { chat_id: chatId, text: cleanDisplay(tr(text)), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
 }
 const isNotModified = (e) => /message is not modified/i.test(String(e?.message || e || ""));
 // Pesan yang tidak bisa diedit teksnya: pesan foto lama (dashboard versi
@@ -1807,7 +4937,7 @@ const isNotEditable = (e) => /message (to edit )?not found|message_id_invalid|me
 async function editUsing(apiFn, sendFn, chatId, msgId, text, rows) {
   if (!msgId) return sendFn(chatId, text, rows);
   try {
-    return await apiFn("editMessageText", { chat_id: chatId, message_id: msgId, text: cleanDisplay(text), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
+    return await apiFn("editMessageText", { chat_id: chatId, message_id: msgId, text: cleanDisplay(tr(text)), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
   } catch (e) {
     if (isNotModified(e)) return { message_id: msgId, not_modified: true };
     if (isNotEditable(e)) {
@@ -1823,14 +4953,14 @@ const editPlain = (chatId, msgId, text, rows) => editUsing(tg, sendPlain, chatId
 async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, rows) {
   try {
     return await apiFn("sendRichMessage", {
-      chat_id: chatId, rich_message: richMessage(cleanDisplay(richHtml)),
+      chat_id: chatId, rich_message: richMessage(cleanDisplay(tr(richHtml))),
       reply_markup: rows ? kb(rows) : undefined,
     });
   } catch { return fallbackFn(chatId, fallbackText, rows); }
 }
 async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbackText, rows, sendFn) {
   const sendPlain = sendFn || ((c, t, r) => apiFn("sendMessage", {
-    chat_id: c, text: cleanDisplay(t), parse_mode: "HTML",
+    chat_id: c, text: cleanDisplay(tr(t)), parse_mode: "HTML",
     disable_web_page_preview: true, reply_markup: r ? kb(r) : undefined,
   }));
   // Pesan lama tidak bisa diedit (foto lama/hilang): hapus, lalu kirim
@@ -1842,7 +4972,7 @@ async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbac
   if (!msgId) return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows);
   try {
     return await apiFn("editMessageText", {
-      chat_id: chatId, message_id: msgId, rich_message: richMessage(cleanDisplay(richHtml)),
+      chat_id: chatId, message_id: msgId, rich_message: richMessage(cleanDisplay(tr(richHtml))),
       reply_markup: rows ? kb(rows) : undefined,
     });
   } catch (e) {
@@ -1868,10 +4998,10 @@ const send = (chatId, text, rows) => sendRich(chatId, richFromPlainHtml(text), t
 const edit = (chatId, msgId, text, rows) =>
   editRich(chatId, msgId, richFromPlainHtml(text), text, rows);
 async function notifyAdmins(text, rows) {
-  await Promise.allSettled(cfg.adminIds.map((id) => send(id, text, rows)));
+  await langAls.run({ lang: "id" }, () => Promise.allSettled(cfg.adminIds.map((id) => send(id, text, rows))));
 }
 async function notifyAdminsRich(richHtml, fallbackText, rows) {
-  await Promise.allSettled(cfg.adminIds.map((id) => sendRich(id, richHtml, fallbackText, rows)));
+  await langAls.run({ lang: "id" }, () => Promise.allSettled(cfg.adminIds.map((id) => sendRich(id, richHtml, fallbackText, rows))));
 }
 // Notifikasi admin tidak boleh menahan handler pengguna: jalan di latar.
 const notifyAdminsBg = (richHtml, fallbackText, rows) => {
@@ -2744,7 +5874,7 @@ async function claimDaily(chatId, msgId, u) {
 const LB_CATEGORIES = {
   ref: { label: "Referral", value: (x) => x.refCount || 0, unit: "diundang" },
   gen: { label: "Generate", value: (x) => x.generateCount || 0, unit: "akun" },
-  magic: { label: "Magic Link", value: (x) => x.magicCount || 0, unit: "aktivasi" },
+  magic: { label: "Aktivasi Email Sendiri", value: (x) => x.magicCount || 0, unit: "aktivasi" },
   points: { label: "Poin", value: (x) => x.refPoints || 0, unit: "poin" },
 };
 const LB_PAGE_SIZE = 10;
@@ -2803,13 +5933,13 @@ function header(u) {
     (isMaintenanceActive() && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(maintenanceMessage())}` : "");
 }
 function userMenuRows(u) {
-  // Menu utama bersih: Generate, Magic Link, Fitur, plus Channel Log bila
+  // Menu utama bersih: Generate, Aktivasi Email Sendiri, Fitur, plus Channel Log bila
   // LOG_CHANNEL_URL diisi. Fitur lain ada di submenu Fitur. Admin dapat
   // button tambahan Menu Admin.
-  // Layout: baris 1 Generate | Magic Link, baris 2 Fitur blok panjang,
+  // Layout: baris 1 Generate | Aktivasi Email Sendiri | Bahasa, baris 2 Fitur,
   // baris 3 Channel Log blok panjang (bila URL diisi).
   const rows = [
-    [btn("Generate", "gen", "success"), btn("Magic Link", "act")],
+    [btn("Generate", "gen", "success"), btn("Aktivasi Email Sendiri", "act"), btn(langButtonLabel(u), "lang")],
     [btn("Fitur", "features")],
   ];
   const logRow = channelLogRow();
@@ -2843,7 +5973,7 @@ async function showFeatures(chatId, msgId, u) {
       ["Cek ID", "Kartu ID saya atau user lain via username: foto, DC, warna profil, estimasi buat"],
       ["Transfer Limit", "Kirim limit ke user lain, bebas tanpa batas"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
-      ["Leaderboard", "Peringkat referral, generate, magic link, poin"],
+      ["Leaderboard", "Peringkat referral, generate, aktivasi email sendiri, poin"],
       ["Klaim Bonus Harian", "Bonus limit tiap hari + streak"],
       ["Kode Redeem", "Tukar kode dari admin jadi poin/limit"],
       ["Panduan", "Cara pakai lengkap"],
@@ -4318,7 +7448,7 @@ function dashboardRich(u, withBanner = true) {
 async function sendDashboard(chatId, u, opts = {}) {
   const apiFn = opts.apiFn || tg;
   const sendPlain = (c, t, r) => apiFn("sendMessage", {
-    chat_id: c, text: cleanDisplay(t), parse_mode: "HTML",
+    chat_id: c, text: cleanDisplay(tr(t)), parse_mode: "HTML",
     disable_web_page_preview: true, reply_markup: r ? kb(r) : undefined,
   });
   const withBanner = dashboardRich(u, true);
@@ -4329,7 +7459,7 @@ async function sendDashboard(chatId, u, opts = {}) {
   }
   try {
     return await apiFn("sendRichMessage", {
-      chat_id: chatId, rich_message: richMessage(cleanDisplay(withBanner.rich)),
+      chat_id: chatId, rich_message: richMessage(cleanDisplay(tr(withBanner.rich))),
       reply_markup: kb(withBanner.rows),
     });
   } catch {
@@ -4387,10 +7517,10 @@ Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka i
 Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 
 <b>4. Bonus Harian, Redeem, Leaderboard</b>
-Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
+Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next.
 
 <b>5. Transfer Limit dan Cek ID</b>
-Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, generate dan magic link ditahan sampai selesai, admin tetap bisa memakai bot.
+Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai, admin tetap bisa memakai bot.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -4524,6 +7654,132 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   return editRich(chatId, msgId, rich, text, rows);
 }
 
+
+// ---------- broadcast admin upgrade (v1.27) ----------
+// Pilihan Rich Message / Biasa (pesan asli) / Forward. Konten apa pun:
+// teks + entities (premium/custom emoji, bold, link, spoiler, code,
+// blockquote, quote), foto, video, dokumen/file, audio, voice,
+// animasi/GIF, stiker, video note, album/media group + caption.
+// Biasa memakai copyMessage (entities/media/caption utuh), Forward
+// memakai forwardMessage, Rich memakai sendRichMessage untuk teks dan
+// copyMessage untuk media. Preview + konfirmasi + progress + 429 retry.
+const broadcastDrafts = new Map(); // adminId -> {mode, messages, greet}
+const BROADCAST_MEDIA = [
+  ["photo", "sendPhoto", "photo"], ["video", "sendVideo", "video"],
+  ["document", "sendDocument", "document"], ["audio", "sendAudio", "audio"],
+  ["voice", "sendVoice", "voice"], ["animation", "sendAnimation", "animation"],
+  ["sticker", "sendSticker", "sticker"], ["video_note", "sendVideoNote", "video_note"],
+];
+function broadcastMediaKind(msg) {
+  if (!msg) return "text";
+  if (msg.media_group_id) return "album";
+  for (const [kind] of BROADCAST_MEDIA) if (msg[kind]) return kind;
+  return "text";
+}
+function broadcastFileId(msg, kind) {
+  const v = msg?.[kind];
+  if (Array.isArray(v)) return v[v.length - 1]?.file_id || "";
+  return v?.file_id || "";
+}
+const BROADCAST_GREET = { id: "Halo", en: "Hello", zh: "你好", ar: "مرحبًا" };
+async function broadcastSendOne(apiFn, draft, target) {
+  const rows = [[btn("Menu Utama", "menu")]];
+  if (draft.greet) {
+    const lang = LANGS.includes(target.lang) ? target.lang : "id";
+    await langAls.run({ lang }, () => apiFn("sendMessage", {
+      chat_id: target.id, text: `${BROADCAST_GREET[lang]}, ${target.name || ""}`.trim(),
+    }));
+  }
+  for (const msg of draft.messages) {
+    const kind = broadcastMediaKind(msg);
+    if (draft.mode === "forward") {
+      await apiFn("forwardMessage", { chat_id: target.id,
+        from_chat_id: msg.chat.id, message_id: msg.message_id });
+    } else if (draft.mode === "rich" && kind === "text" && !msg.media_group_id) {
+      const body = msg.text || msg.caption || "";
+      await langAls.run({ lang: "id" }, () => apiFn("sendRichMessage", {
+        chat_id: target.id,
+        rich_message: richMessage(richDoc(richTitle("Pengumuman FIKMOTION"),
+          richQuote(body), richFooter(nowWIB(Date.now())))),
+        reply_markup: kb(rows),
+      }));
+    } else {
+      // Biasa / Rich-media: copyMessage menjaga entities premium/custom
+      // emoji, caption, quote, dan semua tipe media apa adanya.
+      await apiFn("copyMessage", { chat_id: target.id,
+        from_chat_id: msg.chat.id, message_id: msg.message_id,
+        reply_markup: kb(rows) });
+    }
+  }
+}
+async function runBroadcast(adminUser, draft, opts = {}) {
+  const apiFn = opts.apiFn || tg;
+  const targets = (opts.targets || Object.values(db.users)).filter((x) => x && !x.banned);
+  let ok = 0, fail = 0;
+  const sleep = opts.sleepFn || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  for (let i = 0; i < targets.length; i += 20) {
+    const batch = targets.slice(i, i + 20);
+    const results = await Promise.allSettled(batch.map(async (target) => {
+      try { return await broadcastSendOne(apiFn, draft, target); }
+      catch (e) {
+        const retry = Number(e?.retry_after || e?.parameters?.retry_after || 0);
+        if (retry > 0 || /429|too many requests/i.test(String(e?.message || e))) {
+          await sleep(Math.min(retry || 1, 60) * 1000);
+          return broadcastSendOne(apiFn, draft, target);
+        }
+        throw e;
+      }
+    }));
+    for (const r of results) r.status === "fulfilled" ? ok++ : fail++;
+    if (opts.onProgress) await opts.onProgress({ done: Math.min(i + 20, targets.length),
+      total: targets.length, ok, fail }).catch(() => {});
+  }
+  if (adminUser) logAct(adminUser, "admin:broadcast",
+    `${draft.mode} ${ok} terkirim, ${fail} gagal dari ${targets.length} user`);
+  return { ok, fail, total: targets.length };
+}
+async function showBroadcastPreview(chatId, adminUser, draft) {
+  const kinds = draft.messages.map(broadcastMediaKind).join(", ");
+  const targets = Object.values(db.users).filter((x) => !x.banned).length;
+  // Preview asli ke admin (copy, entities/media utuh) sebelum konfirmasi.
+  for (const msg of draft.messages)
+    await tg("copyMessage", { chat_id: chatId, from_chat_id: msg.chat.id,
+      message_id: msg.message_id }).catch(() => {});
+  return sendRich(chatId,
+    richDoc(richTitle("Preview Broadcast"),
+      richKv([["Tipe", draft.mode === "rich" ? "Rich Message" : draft.mode === "forward" ? "Forward" : "Biasa (pesan asli)"],
+        ["Konten", kinds], ["Jumlah pesan", String(draft.messages.length)],
+        ["Sapaan bahasa user", draft.greet ? "Aktif" : "Mati"],
+        ["Target", `${targets} user tidak diblokir`]]),
+      richP("Preview di atas adalah salinan persis konten. Tekan Kirim Broadcast untuk mengirim ke semua user.")),
+    `<b>Preview Broadcast</b>\nTipe: <b>${esc(draft.mode)}</b> | Konten: <b>${esc(kinds)}</b> | Target: <b>${targets} user</b>`,
+    [[btn("Kirim Broadcast", "adm:bc:send", "success")],
+     [btn(draft.greet ? "Sapaan: Aktif" : "Sapaan: Mati", "adm:bc:greet")],
+     [btn("Batal", "adm:bc:cancel", "danger")]]);
+}
+async function captureBroadcastContent(msg, u, mode) {
+  const existing = broadcastDrafts.get(u.id);
+  if (msg.media_group_id && existing?.albumId === msg.media_group_id) {
+    existing.messages.push(msg);
+    clearTimeout(existing.timer);
+    existing.timer = setTimeout(() => {
+      showBroadcastPreview(msg.chat.id, u, existing).catch(() => {});
+    }, 1200);
+    return true;
+  }
+  const draft = { mode, messages: [msg], greet: false,
+    albumId: msg.media_group_id || null, timer: null };
+  broadcastDrafts.set(u.id, draft);
+  if (msg.media_group_id) {
+    draft.timer = setTimeout(() => {
+      showBroadcastPreview(msg.chat.id, u, draft).catch(() => {});
+    }, 1200);
+    return true;
+  }
+  await showBroadcastPreview(msg.chat.id, u, draft);
+  return true;
+}
+
 async function handleText(msg) {
   rememberSeenUsers(msg, "pesan");
   const isNewUser = !db.users[String(msg.from.id)];
@@ -4606,36 +7862,36 @@ async function handleText(msg) {
 
   if (p.type === "act_email") {
     const magicStartedAt = Date.now();
-    if (!emailOk) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+    if (!emailOk) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Alamat email tidak valid" });
       return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "act")], backRow()]); }
-    if (isMaintenanceActive() && !isAdmin(u.id)) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+    if (isMaintenanceActive() && !isAdmin(u.id)) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Maintenance aktif" });
       return replyEdit(`Sedang maintenance. Coba lagi nanti.`, [backRow()]); }
-    const m = { message_id: await progressId(`<b>Mengirim Magic Link</b>\n<blockquote>${esc(text)}</blockquote>`) };
-    if (!serviceConfigured()) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+    const m = { message_id: await progressId(`<b>Mengirim Aktivasi Email Sendiri</b>\n<blockquote>${esc(text)}</blockquote>`) };
+    if (!serviceConfigured()) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Layanan belum dikonfigurasi admin" });
       return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
-    logMagicConsole("proses", u, { tahap: "Kirim magic link", remaining: remainingText(quotaOf(u)) });
+    logMagicConsole("proses", u, { tahap: "Kirim aktivasi email sendiri", remaining: remainingText(quotaOf(u)) });
     try {
       const res = await serviceRequest("send", { email: text });
       if (!res.ok) { logAct(u, "activate/send", text, false);
-        logMagicConsole("gagal", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
+        logMagicConsole("gagal", u, { tahap: "Kirim aktivasi email sendiri", durationMs: Date.now() - magicStartedAt,
           remaining: remainingText(quotaOf(u)), note: res.error });
-        logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", text]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Coba Lagi", "act")], backRow()]); }
+        logChannelBg(userEventLog("Aktivasi Email Sendiri Gagal", u, [["Email", maskEmail(text)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", text]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Coba Lagi", "act")], backRow()]); }
       logAct(u, "activate/send", text, true);
-      logMagicConsole("sukses", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
+      logMagicConsole("sukses", u, { tahap: "Kirim aktivasi email sendiri", durationMs: Date.now() - magicStartedAt,
         remaining: remainingText(quotaOf(u)), note: "Magic link terkirim" });
-      logChannelBg(userEventLog("Magic Link Terkirim", u, [["Email", maskEmail(text)]]));
+      logChannelBg(userEventLog("Aktivasi Email Sendiri Terkirim", u, [["Email", maskEmail(text)]]));
       pending.set(u.id, { type: "act_link", email: text, msgId: m.message_id });
       return editRich(chatId, m.message_id,
-        richDoc(richTitle("Magic Link Terkirim"), richKv([["Email", text], ["Status", "Menunggu link aktivasi"]]),
+        richDoc(richTitle("Aktivasi Email Sendiri Terkirim"), richKv([["Email", text], ["Status", "Menunggu link aktivasi"]]),
           richSub("Langkah Berikutnya"), richList(["Buka inbox atau spam email tersebut.", "Salin link aktivasi dari Alight Motion.", "Kirim link-nya ke chat ini."], true)),
-        `<b>Magic Link Terkirim</b>\nKe <b>${esc(text)}</b>.\n\nBuka inbox atau spam email itu, salin link aktivasi dari Alight Motion, lalu <b>kirim link-nya ke chat ini</b>.`,
+        `<b>Aktivasi Email Sendiri Terkirim</b>\nKe <b>${esc(text)}</b>.\n\nBuka inbox atau spam email itu, salin link aktivasi dari Alight Motion, lalu <b>kirim link-nya ke chat ini</b>.`,
         [[btn("Batal", "menu")]]);
-    } catch { logMagicConsole("gagal", u, { tahap: "Kirim magic link", durationMs: Date.now() - magicStartedAt,
+    } catch { logMagicConsole("gagal", u, { tahap: "Kirim aktivasi email sendiri", durationMs: Date.now() - magicStartedAt,
         remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
-      logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(text)], ["Error", "Koneksi timeout"]]));
+      logChannelBg(userEventLog("Aktivasi Email Sendiri Gagal", u, [["Email", maskEmail(text)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "act_link") {
@@ -4659,14 +7915,14 @@ async function handleText(msg) {
       if (!res.ok) { logAct(u, "activate/verify", p.email, false);
         logMagicConsole("gagal", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
           remaining: remainingText(quotaOf(u)), note: res.error });
-        logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", p.email]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Minta Link Baru", "act")], backRow()]); }
+        logChannelBg(userEventLog("Aktivasi Email Sendiri Gagal", u, [["Email", maskEmail(p.email)], ["Error", res.error]])); return editRich(chatId, m.message_id, richDoc(richTitle("Aktivasi Gagal"), richQuote(res.error), richKv([["Email", p.email]])), `<b>Gagal</b>\n${esc(res.error)}`, [[btn("Minta Link Baru", "act")], backRow()]); }
       const validUntil = d.userData?.validUntil || d.validUntil || null;
       u.usedToday += 1; u.totalUsed += 1; u.magicCount = (u.magicCount || 0) + 1;
       u.history.unshift({ ts: Date.now(), email: p.email, inbox: null, provider: "aktivasi", premium: true });
       save(); logAct(u, "activate/verify", p.email, true, { count: 1 });
       logMagicConsole("sukses", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
         remaining: remainingText(quotaOf(u)), note: "Premium aktif" });
-      logChannelBg(userEventLog("Magic Link Berhasil", u, [["Email", maskEmail(p.email)], ["Status", "Premium aktif"]]));
+      logChannelBg(userEventLog("Aktivasi Email Sendiri Berhasil", u, [["Email", maskEmail(p.email)], ["Status", "Premium aktif"]]));
       return editRich(chatId, m.message_id,
         richDoc(richTitle("Premium Aktif"), richKv([["Email", p.email], ["Status", "Premium aktif"], ...(validUntil ? [["Berlaku sampai", String(validUntil)]] : [])]),
           richP("Masuk Alight Motion memakai email ini."), richFooter(nowWIB(Date.now()))),
@@ -4674,7 +7930,7 @@ async function handleText(msg) {
         [[copyBtn("Salin Email", p.email)], backRow()]);
     } catch { logMagicConsole("gagal", u, { tahap: "Verifikasi aktivasi", durationMs: Date.now() - magicStartedAt,
         remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
-      logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
+      logChannelBg(userEventLog("Aktivasi Email Sendiri Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "id_other_input") return showIdOther(chatId, promptMsgId, u, text);
@@ -4941,8 +8197,8 @@ async function showAdminApiSettings(chatId, msgId, note) {
     ...(note ? [richP(note)] : []),
     richKv(kv, "Status sekarang"),
     richDetails("Cara kerja mode",
-      richList(["Langsung: generate, magic link, dan status memakai layanan sekarang.",
-        "FIKMOTION API: generate, magic link, status, dan cek premium memakai web FIKMOTION sendiri.",
+      richList(["Langsung: generate, aktivasi email sendiri, dan status memakai layanan sekarang.",
+        "FIKMOTION API: generate, aktivasi email sendiri, status, dan cek premium memakai web FIKMOTION sendiri.",
         "Inbox tetap dibaca langsung dari provider email di bot pada kedua mode.",
         "Token GitHub dipakai Cek Update dan auto-update saat restart.",
         "Pesan admin berisi token/kunci dihapus bot setelah diterima."])),
@@ -4974,7 +8230,7 @@ async function showAdminSettings(chatId, msgId) {
         "Durasi dari sekarang: 2 jam | Perbaikan server",
         "Jam WIB hari ini/besok: 01:00-03:00 | Perbaikan server",
         "Tanggal lengkap WIB: 2026-12-26 01:00 - 2026-12-26 03:00 | Perbaikan server",
-        "Saat aktif, user biasa tidak bisa generate dan magic link. Admin tetap bypass.",
+        "Saat aktif, user biasa tidak bisa generate dan aktivasi email sendiri. Admin tetap bypass.",
         "Maintenance nyala dan mati otomatis mengikuti jadwal."]))),
     `<b>Pengaturan Bot</b>\nMaintenance: <b>${esc(maintenanceStatusLabel())}</b>\nJadwal: <b>${esc(schLabel)}</b>\nPesan maintenance: ${esc(st.maintenanceMsg || "-")}\nPendaftaran baru: <b>${st.registrationOpen ? "Terbuka" : "Ditutup"}</b>\nJeda generate: <b>${st.cooldownSec} detik</b>\nPengumuman menu: ${esc(st.announcement || "-")}`,
     rows);
@@ -4989,6 +8245,12 @@ async function handleMessage(msg) {
     if (u.banned && !isAdmin(u.id)) return send(msg.chat.id, `Akun kamu diblokir admin.`);
     if (!isAdmin(u.id) && !(await gateForceJoin(msg.chat.id, null, u))) return;
     return handleSharedIdPick(msg, u);
+  }
+  const pendingBc = pending.get(msg.from.id);
+  if (pendingBc?.type === "adm_broadcast_content" && isAdmin(msg.from.id)) {
+    const u = getUser(msg.from);
+    if (!msg.media_group_id) pending.delete(msg.from.id);
+    return captureBroadcastContent(msg, u, pendingBc.mode || "plain");
   }
   const extracted = extractIdTargetFromMessage(msg);
   const pendingNow = pending.get(msg.from.id);
@@ -5026,6 +8288,14 @@ async function handleCallbackInner(cb, answer) {
   }
   if (!isAdmin(u.id) && !(await gateForceJoin(chatId, msgId, u))) { await answer("Join dulu ya."); return; }
 
+  if (data.startsWith("adm")) { const st = langAls.getStore(); if (st) st.lang = "id"; }
+  if (data === "lang") { await answer(); return showLanguage(chatId, msgId, u); }
+  if (data.startsWith("lang:")) {
+    const picked = data.slice(5);
+    if (LANGS.includes(picked)) { u.lang = picked; save(); const st = langAls.getStore(); if (st) st.lang = picked; }
+    await answer(t(u.lang, "languageSaved"));
+    return showMenu(chatId, msgId, u);
+  }
   if (data === "menu") { await answer(); return showMenu(chatId, msgId, u); }
   if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
   if (data === "idmenu") { await answer(); return showIdMenu(chatId, msgId, u); }
@@ -5112,8 +8382,8 @@ async function handleCallbackInner(cb, answer) {
     return doGenerate(chatId, msgId, u, p, Math.min(MAX_BULK, Math.max(1, parseInt(n) || 1)));
   }
   if (data === "act") { await answer(); const m = await editRich(chatId, msgId,
-    richDoc(richTitle("Aktivasi Email Sendiri"), richP("Kirim alamat email kamu ke chat ini. Magic link akan dikirim ke email tersebut."), richFooter(nowWIB(Date.now()))),
-    `<b>Aktivasi Email Sendiri</b>\nKirim alamat email kamu ke chat ini. Magic link akan dikirim ke email tersebut.`, [[btn("Batal", "menu")]]);
+    richDoc(richTitle("Aktivasi Email Sendiri"), richP("Kirim alamat email kamu ke chat ini. Link aktivasi akan dikirim ke email tersebut."), richFooter(nowWIB(Date.now()))),
+    `<b>Aktivasi Email Sendiri</b>\nKirim alamat email kamu ke chat ini. Link aktivasi akan dikirim ke email tersebut.`, [[btn("Batal", "menu")]]);
     pending.set(u.id, { type: "act_email", msgId: m?.message_id || msgId }); return m; }
   if (data === "check") { await answer(); const m = await editRich(chatId, msgId,
     richDoc(richTitle("Cek Status Premium"), richP("Kirim alamat email yang mau diperiksa."), richFooter(nowWIB(Date.now()))),
@@ -5187,7 +8457,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, generate dan magic link ditahan sampai selesai."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -5721,10 +8991,63 @@ async function handleCallbackInner(cb, answer) {
     save(); logAct(u, "admin:reset-all", ""); await answer("Semua limit direset.");
     return edit(chatId, msgId, `Limit harian semua pengguna sudah direset.`, [backRow("adm")]);
   }
-  if (data === "adm:broadcast") { await answer(); const m = await editRich(chatId, msgId,
-    richDoc(richTitle("Broadcast"), richP("Kirim teks pesan. Pesan dikirim ke semua pengguna bot yang tidak diblokir.")),
-    `<b>Broadcast</b>\nKirim teks pesan. Pesan dikirim ke semua pengguna bot yang tidak diblokir.`, [[btn("Batal", "adm")]]);
-    pending.set(u.id, { type: "adm_broadcast", msgId: m?.message_id || msgId }); return m; }
+  if (data === "adm:broadcast") { await answer(); return editRich(chatId, msgId,
+    richDoc(richTitle("Broadcast"),
+      richQuote("Pilih tipe broadcast. Konten bisa teks, foto, video, file, audio, voice, GIF, stiker, video note, album, atau pesan forward. Entities premium/custom emoji dan format teks terjaga."),
+      richTable(["Tipe", "Keterangan"], [
+        ["Rich Message", "Teks jadi rich message pengumuman, media disalin utuh"],
+        ["Biasa", "Pesan asli disalin persis (copyMessage)"],
+        ["Forward", "Pesan diteruskan sebagai forward"],
+      ])),
+    `<b>Broadcast</b>\nPilih tipe broadcast.`,
+    [[btn("Rich Message", "adm:bc:type:rich", "success"), btn("Biasa", "adm:bc:type:plain")],
+     [btn("Forward", "adm:bc:type:forward")], [btn("Batal", "adm", "danger")]]); }
+  if (data.startsWith("adm:bc:type:")) {
+    const mode = data.slice(12);
+    await answer();
+    const m = await editRich(chatId, msgId,
+      richDoc(richTitle("Broadcast " + (mode === "rich" ? "Rich Message" : mode === "forward" ? "Forward" : "Biasa")),
+        richP("Kirim kontennya sekarang: teks, foto, video, file/dokumen, audio, voice, GIF/animasi, stiker, video note, album, atau forward pesan dari mana pun. Caption dan entities premium/custom emoji ikut terjaga. Setelah itu muncul preview untuk konfirmasi.")),
+      `<b>Broadcast</b>\nKirim kontennya sekarang, lalu cek preview.`, [[btn("Batal", "adm")]]);
+    pending.set(u.id, { type: "adm_broadcast_content", mode, msgId: m?.message_id || msgId });
+    return m;
+  }
+  if (data === "adm:bc:greet") {
+    const draft = broadcastDrafts.get(u.id);
+    if (draft) draft.greet = !draft.greet;
+    await answer(draft?.greet ? "Sapaan bahasa user aktif." : "Sapaan bahasa user mati.");
+    if (draft) return showBroadcastPreview(chatId, u, draft);
+    return showAdmin(chatId, msgId, u);
+  }
+  if (data === "adm:bc:cancel") {
+    broadcastDrafts.delete(u.id); pending.delete(u.id);
+    await answer("Broadcast dibatalkan.");
+    return showAdmin(chatId, msgId, u);
+  }
+  if (data === "adm:bc:send") {
+    const draft = broadcastDrafts.get(u.id);
+    if (!draft) { await answer("Draft broadcast tidak ada."); return showAdmin(chatId, msgId, u); }
+    broadcastDrafts.delete(u.id); pending.delete(u.id);
+    await answer("Broadcast dikirim...");
+    const progress = await sendRich(chatId,
+      richDoc(richTitle("Broadcast Berjalan"), richP("Mengirim ke semua user...")),
+      `<b>Broadcast Berjalan</b>\nMengirim ke semua user...`);
+    const result = await runBroadcast(u, draft, {
+      onProgress: async ({ done, total, ok, fail }) => {
+        if (progress?.message_id) await editRich(chatId, progress.message_id,
+          richDoc(richTitle("Broadcast Berjalan"),
+            richKv([["Progress", `${done}/${total}`], ["Terkirim", String(ok)], ["Gagal", String(fail)]])),
+          `<b>Broadcast Berjalan</b>\n${done}/${total} | Terkirim ${ok} | Gagal ${fail}`);
+      },
+    });
+    return sendRich(chatId,
+      richDoc(richTitle("Broadcast Selesai"),
+        richKv([["Tipe", draft.mode], ["Target", String(result.total)],
+          ["Terkirim", String(result.ok)], ["Gagal", String(result.fail)]]),
+        richFooter(nowWIB(Date.now()))),
+      `<b>Broadcast Selesai</b>\nTarget: <b>${result.total}</b>\nTerkirim: <b>${result.ok}</b>\nGagal: <b>${result.fail}</b>`,
+      [backRow("adm")]);
+  }
   if (data === "adm:export") {
     await answer();
     return editRich(chatId, msgId,
@@ -5753,7 +9076,7 @@ async function handleCallback(cb) {
   const answer = async (t) => {
     if (answered) return;
     answered = true;
-    await tg("answerCallbackQuery", { callback_query_id: cb.id, text: t || undefined }).catch(() => {});
+    await tg("answerCallbackQuery", { callback_query_id: cb.id, text: t ? tr(t) : undefined }).catch(() => {});
   };
   try { return await handleCallbackInner(cb, answer); }
   catch (e) {
@@ -5777,11 +9100,13 @@ async function sendDocument(chatId, filename, content, caption, mimeType = "text
 // ---------- polling ----------
 const inflight = new Set();
 function dispatchUpdate(up) {
-  const run = (async () => {
+  const fromId = up.message?.from?.id || up.callback_query?.from?.id;
+  const lang = LANGS.includes(db.users[String(fromId)]?.lang) ? db.users[String(fromId)].lang : "id";
+  const run = langAls.run({ lang }, async () => {
     rememberSeenUsers(up, "update");
     if (up.message) await handleMessage(up.message);
     else if (up.callback_query) await handleCallback(up.callback_query);
-  })().catch((e) => console.error("update error:", e.message));
+  }).catch((e) => console.error("update error:", e.message));
   inflight.add(run);
   run.finally(() => inflight.delete(run));
   return run;
@@ -5896,16 +9221,7 @@ async function main() {
   // Update manual dari admin: kirim pesan sukses/gagal sekali setelah
   // bot versi baru jalan, lalu penanda dihapus.
   await notifyPendingUpdate().catch((e) => console.error("[auto-update] gagal kirim notifikasi update:", e.message));
-  await tg("setMyCommands", { commands: [
-    { command: "start", description: "Buka menu utama" },
-    { command: "menu", description: "Menu utama" },
-    { command: "bantuan", description: "Cara penggunaan" },
-    { command: "id", description: "Cek ID kamu atau user lain" },
-    { command: "referral", description: "Link referral dan tukar poin" },
-    { command: "leaderboard", description: "Peringkat referral, generate, magic link, poin" },
-    { command: "klaim", description: "Klaim bonus limit harian" },
-    { command: "transfer", description: "Transfer limit ke pengguna lain" },
-  ] }).catch(() => {});
+  await deleteCommandMenu().catch(() => {});
   await pollingController.start(0);
 }
 if (require.main === module) main();
@@ -5922,7 +9238,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
+  featureMenuRows, showFeatures, LANGS, LANG_NAMES, t, translateText, tr, curLang, langAls, langButtonLabel, showLanguage, deleteCommandMenu, I18N_PHRASES, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
   setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, estimateAccount, ACCOUNT_DATE_ANCHORS, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
@@ -5936,7 +9252,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
   normalizeRedeemCode, parseRedeemCreate, redeemStatus, showAdminRedeem, redeemCodeForUser,
-  redeemExpiryLabel, redeemBroadcastMessage, broadcastRedeemCode, broadcastRedeemBg,
+  broadcastMediaKind, broadcastFileId, broadcastSendOne, runBroadcast, broadcastDrafts, captureBroadcastContent, showBroadcastPreview, redeemExpiryLabel, redeemBroadcastMessage, broadcastRedeemCode, broadcastRedeemBg,
   dailyClaimAmount, showDailyClaim, claimDaily, LB_CATEGORIES, LB_PAGE_SIZE, leaderboardData, showLeaderboard,
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,

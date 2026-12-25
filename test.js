@@ -532,7 +532,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.26.0-estimasi-akurat");
+    assert.strictEqual(bot.BOT_VERSION, "1.27.0-multi-bahasa-broadcast");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -842,9 +842,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
     const rowLens = bot.userMenuRows(user).map((r) => r.length);
-    assert.deepStrictEqual(rowLens, [2, 1], "layout menu: Generate|Magic Link, Fitur blok panjang");
+    assert.deepStrictEqual(rowLens, [3, 1], "layout menu: Generate|Aktivasi|Bahasa, Fitur blok panjang");
     assert.deepStrictEqual(bot.userMenuRows(user).flat().map((b) => b.text),
-      ["Generate", "Magic Link", "Fitur"], "menu utama: Generate, Magic Link, Fitur");
+      ["Generate", "Aktivasi Email Sendiri", "Bahasa: ID", "Fitur"], "menu utama: Generate, Aktivasi Email Sendiri, Bahasa, Fitur");
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
     assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
@@ -871,8 +871,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(richCalls[0][1].rich_message.html.includes("<img"), "banner di rich dashboard");
     assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
     assert.deepStrictEqual(
-      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1],
-      "dashboard user layout Generate|Magic Link, Fitur full");
+      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [3, 1],
+      "dashboard user layout Generate|Aktivasi|Bahasa, Fitur full");
 
     // Gambar di rich ditolak: retry rich tanpa gambar (rich tidak hilang).
     const retryCalls = [];
@@ -952,7 +952,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await clickRole("menu", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
     roleHtml = JSON.stringify(roleCalls);
     assert.ok(roleHtml.includes("Premium Dashboard") && roleHtml.includes('"Generate"') &&
-      roleHtml.includes("Magic Link") && roleHtml.includes('"Fitur"'),
+      roleHtml.includes("Aktivasi Email Sendiri") && roleHtml.includes('"Fitur"'),
       "Menu User kembali ke menu user biasa 3 button");
     assert.ok(roleHtml.includes("Menu Admin"), "balik menu user tetap ada button Menu Admin");
     roleCalls.length = 0;
@@ -1160,7 +1160,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     const menuBtns = bot.userMenuRows(uLog).flat();
     assert.deepStrictEqual(menuBtns.map((b) => b.text),
-      ["Generate", "Magic Link", "Fitur", "Channel Log"], "menu utama + Channel Log");
+      ["Generate", "Aktivasi Email Sendiri", "Bahasa: ID", "Fitur", "Channel Log"], "menu utama + Channel Log");
     assert.ok(menuBtns.some((b) => b.text === "Channel Log" && b.url === "https://t.me/fikmotionlog"));
     const adminMenuBtns = bot.userMenuRows({ id: 111, role: "admin" }).flat();
     assert.ok(adminMenuBtns.some((b) => b.text === "Channel Log"), "admin menu user ada Channel Log");
@@ -1215,10 +1215,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     });
     const clickAs = (data, f) => bot.handleCallback({ id: "cbj-" + data + "-" + f.id,
       from: f, message: { chat: { id: f.id }, message_id: 810 }, data });
-    // Layout: Generate|Magic Link, Fitur full, Channel Log full.
+    // Layout: Generate|Aktivasi|Bahasa, Fitur full, Channel Log full.
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user" }).map((r) => r.map((b) => b.text)),
-      [["Generate", "Magic Link"], ["Fitur"], ["Channel Log"]], "layout menu utama sesuai permintaan");
+      [["Generate", "Aktivasi Email Sendiri", "Bahasa: ID"], ["Fitur"], ["Channel Log"]], "layout menu utama sesuai permintaan");
     bot.cfg.logChannelUrl = "";
     // Satpam dari config: belum join tertahan rich, sudah join lolos.
     bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
@@ -1263,7 +1263,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(JSON.stringify(calls).includes("Satpam Join"), "out channel klik Generate tertahan");
     calls.length = 0;
     await clickAs("act", fSatpam);
-    assert.ok(JSON.stringify(calls).includes("Satpam Join"), "out channel klik Magic Link tertahan");
+    assert.ok(JSON.stringify(calls).includes("Satpam Join"), "out channel klik Aktivasi tertahan");
     // Join lagi -> lolos lagi real-time.
     memberStatus = "member";
     calls.length = 0;
@@ -1810,7 +1810,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     joined = consoleLogs.join("\n");
     assert.ok(joined.includes("MAGIC LINK - PROSES") && joined.includes("MAGIC LINK - SUKSES"),
       "log magic link proses + sukses");
-    assert.ok(joined.includes("Kirim magic link") && joined.includes("Verifikasi aktivasi"),
+    assert.ok(joined.includes("Kirim aktivasi email sendiri") && joined.includes("Verifikasi aktivasi"),
       "log magic link dua tahap");
     for (const secret of ["pemilik@contoh.com", "aktivasi-rahasia", "KUNCI_RAHASIA_UJI"])
       assert.ok(!joined.includes(secret), `log magic tidak boleh bocor: ${secret}`);
@@ -2428,7 +2428,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(sentForms.length, 1, "banner target dikirim");
     const targetCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(targetCaption.includes("8647070655") && targetCaption.includes("DC - 5") &&
-      targetCaption.includes("Estimasi Buat:"), "rich target ID/DC/estimasi");
+      targetCaption.includes("Estimasi Buat"), "rich target ID/DC/estimasi");
     const targetBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
     assert.ok(!targetBtns.some((b) => /transfer/i.test(b.text)), "kartu ID user lain tanpa Transfer Limit");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "8647070655"), "copy ID target");
@@ -2692,6 +2692,108 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(JSON.stringify(richEdits).includes("<table"), "layar admin wajib tabel rich");
     assert.ok(!calls.some(([m, b]) => m === "editMessageText" && b.text && !b.rich_message),
       "tidak ada edit plain untuk layar admin");
+    bot._setTgForTest(null);
+  }
+
+  // --- i18n 4 bahasa + rename + hapus menu command ---
+  {
+    assert.deepStrictEqual(bot.LANGS, ["id", "en", "zh", "ar"]);
+    assert.strictEqual(bot.t("en", "activateOwnEmail"), "Activate Own Email");
+    assert.strictEqual(bot.t("zh", "activateOwnEmail"), "激活自己的邮箱");
+    assert.strictEqual(bot.t("ar", "activateOwnEmail"), "تفعيل بريدك الإلكتروني");
+    const menuId = JSON.stringify(bot.userMenuRows({ id: 222, role: "user", lang: "id" }));
+    assert.ok(menuId.includes("Aktivasi Email Sendiri") && !menuId.includes("Magic Link"), "rename di menu utama");
+    assert.ok(menuId.includes('"callback_data":"lang"'), "tombol bahasa di menu utama");
+    const cmdCalls = [];
+    await bot.deleteCommandMenu(async (m, b) => { cmdCalls.push([m, b]); return true; });
+    assert.deepStrictEqual(cmdCalls, [["deleteMyCommands", {}]], "menu command dihapus saat startup");
+    const cmdCalls2 = [];
+    await bot.deleteCommandMenu(async (m, b) => { cmdCalls2.push([m, b]); if (m === "deleteMyCommands") throw new Error("x"); return true; });
+    assert.deepStrictEqual(cmdCalls2, [["deleteMyCommands", {}], ["setMyCommands", { commands: [] }]], "fallback setMyCommands kosong");
+    // Ganti bahasa tiap lang: picker -> simpan -> menu utama bahasa itu.
+    const langCalls = [];
+    bot._setTgForTest(async (method, body) => { langCalls.push([method, body]); return { message_id: 4242 }; });
+    const fLang = { id: 777777, first_name: "Lang Uji", username: "languji" };
+    const expectBtn = { en: "Activate Own Email", zh: "激活自己的邮箱", ar: "تفعيل بريدك الإلكتروني", id: "Aktivasi Email Sendiri" };
+    for (const l of ["en", "zh", "ar", "id"]) {
+      langCalls.length = 0;
+      await bot.dispatchUpdate({ callback_query: { id: "cbl-" + l, from: fLang,
+        message: { chat: { id: fLang.id }, message_id: 4242 }, data: "lang:" + l } });
+      assert.strictEqual(bot.db.users[String(fLang.id)].lang, l, "bahasa tersimpan " + l);
+      const payload = JSON.stringify(langCalls);
+      assert.ok(payload.includes(expectBtn[l]), "menu utama bahasa " + l + ": " + expectBtn[l]);
+      assert.ok(!payload.includes("Magic Link"), "tanpa Magic Link bahasa " + l);
+    }
+    // Picker menampilkan 4 bahasa.
+    langCalls.length = 0;
+    await bot.dispatchUpdate({ callback_query: { id: "cbl-picker", from: fLang,
+      message: { chat: { id: fLang.id }, message_id: 4242 }, data: "lang" } });
+    const picker = JSON.stringify(langCalls);
+    for (const name of ["Bahasa Indonesia", "English", "中文（简体）", "العربية"])
+      assert.ok(picker.includes(name), "picker ada " + name);
+    bot._setTgForTest(null);
+  }
+
+  // --- Broadcast upgrade: rich/biasa/forward + semua media + entities ---
+  {
+    const kinds = { photo: [{ file_id: "p1" }], video: { file_id: "v1" },
+      document: { file_id: "d1" }, audio: { file_id: "a1" }, voice: { file_id: "vo1" },
+      animation: { file_id: "an1" }, sticker: { file_id: "s1" }, video_note: { file_id: "vn1" } };
+    for (const [kind, val] of Object.entries(kinds)) {
+      const msg = { message_id: 1, chat: { id: 111 }, caption: "cap",
+        caption_entities: [{ type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: "777" }], [kind]: val };
+      assert.strictEqual(bot.broadcastMediaKind(msg), kind, "media kind " + kind);
+      assert.ok(bot.broadcastFileId(msg, kind), "file_id " + kind);
+      for (const mode of ["plain", "forward", "rich"]) {
+        const calls = [];
+        await bot.broadcastSendOne(async (m, b) => { calls.push([m, b]); return { message_id: 1 }; },
+          { mode, messages: [msg], greet: false }, { id: 222, name: "Uji", lang: "id" });
+        assert.strictEqual(calls[0][0], mode === "forward" ? "forwardMessage" : "copyMessage",
+          `broadcast ${mode} ${kind} via copy/forward`);
+        assert.strictEqual(calls[0][1].from_chat_id, 111);
+      }
+    }
+    // Teks entities premium: biasa = copyMessage utuh, rich = sendRichMessage.
+    const textMsg = { message_id: 2, chat: { id: 111 }, text: "Halo premium",
+      entities: [{ type: "custom_emoji", offset: 5, length: 7, custom_emoji_id: "888" },
+        { type: "bold", offset: 0, length: 4 }, { type: "spoiler", offset: 5, length: 7 }],
+      quote: { text: "kutipan" } };
+    let calls = [];
+    await bot.broadcastSendOne(async (m, b) => { calls.push([m, b]); return {}; },
+      { mode: "plain", messages: [textMsg], greet: true }, { id: 222, name: "Uji", lang: "en" });
+    assert.strictEqual(calls[0][0], "sendMessage", "sapaan bahasa user dulu");
+    assert.ok(calls[0][1].text.startsWith("Hello"), "sapaan Inggris");
+    assert.strictEqual(calls[1][0], "copyMessage", "entities utuh via copy");
+    calls = [];
+    await bot.broadcastSendOne(async (m, b) => { calls.push([m, b]); return {}; },
+      { mode: "rich", messages: [textMsg], greet: false }, { id: 222, name: "Uji", lang: "id" });
+    assert.strictEqual(calls[0][0], "sendRichMessage", "rich text broadcast");
+    assert.ok(calls[0][1].rich_message.html.includes("Halo premium"), "rich isi teks");
+    // Album + progress + 429 retry + hitung sukses/gagal.
+    const album = [1, 2].map((i) => ({ message_id: i, chat: { id: 111 },
+      media_group_id: "g1", photo: [{ file_id: "p" + i }] }));
+    assert.strictEqual(bot.broadcastMediaKind(album[0]), "album");
+    let attempts = 0, failedOnce = false; const progress = [];
+    const res = await bot.runBroadcast(null, { mode: "plain", messages: album, greet: false }, {
+      targets: [{ id: 1, name: "A" }, { id: 2, name: "B" }, { id: 3, name: "C", banned: true }],
+      sleepFn: async () => {},
+      apiFn: async (m, b) => { attempts++;
+        if (b.chat_id === 2 && !failedOnce) { failedOnce = true;
+          const e = new Error("429"); e.retry_after = 1; throw e; }
+        return { message_id: 1 }; },
+      onProgress: async (p) => progress.push(p),
+    });
+    assert.strictEqual(res.total, 2, "target non-banned");
+    assert.strictEqual(res.ok, 2, "429 di-retry sampai sukses");
+    assert.ok(progress.length >= 1 && progress[0].done === 2, "progress broadcast");
+    // Menu pilihan tipe broadcast.
+    const bcCalls = [];
+    bot._setTgForTest(async (m, b) => { bcCalls.push([m, b]); return { message_id: 5151 }; });
+    await bot.handleCallback({ id: "cbbc", from: { id: 111, first_name: "Admin" },
+      message: { chat: { id: 111 }, message_id: 5151 }, data: "adm:broadcast" });
+    const bcHtml = JSON.stringify(bcCalls);
+    for (const label of ["Rich Message", "Biasa", "Forward"])
+      assert.ok(bcHtml.includes(label), "pilihan broadcast " + label);
     bot._setTgForTest(null);
   }
 
