@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.22.4-cek-id-resolve-username";
+const BOT_VERSION = "1.23.0-cek-id-picker";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -2674,10 +2674,10 @@ async function fetchIdCardData(u, opts = {}) {
   const sizes = Array.isArray(photos?.photos?.[0]) ? photos.photos[0] : [];
   const profileFileIds = sizes.map((x) => x.file_id).filter(Boolean);
   const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id].filter(Boolean);
-  const allFileIds = [...profileFileIds, ...chatFileIds];
+  const allFileIds = [...profileFileIds, ...chatFileIds, opts.fileId].filter(Boolean);
   const dcId = allFileIds.map(dcFromFileId).find(Boolean) || opts.dcId || u.dcId || null;
   const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
-  const fileId = picked?.file_id || chatFileIds[0] || null;
+  const fileId = picked?.file_id || chatFileIds[0] || opts.fileId || null;
   return { chat, photos, fileId, fileIds: allFileIds, dcId,
     info: idCardInfo(u, { chat, dcId, fileId, premiumKnown: opts.premiumKnown, status: opts.status }) };
 }
@@ -3063,12 +3063,12 @@ function drawIdBanner(info, photo) {
     drawText(initials, pcx - textWidth(initials, 13) / 2, pcy - 46, 13, [255, 255, 255]);
   }
   // Judul + garis aksen.
-  drawText("TELEGRAM CARD ID", 452, 62, 5, [245, 247, 255]);
+  drawText(info.title || "TELEGRAM CARD ID", 452, 62, 5, [245, 247, 255]);
   rect(452, 112, 150, 4, accent[0], accent[1], accent[2]);
   rect(602, 112, 560, 2, 90, 96, 125, 170);
   const status = info.status || "User Normal";
   const displayName = status === "User Normal" ? info.name : `${info.name} [${status.toUpperCase()}]`;
-  const rows = [
+  const rows = info.rows || [
     ["NAMA LENGKAP", displayName, [245, 247, 255]],
     ["USER ID", info.id, accent],
     ["USERNAME", info.username, [245, 247, 255]],
@@ -3133,16 +3133,183 @@ async function sendIdBannerPhoto(chatId, png, caption, rows) {
 async function showIdMenu(chatId, msgId, u) {
   const rows = [
     [btn("Cek ID Saya", "myid", "success"), btn("Cek ID User Lain", "idother")],
+    [btn("Pilih User / Bot / Group / Channel", "idpicker", "success")],
     backRow("features"),
   ];
   const rich = richDoc(richTitle("Cek ID Telegram"),
     richQuote("Lihat kartu ID kamu, atau cek kartu ID pengguna Telegram lain."),
     richKv([["Cek ID Saya", "Kartu ID akun kamu"],
-      ["Cek ID User Lain", "Kirim @username, ID Telegram, forward pesan target, atau share kontak target"]]),
+      ["Cek ID User Lain", "Kirim @username, ID Telegram, forward pesan target, atau share kontak target"],
+      ["Pilih Chat", "Pilih user, bot, group, atau channel dari daftar kontak Telegram kamu"]]),
     richP("Kartu berisi foto profil, nama, ID, username, data center, warna profil, Premium, status akun, dan estimasi tanggal buat."),
     richFooter(nowWIB(Date.now())));
   const text = `<b>Cek ID Telegram</b>\n<blockquote>Lihat kartu ID kamu, atau cek pengguna lain.</blockquote>\nPilih di bawah.`;
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+
+// Picker kontak/chat bawaan Telegram (v1.23.0): reply keyboard dengan
+// KeyboardButtonRequestUsers / KeyboardButtonRequestChat. User memilih
+// dari daftar kontak/chat Telegram-nya sendiri, hasilnya datang sebagai
+// users_shared / chat_shared. Ini jalur paling gampang untuk user
+// pribadi, bot, group, dan channel tanpa ketik username.
+const ID_PICKER_REQUESTS = { user: 9101, bot: 9102, group: 9103, channel: 9104 };
+function idPickerKeyboard() {
+  return {
+    keyboard: [
+      [{ text: "Pilih User", request_users: { request_id: ID_PICKER_REQUESTS.user,
+        user_is_bot: false, max_quantity: 1, request_name: true,
+        request_username: true, request_photo: true } },
+       { text: "Pilih Bot", request_users: { request_id: ID_PICKER_REQUESTS.bot,
+        user_is_bot: true, max_quantity: 1, request_name: true,
+        request_username: true, request_photo: true } }],
+      [{ text: "Pilih Group", request_chat: { request_id: ID_PICKER_REQUESTS.group,
+        chat_is_channel: false, bot_is_member: false, request_title: true,
+        request_username: true, request_photo: true } },
+       { text: "Pilih Channel", request_chat: { request_id: ID_PICKER_REQUESTS.channel,
+        chat_is_channel: true, bot_is_member: false, request_title: true,
+        request_username: true, request_photo: true } }],
+      [{ text: "Batal" }],
+    ],
+    resize_keyboard: true, one_time_keyboard: true,
+    input_field_placeholder: "Pilih user, bot, group, atau channel",
+  };
+}
+const removeReplyKeyboard = { remove_keyboard: true };
+async function showIdPicker(chatId, msgId, u) {
+  const text = `<b>Pilih Chat</b>\nTekan tombol di bawah, lalu pilih dari daftar Telegram kamu:\n` +
+    `<b>Pilih User</b> untuk kontak, <b>Pilih Bot</b> untuk bot, ` +
+    `<b>Pilih Group</b> untuk group, <b>Pilih Channel</b> untuk channel.\n` +
+    `Tekan <b>Batal</b> untuk kembali.`;
+  const m = await tg("sendMessage", { chat_id: chatId, text: cleanDisplay(text),
+    parse_mode: "HTML", disable_web_page_preview: true, reply_markup: idPickerKeyboard() });
+  pending.set(u.id, { type: "id_picker", msgId: m?.message_id || null });
+  if (msgId && msgId !== m?.message_id) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
+  return m;
+}
+async function cancelIdPicker(chatId, u) {
+  pending.delete(u.id);
+  await tg("sendMessage", { chat_id: chatId, text: "Picker ditutup.",
+    reply_markup: removeReplyKeyboard }).catch(() => {});
+  return showIdMenu(chatId, null, u);
+}
+const sharedPhotoFileId = (photo) => {
+  const sizes = Array.isArray(photo) ? photo : [];
+  const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
+  return picked?.file_id || null;
+};
+function rawChatId(chatId) {
+  const s = String(chatId);
+  if (s.startsWith("-100")) return Number(s.slice(4)) || 0;
+  return Math.abs(Number(chatId) || 0);
+}
+function chatTypeLabel(type, fallbackKind) {
+  if (type === "channel") return "Channel";
+  if (type === "supergroup") return "Supergroup";
+  if (type === "group") return "Group";
+  return fallbackKind === "channel" ? "Channel" : "Group";
+}
+function chatIdCardInfo(shared, chat, members, dcId, fallbackKind) {
+  const id = chat?.id ?? shared.chat_id;
+  const title = chat?.title || shared.title || "-";
+  const username = chat?.username || shared.username || "";
+  const type = chatTypeLabel(chat?.type, fallbackKind);
+  const accentRaw = chat?.profile_accent_color_id != null && chat.profile_accent_color_id >= 0
+    ? chat.profile_accent_color_id : chat?.accent_color_id;
+  const color = profileColorFor(accentRaw, rawChatId(id));
+  const estimate = estimateAccountDateLabel(rawChatId(id));
+  const dc = dcId ? `DC - ${dcId}` : "DC tidak terdeteksi";
+  const memberLabel = members == null ? "Tidak diketahui" : String(members);
+  const nameLabel = type === "Channel" ? "NAMA CHANNEL" : "NAMA GROUP";
+  return {
+    title: type === "Channel" ? "TELEGRAM CHANNEL ID" : "TELEGRAM GROUP ID",
+    name: title, username: username ? "@" + username : "-", id: String(id),
+    dcId, dc, color, colorName: color.name, accentColorId: color.id,
+    type, members: memberLabel, estimate, year: estimate, status: type,
+    rows: [
+      [nameLabel, title, [245, 247, 255]],
+      ["CHAT ID", String(id), color.rgb],
+      ["USERNAME", username ? "@" + username : "-", [245, 247, 255]],
+      ["DATA CENTER", dc, color.rgb],
+      ["WARNA PROFIL", color.name, [245, 247, 255]],
+      ["TIPE", type, [245, 247, 255]],
+      ["JUMLAH MEMBER", memberLabel, [245, 247, 255]],
+      ["ESTIMASI BUAT", estimate, [245, 247, 255]],
+    ],
+  };
+}
+async function showChatIdCard(chatId, requester, shared, fallbackKind) {
+  const sharedFileId = sharedPhotoFileId(shared.photo);
+  const [chat, members] = await Promise.all([
+    tg("getChat", { chat_id: shared.chat_id }).catch(() => null),
+    tg("getChatMembersCount", { chat_id: shared.chat_id }).catch(() => null),
+  ]);
+  const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id, sharedFileId].filter(Boolean);
+  const dcId = chatFileIds.map(dcFromFileId).find(Boolean) || null;
+  const info = chatIdCardInfo(shared, chat, members, dcId, fallbackKind);
+  const rows = [[copyBtn("Salin ID", info.id)]];
+  if (info.username !== "-") rows[0].push(copyBtn("Salin Username", info.username));
+  rows.push([btn("Pilih Chat", "idpicker", "success"), btn("Cek ID Saya", "myid")],
+    [btn("Kembali", "idmenu"), btn("Fitur", "features")]);
+  const caption = `<b>${info.title}</b>\nChat ID: <code>${info.id}</code>\n` +
+    `Data Center: <b>${esc(info.dc)}</b> | Tipe: <b>${esc(info.type)}</b> | ` +
+    `Member: <b>${esc(info.members)}</b>\nEstimasi Buat: <b>${esc(info.estimate)}</b>\n` +
+    `Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
+  const target = { id: shared.chat_id, name: info.name };
+  try {
+    if (!cfg.token) throw new Error("token belum diisi");
+    const pixels = await fetchProfilePhotoPixels(target, chatFileIds[0]).catch(() => null);
+    const banner = drawIdBanner(info, pixels);
+    const png = encodePngImage(banner.width, banner.height, banner.data);
+    return await sendIdBannerPhoto(chatId, png, caption, rows);
+  } catch {
+    try {
+      const photo = chatFileIds[0] || DASHBOARD_BANNER_URL;
+      return await tg("sendPhoto", { chat_id: chatId, photo,
+        caption: cleanDisplay(caption), parse_mode: "HTML", reply_markup: kb(rows) });
+    } catch {
+      const rich = richBannerImg() + richDoc(richTitle(info.title),
+        richKv(info.rows.map(([label, value]) => [label, String(value)])),
+        richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
+        richFooter(nowWIB(Date.now())));
+      return sendRich(chatId, rich, caption, rows);
+    }
+  }
+}
+async function handleSharedIdPick(msg, u) {
+  const chatId = msg.chat.id;
+  pending.delete(u.id);
+  // Tutup reply keyboard picker dulu; kartu dikirim sebagai foto inline.
+  await tg("sendMessage", { chat_id: chatId, text: "Memproses pilihan kamu...",
+    reply_markup: removeReplyKeyboard }).catch(() => {});
+  if (msg.users_shared) {
+    const shared = msg.users_shared;
+    const picked = Array.isArray(shared.users) ? shared.users[0] : null;
+    if (!picked?.user_id) return showIdLookupError(chatId, null,
+      "Pilihan user tidak terbaca. Coba Pilih Chat lagi.");
+    const isBotPick = shared.request_id === ID_PICKER_REQUESTS.bot;
+    const raw = { id: picked.user_id, first_name: picked.first_name,
+      last_name: picked.last_name, username: picked.username, is_bot: isBotPick };
+    rememberKnownUser(raw, "picker");
+    const registered = db.users[String(picked.user_id)];
+    const target = { id: picked.user_id,
+      name: [picked.first_name, picked.last_name].filter(Boolean).join(" ") || registered?.name || "-",
+      username: picked.username || registered?.username || "",
+      isPremium: !!registered?.isPremium, isBot: isBotPick,
+      status: isBotPick ? "Bot" : "" };
+    return showIdCard(chatId, null, u, target, {
+      premiumKnown: !!registered || Number(picked.user_id) === Number(u.id),
+      status: isBotPick ? "Bot" : undefined,
+      fileId: sharedPhotoFileId(picked.photo),
+    });
+  }
+  if (msg.chat_shared) {
+    const shared = msg.chat_shared;
+    if (!shared.chat_id) return showIdLookupError(chatId, null,
+      "Pilihan chat tidak terbaca. Coba Pilih Chat lagi.");
+    const kind = shared.request_id === ID_PICKER_REQUESTS.channel ? "channel" : "group";
+    return showChatIdCard(chatId, u, shared, kind);
+  }
+  return null;
 }
 async function showIdOtherPrompt(chatId, msgId, u) {
   const rows = [[btn("Batal", "idmenu")], backRow("features")];
@@ -3325,7 +3492,8 @@ function extractIdTargetFromMessage(msg) {
   return null;
 }
 async function showIdLookupError(chatId, msgId, message) {
-  const rows = [[btn("Coba Lagi", "idother", "success"), btn("Cek ID Saya", "myid")], backRow("features")];
+  const rows = [[btn("Coba Lagi", "idother", "success"), btn("Cek ID Saya", "myid")],
+    [btn("Pilih User / Bot / Group / Channel", "idpicker", "success")], backRow("features")];
   const rich = richDoc(richTitle("Cek ID User Lain"), richQuote(message), richFooter(nowWIB(Date.now())));
   const text = `<b>Cek ID User Lain</b>\n${esc(message)}`;
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
@@ -3348,6 +3516,7 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
   const username = info.username !== "-" ? info.username.slice(1) : u.username;
   if (username) rows[0].push(copyBtn("Salin Username", "@" + username));
   rows.push([btn("Cek ID Saya", "myid", "success"), btn("Cek ID User Lain", "idother")],
+    [btn("Pilih User / Bot / Group / Channel", "idpicker", "success")],
     [btn("Kembali", "idmenu"), btn("Fitur", "features")]);
   const caption = `<b>TELEGRAM CARD ID</b>\n` +
     `Nama Lengkap: <b>${esc(info.name)}</b>\n` +
@@ -3753,6 +3922,10 @@ async function handleText(msg) {
     if (!isAdmin(u.id) && !(await gateForceJoin(chatId, null, u))) return;
     if (!forwardedTarget.ok) return showIdLookupError(chatId, pendingNow.msgId || null, forwardedTarget.error);
     return showIdOther(chatId, pendingNow.msgId || null, u, forwardedTarget.input);
+  }
+  if (pendingNow?.type === "id_picker" && /^(batal|kembali)$/i.test(text)) {
+    if (!isAdmin(u.id) && !(await gateForceJoin(chatId, null, u))) return;
+    return cancelIdPicker(chatId, u);
   }
   if (text.startsWith("/")) {
     const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
@@ -4191,6 +4364,12 @@ async function showAdminSettings(chatId, msgId) {
 async function handleMessage(msg) {
   rememberSeenUsers(msg, "pesan");
   if (!msg?.from?.id || !msg?.chat?.id) return;
+  if (msg.users_shared || msg.chat_shared) {
+    const u = getUser(msg.from);
+    if (u.banned && !isAdmin(u.id)) return send(msg.chat.id, `Akun kamu diblokir admin.`);
+    if (!isAdmin(u.id) && !(await gateForceJoin(msg.chat.id, null, u))) return;
+    return handleSharedIdPick(msg, u);
+  }
   const extracted = extractIdTargetFromMessage(msg);
   const pendingNow = pending.get(msg.from.id);
   if (extracted && pendingNow?.type === "id_other_input") return handleText({ ...msg, text: msg.text || "" });
@@ -4231,6 +4410,7 @@ async function handleCallbackInner(cb, answer) {
   if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
   if (data === "idmenu") { await answer(); return showIdMenu(chatId, msgId, u); }
   if (data === "idother") { await answer(); return showIdOtherPrompt(chatId, msgId, u); }
+  if (data === "idpicker") { await answer(); return showIdPicker(chatId, msgId, u); }
   if (data === "myid") { await answer(); return showId(chatId, msgId, u); }
   if (data === "transfer") { await answer(); return showTransfer(chatId, msgId, u); }
   if (data.startsWith("tf:no:")) { pendingTransfers.delete(data.slice(6)); await answer("Transfer dibatalkan."); return showFeatures(chatId, msgId, u); }
@@ -5029,6 +5209,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
   featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
+  ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
   setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,

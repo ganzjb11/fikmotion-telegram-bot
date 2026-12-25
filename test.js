@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.22.4-cek-id-resolve-username");
+    assert.strictEqual(bot.BOT_VERSION, "1.23.0-cek-id-picker");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2161,6 +2161,110 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(viaMtproto.target.id, 880306);
     assert.strictEqual(viaMtproto.dcId, 4, "DC dari MTProto dipakai");
     bot._setMtprotoResolverForTest(null);
+    // Picker kontak/chat bawaan Telegram (v1.23.0).
+    const pickerKb = bot.idPickerKeyboard();
+    const pickerBtns = pickerKb.keyboard.flat();
+    assert.deepStrictEqual(pickerBtns.map((b) => b.text),
+      ["Pilih User", "Pilih Bot", "Pilih Group", "Pilih Channel", "Batal"], "tombol picker lengkap");
+    assert.strictEqual(pickerBtns[0].request_users.user_is_bot, false, "Pilih User user_is_bot false");
+    assert.strictEqual(pickerBtns[1].request_users.user_is_bot, true, "Pilih Bot user_is_bot true");
+    for (const b of pickerBtns.slice(0, 2)) {
+      assert.strictEqual(b.request_users.max_quantity, 1);
+      assert.strictEqual(b.request_users.request_name, true);
+      assert.strictEqual(b.request_users.request_username, true);
+      assert.strictEqual(b.request_users.request_photo, true);
+    }
+    assert.strictEqual(pickerBtns[2].request_chat.chat_is_channel, false, "Pilih Group bukan channel");
+    assert.strictEqual(pickerBtns[3].request_chat.chat_is_channel, true, "Pilih Channel channel");
+    for (const b of pickerBtns.slice(2, 4)) {
+      assert.strictEqual(b.request_chat.request_title, true);
+      assert.strictEqual(b.request_chat.request_username, true);
+      assert.strictEqual(b.request_chat.request_photo, true);
+    }
+    assert.strictEqual(new Set(pickerBtns.slice(0, 4).map((b) =>
+      (b.request_users || b.request_chat).request_id)).size, 4, "request_id picker unik");
+    assert.strictEqual(pickerKb.resize_keyboard, true);
+    assert.strictEqual(pickerKb.one_time_keyboard, true);
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getChat" && body.chat_id === -1001234567890)
+        return { id: -1001234567890, type: "supergroup", title: "Group Uji", username: "groupuji",
+          accent_color_id: 5, photo: { big_file_id: makeFileId(5), small_file_id: makeFileId(5) } };
+      if (method === "getChat" && body.chat_id === -1009876543210)
+        return { id: -1009876543210, type: "channel", title: "Channel Uji Picker", username: "channelpicker",
+          accent_color_id: 6, photo: { big_file_id: makeFileId(4), small_file_id: makeFileId(4) } };
+      if (method === "getChat") return { id: body.chat_id, type: "private", first_name: "Pilihan", accent_color_id: 6 };
+      if (method === "getChatMembersCount") return body.chat_id === -1001234567890 ? 1234 : 5678;
+      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: makeFileId(5), width: 640 }]] };
+      if (method === "getFile") return { file_path: "photos/picker.jpg", file_size: jpegFixture.length };
+      return { message_id: 906 };
+    });
+    calls.length = 0;
+    await bot.showIdPicker(880201, null, prem);
+    const pickerMsg = calls.find(([m, b]) => m === "sendMessage" && b.reply_markup?.keyboard);
+    assert.ok(pickerMsg, "showIdPicker mengirim reply keyboard");
+    assert.strictEqual(pickerMsg[1].reply_markup.keyboard.flat()[0].text, "Pilih User");
+    // users_shared: user pilihan jadi kartu + keyboard ditutup + cache.
+    sentForms.length = 0; calls.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 },
+      users_shared: { request_id: bot.ID_PICKER_REQUESTS.user, users: [
+        { user_id: 880401, first_name: "Pilihan", last_name: "User", username: "pilihanuser",
+          photo: [{ file_id: makeFileId(5), width: 640 }] }] } });
+    assert.strictEqual(sentForms.length, 1, "users_shared user menghasilkan banner");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("880401"), "caption ID user pilihan");
+    assert.ok(calls.some(([m, b]) => m === "sendMessage" && b.reply_markup?.remove_keyboard === true),
+      "reply keyboard ditutup setelah memilih user");
+    assert.strictEqual(bot.findKnownUserByUsername("pilihanuser").id, 880401, "user pilihan masuk cache");
+    // users_shared: bot pilihan status Bot.
+    sentForms.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 },
+      users_shared: { request_id: bot.ID_PICKER_REQUESTS.bot, users: [
+        { user_id: 880402, first_name: "Bot", last_name: "Pilihan", username: "botpilihan",
+          photo: [{ file_id: makeFileId(5), width: 640 }] }] } });
+    assert.strictEqual(sentForms.length, 1, "users_shared bot menghasilkan banner");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("880402"), "caption ID bot pilihan");
+    // chat_shared: group jadi kartu group dengan member/DC/tipe.
+    sentForms.length = 0; calls.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 },
+      chat_shared: { request_id: bot.ID_PICKER_REQUESTS.group, chat_id: -1001234567890,
+        title: "Group Uji", username: "groupuji", photo: [{ file_id: makeFileId(5), width: 640 }] } });
+    assert.strictEqual(sentForms.length, 1, "chat_shared group menghasilkan banner");
+    const groupCaption = String(sentForms[0][1].get("caption"));
+    assert.ok(groupCaption.includes("-1001234567890") && groupCaption.includes("DC - 5") &&
+      groupCaption.includes("Supergroup") && groupCaption.includes("1234"), "caption group ID/DC/tipe/member");
+    const groupBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
+    assert.ok(groupBtns.some((b) => b.copy_text?.text === "-1001234567890"), "copy chat ID group");
+    assert.ok(groupBtns.some((b) => b.text.includes("Pilih") && b.callback_data === "idpicker"), "kartu group ada Pilih Chat");
+    const groupInfo = bot.chatIdCardInfo({ chat_id: -1001234567890, title: "Group Uji", username: "groupuji" },
+      { id: -1001234567890, type: "supergroup", title: "Group Uji", username: "groupuji", accent_color_id: 5 },
+      1234, 5, "group");
+    assert.deepStrictEqual(groupInfo.rows.map((r) => r[0]),
+      ["NAMA GROUP", "CHAT ID", "USERNAME", "DATA CENTER", "WARNA PROFIL", "TIPE", "JUMLAH MEMBER", "ESTIMASI BUAT"],
+      "baris kartu group lengkap");
+    assert.strictEqual(bot.rawChatId(-1001234567890), 1234567890, "raw ID group tanpa -100");
+    // chat_shared: channel jadi kartu channel.
+    sentForms.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 },
+      chat_shared: { request_id: bot.ID_PICKER_REQUESTS.channel, chat_id: -1009876543210,
+        title: "Channel Uji Picker", username: "channelpicker", photo: [{ file_id: makeFileId(4), width: 640 }] } });
+    assert.strictEqual(sentForms.length, 1, "chat_shared channel menghasilkan banner");
+    const channelCaption = String(sentForms[0][1].get("caption"));
+    assert.ok(channelCaption.includes("-1009876543210") && channelCaption.includes("DC - 4") &&
+      channelCaption.includes("Channel") && channelCaption.includes("5678"), "caption channel ID/DC/tipe/member");
+    // Batal menutup reply keyboard dan balik menu Cek ID.
+    await bot.showIdPicker(880201, null, prem);
+    calls.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 }, text: "Batal" });
+    assert.ok(calls.some(([m, b]) => m === "sendMessage" && b.reply_markup?.remove_keyboard === true),
+      "Batal menutup reply keyboard");
+    assert.ok(JSON.stringify(calls).includes("Pilih User / Bot / Group / Channel"),
+      "Batal balik menu Cek ID dengan tombol picker");
+    for (const key of ["pilihanuser", "botpilihan"]) delete bot.db.knownUsers[key];
     for (const key of ["archivefikk", "dikenaluji", "cacheuji", "forwarduji", "asinguji", "premuji"])
       delete bot.db.knownUsers[key];
     global.fetch = realFetch3; bot.cfg.token = "";
