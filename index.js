@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.24.1-idcard-nama-premium";
+const BOT_VERSION = "1.24.2-premium-false-negative";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -852,8 +852,8 @@ function normalizeKnownUser(raw, source = "") {
     raw.name || "";
   const premiumSignal = premiumSignalFrom(raw);
   return { id, name, username, isBot: !!(raw.is_bot ?? raw.isBot),
-    isPremium: premiumSignal === true,
-    premiumKnown: premiumSignal != null || raw.premiumKnown === true,
+    isPremium: premiumSignal === true, premiumSignal,
+    premiumKnown: premiumSignal != null,
     dcId: Number(raw.dcId || raw.photo?.dcId || raw.photo?.dc_id) || null,
     status: raw.status || "", source: source || raw.source || "", lastSeen: Date.now() };
 }
@@ -866,9 +866,14 @@ function rememberKnownUser(raw, source = "") {
   for (const [k, v] of Object.entries(db.knownUsers))
     if (k !== key && Number(v?.id) === known.id) delete db.knownUsers[k];
   const prev = db.knownUsers[key];
+  const premiumSignal = known.premiumSignal === true || prev?.premiumSignal === true ? true
+    : known.premiumSignal != null ? known.premiumSignal
+    : prev?.premiumSignal != null ? prev.premiumSignal
+    : prev?.premiumKnown ? !!prev.isPremium : null;
   db.knownUsers[key] = { ...prev, ...known,
     name: known.name || prev?.name || "", dcId: known.dcId || prev?.dcId || null,
-    status: known.status || prev?.status || "" };
+    status: known.status || prev?.status || "",
+    isPremium: premiumSignal === true, premiumSignal, premiumKnown: premiumSignal != null };
   const keys = Object.keys(db.knownUsers);
   if (keys.length > 5000) {
     keys.sort((a, b) => (db.knownUsers[a]?.lastSeen || 0) - (db.knownUsers[b]?.lastSeen || 0));
@@ -2687,7 +2692,7 @@ function accountStatusLabel(...sources) {
     if (src && typeof src === "object" && (src.is_bot || src.isBot)) return "Bot";
   return "User Normal";
 }
-// Deteksi Premium user lain (v1.24.1): SharedUser picker dan getChat
+// Deteksi Premium user lain (v1.24.2): SharedUser picker dan getChat
 // user pribadi sering TIDAK membawa is_premium. Rantai sinyalnya:
 // 1) field eksplisit is_premium/isPremium/premium dari update user,
 //    data terdaftar, MTProto opsional, atau getChatMember;
@@ -2699,33 +2704,50 @@ function accountStatusLabel(...sources) {
 //    eksplisit hasilnya tetap "Tidak diketahui", bukan "Tidak".
 function premiumSignalFrom(...sources) {
   // "Ya" eksplisit dan indikator fitur Premium menang atas "Tidak"
-  // lama dari data bot, karena status Premium bisa baru dibeli.
+  // lama/default, karena status Premium bisa baru dibeli dan picker
+  // SharedUser tidak membawa is_premium sama sekali.
   for (const src of sources) {
     if (!src || typeof src !== "object") continue;
-    for (const key of ["is_premium", "isPremium", "premium"])
+    for (const key of ["is_premium", "isPremium", "premium", "premiumSignal"])
       if (src[key] === true) return true;
   }
   for (const src of sources) {
     if (!src || typeof src !== "object") continue;
-    if (src.emoji_status_custom_emoji_id || src.background_custom_emoji_id ||
-        src.profile_background_custom_emoji_id) return true;
-    if (src.profile_accent_color_id != null && Number(src.profile_accent_color_id) >= 0) return true;
-    if (Array.isArray(src.active_usernames) && src.active_usernames.length > 1) return true;
+    if (src.emoji_status_custom_emoji_id || src.emojiStatusCustomEmojiId ||
+        src.emoji_status || src.emojiStatus || src.background_custom_emoji_id ||
+        src.backgroundCustomEmojiId || src.profile_background_custom_emoji_id ||
+        src.profileBackgroundCustomEmojiId) return true;
+    const profileAccent = src.profile_accent_color_id ?? src.profileAccentColorId;
+    if (profileAccent != null && Number(profileAccent) >= 0) return true;
+    const active = src.active_usernames || src.activeUsernames;
+    if (Array.isArray(active) && active.length > 1) return true;
+    if (Array.isArray(src.usernames) && src.usernames.filter((x) => x?.active !== false).length > 1) return true;
+    if (src.is_verified === true || src.verified === true || src.verification_status ||
+        src.verificationStatus) return true;
   }
+  // "Tidak" hanya dari field eksplisit Telegram/MTProto (is_premium /
+  // premium), atau isPremium internal yang ditandai premiumKnown
+  // (update user sendiri / record db / MTProto). isPremium:false
+  // hasil default picker/cache TIDAK dihitung, supaya tidak jadi
+  // false negative "Tidak" untuk akun Premium.
   for (const src of sources) {
     if (!src || typeof src !== "object") continue;
-    for (const key of ["is_premium", "isPremium", "premium"])
-      if (src[key] === false) return false;
+    if (src.is_premium === false || src.premium === false) return false;
+    if (src.premiumKnown === true && (src.isPremium === false || src.premiumSignal === false)) return false;
   }
   return null;
 }
 async function fetchPremiumSignal(u, chat, opts = {}) {
-  const direct = premiumSignalFrom(opts.user, u, chat,
-    db.users?.[String(u.id)]?.isPremium === true ? { is_premium: true } : null);
+  const registered = db.users?.[String(u.id)];
+  const direct = premiumSignalFrom(opts.user,
+    { ...u, premiumKnown: opts.premiumKnown === true || u.premiumKnown === true }, chat,
+    registered ? { isPremium: !!registered.isPremium, premiumKnown: true } : null);
   if (direct === true) return true;
-  if (opts.premiumKnown === true && direct === false) return false;
+  let explicitFalse = direct === false;
   // getChatMember di chat yang bot kenal (satpam join + channel log):
   // objek user di dalamnya membawa is_premium bila target member sana.
+  // Sinyal "Ya" di sini menang atas false lama/default; false hanya
+  // disimpan dan tetap dicek ke MTProto dulu.
   const knownChats = [...forceJoinList().map((x) => x.id),
     ...(cfg.logChannelId ? [cfg.logChannelId] : [])]
     .filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 5);
@@ -2734,7 +2756,8 @@ async function fetchPremiumSignal(u, chat, opts = {}) {
       tg("getChatMember", { chat_id: chatId, user_id: u.id }).catch(() => null)));
     for (const m of members) {
       const sig = premiumSignalFrom(m?.user);
-      if (sig != null) return sig;
+      if (sig === true) return true;
+      if (sig === false) explicitFalse = true;
     }
   }
   // MTProto opsional (bila dikonfigurasi): flag premium user asli.
@@ -2743,7 +2766,7 @@ async function fetchPremiumSignal(u, chat, opts = {}) {
     const via = await resolveUsernameViaMtproto(username).catch(() => null);
     if (via && via.premiumKnown) return !!via.isPremium;
   }
-  return direct;
+  return explicitFalse ? false : null;
 }
 // Nama untuk banner bitmap (v1.24.1): font banner hanya ASCII, jadi
 // nama fancy dibersihkan dulu: NFKD mengubah huruf matematis/fullwidth
@@ -2773,11 +2796,14 @@ function idCardInfo(u, extra = {}) {
     ? chat.profile_accent_color_id : chat.accent_color_id;
   const color = profileColorFor(accentRaw, u.id);
   const status = extra.status || accountStatusLabel(chat, extra.user, u);
-  const signal = extra.premiumSignal !== undefined ? extra.premiumSignal
-    : premiumSignalFrom(extra.user, u, chat,
-      db.users?.[String(u.id)]?.isPremium === true ? { is_premium: true } : null);
+  const registered = db.users?.[String(u.id)];
+  const signal = extra.premiumSignal !== undefined && extra.premiumSignal !== null
+    ? extra.premiumSignal
+    : premiumSignalFrom(extra.user,
+      { ...u, premiumKnown: extra.premiumKnown === true || u.premiumKnown === true }, chat,
+      registered ? { isPremium: !!registered.isPremium, premiumKnown: true } : null);
   const premiumTrue = signal === true;
-  const premiumKnown = signal != null || extra.premiumKnown === true;
+  const premiumKnown = signal != null;
   return {
     name, bannerName: bannerDisplayName(name, username),
     username: username ? "@" + username : "-", id: String(u.id),
@@ -2791,14 +2817,17 @@ function idCardInfo(u, extra = {}) {
 }
 async function fetchIdCardData(u, opts = {}) {
   const [chatById, photos] = await Promise.all([
-    opts.chat ? Promise.resolve(opts.chat) : tg("getChat", { chat_id: u.id }).catch(() => null),
+    tg("getChat", { chat_id: u.id }).catch(() => null),
     tg("getUserProfilePhotos", { user_id: u.id, limit: 1 }).catch(() => null),
   ]);
-  const chat = chatById || opts.chat || null;
+  // getChat(targetId) selalu diambil dan digabung di atas data
+  // picker/shared, supaya field Premium (emoji status, profile
+  // accent, active usernames) tidak hilang tertimpa SharedUser.
+  const chat = chatById ? { ...(opts.chat || {}), ...chatById } : (opts.chat || null);
   const premiumSignal = await fetchPremiumSignal(u, chat, opts).catch(() => null);
   if (chat?.username) rememberKnownUser({ ...chat,
     is_premium: premiumSignal != null ? premiumSignal : chat.is_premium,
-    premiumKnown: premiumSignal != null || opts.premiumKnown }, "getChat");
+    premiumKnown: premiumSignal != null }, "getChat");
   const sizes = Array.isArray(photos?.photos?.[0]) ? photos.photos[0] : [];
   const profileFileIds = sizes.map((x) => x.file_id).filter(Boolean);
   const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id].filter(Boolean);
@@ -3471,7 +3500,8 @@ async function handleSharedIdPick(msg, u) {
     const target = { id: picked.user_id,
       name: [picked.first_name, picked.last_name].filter(Boolean).join(" ") || registered?.name || "-",
       username: picked.username || registered?.username || "",
-      isPremium: !!registered?.isPremium, isBot: isBotPick,
+      isPremium: registered ? !!registered.isPremium : undefined,
+      premiumKnown: !!registered, isBot: isBotPick,
       status: isBotPick ? "Bot" : "" };
     return showIdCard(chatId, null, u, target, {
       premiumKnown: !!registered || Number(picked.user_id) === Number(u.id),
@@ -3521,7 +3551,9 @@ function idTargetFromKnown(known, chat = null) {
     ok: true,
     target: { id: known.id, name: known.name || registered?.name || "-",
       username: known.username || registered?.username || "",
-      isPremium: !!(known.isPremium || registered?.isPremium),
+      isPremium: known.premiumSignal === true || registered?.isPremium === true ? true
+        : (known.premiumKnown || registered) ? false : undefined,
+      premiumKnown: !!(known.premiumKnown || registered),
       isBot: !!known.isBot, dcId: known.dcId || null, status: known.status || "" },
     chat, premiumKnown: !!(known.premiumKnown || registered),
     dcId: known.dcId || null, status: known.status || "",
@@ -3532,9 +3564,12 @@ async function resolveKnownIdTarget(known) {
   try { chat = await tg("getChat", { chat_id: known.id }); } catch {}
   if (chat && chat.type && chat.type !== "private")
     return { ok: false, error: "Itu channel atau grup, bukan akun pengguna. Kartu ID hanya bisa untuk pengguna atau bot Telegram." };
-  const fresh = chat ? normalizeKnownUser({ ...chat, premiumKnown: known.premiumKnown }, "getChat") : null;
+  const fresh = chat ? normalizeKnownUser(chat, "getChat") : null;
+  const premiumSignal = fresh?.premiumSignal === true || known.premiumSignal === true ? true
+    : fresh?.premiumSignal != null ? fresh.premiumSignal : known.premiumSignal;
   return idTargetFromKnown(fresh ? { ...known, ...fresh, name: fresh.name || known.name,
-    username: fresh.username || known.username, dcId: known.dcId || fresh.dcId } : known, chat);
+    username: fresh.username || known.username, dcId: known.dcId || fresh.dcId,
+    isPremium: premiumSignal === true, premiumSignal, premiumKnown: premiumSignal != null } : known, chat);
 }
 // Jalur MTProto opsional: hanya jalan bila admin mengisi sendiri
 // TELEGRAM_API_ID + TELEGRAM_API_HASH di config panel DAN memasang
@@ -3613,7 +3648,8 @@ async function resolveIdTarget(input, requester) {
       const me = await ensureBotIdentity();
       if (me) return { ok: true,
         target: { id: me.id, name: [me.first_name, me.last_name].filter(Boolean).join(" ") || "Bot",
-          username: me.username, isPremium: !!me.is_premium, isBot: true, status: "Bot" },
+          username: me.username, isPremium: me.is_premium != null ? !!me.is_premium : undefined,
+          premiumKnown: me.is_premium != null, isBot: true, status: "Bot" },
         chat: { ...me, type: "private" }, premiumKnown: me.is_premium != null, status: "Bot", isBot: true };
     }
     // User terdaftar / pernah terlihat bot: cache username -> ID.

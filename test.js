@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.24.1-idcard-nama-premium");
+    assert.strictEqual(bot.BOT_VERSION, "1.24.2-premium-false-negative");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1985,7 +1985,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       { fileId: makeFileId(5), chat: { accent_color_id: 6 } });
     assert.strictEqual(refInfo.dc, "DC - 5");
     assert.strictEqual(refInfo.estimate, "24 Agustus 2025");
-    assert.strictEqual(refInfo.premium, "Tidak");
+    assert.strictEqual(refInfo.premium, "Tidak diketahui",
+      "isPremium:false default tanpa premiumKnown bukan bukti bukan Premium");
+    assert.strictEqual(bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk", isPremium: false },
+      { premiumKnown: true, chat: { accent_color_id: 6 } }).premium, "Tidak",
+      "false eksplisit user sendiri/record db tetap Tidak");
     // Decoder/encoder gambar pure JS + renderer banner.
     const jpegFixture = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5r8J/BT7n+if+O17N4T+Cn3P9E/8AHa9t8KeFNF+T/RvSvZvCnhTRfk/0ao4h4/xWu55ng94oY393v0P/2Q==", "base64");
     const decodedJpeg = bot.decodeJpegImage(jpegFixture);
@@ -2082,6 +2086,22 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.premiumSignalFrom({ active_usernames: ["a", "b"] }), true);
     assert.strictEqual(bot.premiumSignalFrom({ accent_color_id: 6 }), null, "accent biasa bukan indikator Premium");
     assert.strictEqual(bot.premiumSignalFrom({ is_premium: false }), false);
+    assert.strictEqual(bot.premiumSignalFrom({ isPremium: false }), null,
+      "isPremium:false default picker/cache tidak dihitung");
+    assert.strictEqual(bot.premiumSignalFrom({ isPremium: false, premiumKnown: true }), false);
+    // Regresi CEO Fengsu Group: picker tanpa is_premium + db lama false,
+    // tetapi getChat membawa emoji status Premium -> wajib Ya.
+    assert.strictEqual(bot.idCardInfo(
+      { id: 7996522732, name: "CEO Fengsu Group", username: "FengsuGroup", isPremium: false },
+      { premiumKnown: false, chat: { accent_color_id: 2, emoji_status_custom_emoji_id: "777" } }).premium,
+      "Ya", "emoji status menang atas false default picker");
+    assert.strictEqual(bot.idCardInfo(
+      { id: 7996522732, name: "CEO Fengsu Group", username: "FengsuGroup" },
+      { premiumKnown: false, chat: { accent_color_id: 2 } }).premium,
+      "Tidak diketahui", "picker tanpa sinyal Premium bukan Tidak");
+    assert.strictEqual(bot.premiumSignalFrom({ emojiStatusCustomEmojiId: "1" }), true);
+    assert.strictEqual(bot.premiumSignalFrom({ profileAccentColorId: 2 }), true);
+    assert.strictEqual(bot.premiumSignalFrom({ activeUsernames: ["a", "b"] }), true);
     assert.strictEqual(bot.idCardInfo({ id: 7020065191, name: "Dayydream", username: "Christ1706" },
       { premiumKnown: false, chat: { accent_color_id: 6 } }).premium, "Tidak diketahui",
       "tanpa sinyal Premium tidak diklaim Tidak");
@@ -2230,6 +2250,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       if (method === "getChat" && body.chat_id === -1009876543210)
         return { id: -1009876543210, type: "channel", title: "Channel Uji Picker", username: "channelpicker",
           accent_color_id: 6, photo: { big_file_id: makeFileId(4), small_file_id: makeFileId(4) } };
+      if (method === "getChat" && body.chat_id === 880401)
+        return { id: 880401, type: "private", first_name: "Pilihan", username: "pilihanuser",
+          accent_color_id: 2, emoji_status_custom_emoji_id: "777" };
       if (method === "getChat") return { id: body.chat_id, type: "private", first_name: "Pilihan", accent_color_id: 6 };
       if (method === "getChatMembersCount") return body.chat_id === -1001234567890 ? 1234 : 5678;
       if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: makeFileId(5), width: 640 }]] };
@@ -2250,6 +2273,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
           photo: [{ file_id: makeFileId(5), width: 640 }] }] } });
     assert.strictEqual(sentForms.length, 1, "users_shared user menghasilkan banner");
     assert.ok(String(sentForms[0][1].get("rich_message")).includes("880401"), "rich ID user pilihan");
+    assert.ok(calls.some(([m, b]) => m === "getChat" && b.chat_id === 880401),
+      "picker tetap fetch getChat(targetId) untuk sinyal Premium");
+    assert.ok(String(sentForms[0][1].get("rich_message")).includes("Premium Account") &&
+      String(sentForms[0][1].get("rich_message")).includes(">Ya<"),
+      "picker + emoji status getChat = Premium Ya, bukan Tidak");
     assert.ok(calls.some(([m, b]) => m === "sendMessage" && b.reply_markup?.remove_keyboard === true),
       "reply keyboard ditutup setelah memilih user");
     assert.strictEqual(bot.findKnownUserByUsername("pilihanuser").id, 880401, "user pilihan masuk cache");
