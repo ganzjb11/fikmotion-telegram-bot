@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.27.0-multi-bahasa-broadcast";
+const BOT_VERSION = "1.27.1-command-menu-clear-all";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -159,6 +159,21 @@ const I18N_PHRASES = {
   "en": "Back",
   "zh": "返回",
   "ar": "رجوع"
+ },
+ "Channel Log": {
+  "en": "Log Channel",
+  "zh": "日志频道",
+  "ar": "قناة السجل"
+ },
+ "Menu Admin": {
+  "en": "Admin Menu",
+  "zh": "管理员菜单",
+  "ar": "قائمة المشرف"
+ },
+ "Monitoring Lengkap": {
+  "en": "Full Monitoring",
+  "zh": "完整监控",
+  "ar": "المراقبة الكاملة"
  },
  "Menu Utama": {
   "en": "Main Menu",
@@ -3198,7 +3213,7 @@ const langButtonLabel = (u) => `${t(LANGS.includes(u?.lang) ? u.lang : "id", "la
 async function showLanguage(chatId, msgId, u) {
   const lang = LANGS.includes(u.lang) ? u.lang : "id";
   const rows = LANGS.map((l) => [btn(`${l === lang ? "• " : ""}${LANG_NAMES[l]}`, `lang:${l}`, l === lang ? "success" : "primary")]);
-  rows.push(backRow());
+  rows.push([btn(translateText(lang, "Kembali"), "menu")]);
   const rich = richDoc(richTitle(t(lang, "chooseLanguage")),
     richQuote("Bahasa Indonesia / English / 中文（简体） / العربية"),
     richKv([[t(lang, "language"), LANG_NAMES[lang]]]), richFooter(nowWIB(Date.now())));
@@ -3207,11 +3222,32 @@ async function showLanguage(chatId, msgId, u) {
   return langAls.run({ lang: "id" }, () =>
     msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows));
 }
-// Menu command "/" dihapus: bot full tombol, command ketik tetap jalan.
+// Menu command "/" dihapus di SEMUA scope dan bahasa: Telegram menyimpan
+// daftar command terpisah per scope (default/private/group/admin) dan per
+// language_code, jadi hapus scope default saja tidak cukup (menu lama tetap
+// tampil di private chat / bahasa tertentu). Bot full tombol, command
+// ketik manual tetap jalan.
+const COMMAND_MENU_SCOPES = ["default", "all_private_chats", "all_group_chats", "all_chat_administrators"];
+const COMMAND_MENU_LANGS = ["", "id", "en", "zh", "ar"];
 async function deleteCommandMenu(apiFn) {
   const fn = apiFn || tg;
-  try { return await fn("deleteMyCommands", {}); }
-  catch { return fn("setMyCommands", { commands: [] }); }
+  let deleted = 0, fallback = 0, failed = 0;
+  for (const type of COMMAND_MENU_SCOPES) {
+    for (const language_code of COMMAND_MENU_LANGS) {
+      const body = { scope: { type } };
+      if (language_code) body.language_code = language_code;
+      try { await fn("deleteMyCommands", body); deleted++; }
+      catch {
+        try { await fn("setMyCommands", { commands: [], ...body }); fallback++; }
+        catch { failed++; }
+      }
+    }
+  }
+  const total = COMMAND_MENU_SCOPES.length * COMMAND_MENU_LANGS.length;
+  console.log(`[command-menu] dihapus ${deleted}/${total} kombinasi scope+bahasa` +
+    (fallback ? `, fallback setMyCommands kosong ${fallback}` : "") +
+    (failed ? `, gagal ${failed}` : ""));
+  return { total, deleted, fallback, failed };
 }
 
 // ---------- database JSON ----------
@@ -9238,7 +9274,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, LANGS, LANG_NAMES, t, translateText, tr, curLang, langAls, langButtonLabel, showLanguage, deleteCommandMenu, I18N_PHRASES, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
+  featureMenuRows, showFeatures, LANGS, LANG_NAMES, t, translateText, tr, curLang, langAls, langButtonLabel, showLanguage, deleteCommandMenu, COMMAND_MENU_SCOPES, COMMAND_MENU_LANGS, kb, translateRows, I18N_PHRASES, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
   setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, estimateAccount, ACCOUNT_DATE_ANCHORS, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,

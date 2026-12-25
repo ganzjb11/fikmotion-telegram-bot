@@ -532,7 +532,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.27.0-multi-bahasa-broadcast");
+    assert.strictEqual(bot.BOT_VERSION, "1.27.1-command-menu-clear-all");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2704,12 +2704,40 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const menuId = JSON.stringify(bot.userMenuRows({ id: 222, role: "user", lang: "id" }));
     assert.ok(menuId.includes("Aktivasi Email Sendiri") && !menuId.includes("Magic Link"), "rename di menu utama");
     assert.ok(menuId.includes('"callback_data":"lang"'), "tombol bahasa di menu utama");
+    // Menu command dihapus SEMUA scope x bahasa (20 kombinasi).
+    const cmdCombos = [];
+    for (const type of ["default", "all_private_chats", "all_group_chats", "all_chat_administrators"])
+      for (const language_code of ["", "id", "en", "zh", "ar"]) {
+        const body = { scope: { type } };
+        if (language_code) body.language_code = language_code;
+        cmdCombos.push(body);
+      }
+    assert.deepStrictEqual(bot.COMMAND_MENU_SCOPES, ["default", "all_private_chats", "all_group_chats", "all_chat_administrators"]);
+    assert.deepStrictEqual(bot.COMMAND_MENU_LANGS, ["", "id", "en", "zh", "ar"]);
     const cmdCalls = [];
-    await bot.deleteCommandMenu(async (m, b) => { cmdCalls.push([m, b]); return true; });
-    assert.deepStrictEqual(cmdCalls, [["deleteMyCommands", {}]], "menu command dihapus saat startup");
+    const cmdRes = await bot.deleteCommandMenu(async (m, b) => { cmdCalls.push([m, b]); return true; });
+    assert.deepStrictEqual(cmdCalls, cmdCombos.map((b) => ["deleteMyCommands", b]), "deleteMyCommands semua scope+bahasa");
+    assert.deepStrictEqual(cmdRes, { total: 20, deleted: 20, fallback: 0, failed: 0 });
     const cmdCalls2 = [];
-    await bot.deleteCommandMenu(async (m, b) => { cmdCalls2.push([m, b]); if (m === "deleteMyCommands") throw new Error("x"); return true; });
-    assert.deepStrictEqual(cmdCalls2, [["deleteMyCommands", {}], ["setMyCommands", { commands: [] }]], "fallback setMyCommands kosong");
+    const cmdRes2 = await bot.deleteCommandMenu(async (m, b) => { cmdCalls2.push([m, b]); if (m === "deleteMyCommands") throw new Error("x"); return true; });
+    assert.deepStrictEqual(cmdCalls2, cmdCombos.flatMap((b) => [["deleteMyCommands", b], ["setMyCommands", { commands: [], ...b }]]),
+      "fallback setMyCommands kosong semua scope+bahasa");
+    assert.deepStrictEqual(cmdRes2, { total: 20, deleted: 0, fallback: 20, failed: 0 });
+    // Label menu utama tersisa diterjemahkan en/zh/ar.
+    const mainLabels = { "Channel Log": ["Log Channel", "日志频道", "قناة السجل"],
+      "Menu Admin": ["Admin Menu", "管理员菜单", "قائمة المشرف"],
+      "Monitoring Lengkap": ["Full Monitoring", "完整监控", "المراقبة الكاملة"],
+      "Kembali": ["Back", "返回", "رجوع"] };
+    for (const [idLabel, reps] of Object.entries(mainLabels))
+      ["en", "zh", "ar"].forEach((l, i) =>
+        assert.strictEqual(bot.translateText(l, idLabel), reps[i], `label ${idLabel} bahasa ${l}`));
+    // Baris menu utama admin + channel log lewat kb() ikut bahasa user.
+    const adminMenuEn = JSON.stringify(bot.langAls.run({ lang: "en" }, () =>
+      bot.kb([...bot.userMenuRows({ id: bot.cfg.adminIds[0], role: "admin", lang: "en" }), [bot.urlBtn("Channel Log", "https://t.me/fikmotionlog")]])));
+    assert.ok(adminMenuEn.includes("Admin Menu") && adminMenuEn.includes("Full Monitoring") && adminMenuEn.includes("Log Channel"),
+      "menu utama admin en diterjemahkan");
+    assert.ok(!adminMenuEn.includes("Menu Admin") && !adminMenuEn.includes("Monitoring Lengkap") && !adminMenuEn.includes("Channel Log"),
+      "tidak ada label ID tersisa di menu utama en");
     // Ganti bahasa tiap lang: picker -> simpan -> menu utama bahasa itu.
     const langCalls = [];
     bot._setTgForTest(async (method, body) => { langCalls.push([method, body]); return { message_id: 4242 }; });
