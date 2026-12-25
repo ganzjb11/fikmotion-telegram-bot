@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.22.0-maintenance-transfer-idcard");
+    assert.strictEqual(bot.BOT_VERSION, "1.22.1-maintenance-transfer-idbanner");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1940,24 +1940,62 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(info.dc.includes("Tidak tersedia"));
     assert.ok(info.scam.includes("Tidak terdeteksi"));
     assert.ok(info.year.includes("perkiraan"));
+    // Decoder/encoder gambar pure JS + renderer banner.
+    const jpegFixture = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5r8J/BT7n+if+O17N4T+Cn3P9E/8AHa9t8KeFNF+T/RvSvZvCnhTRfk/0ao4h4/xWu55ng94oY393v0P/2Q==", "base64");
+    const decodedJpeg = bot.decodeJpegImage(jpegFixture);
+    assert.strictEqual(decodedJpeg.width, 16); assert.strictEqual(decodedJpeg.height, 12);
+    assert.ok(decodedJpeg.data[2] > 90, "piksel JPEG ter-decode masuk akal");
+    const bannerImg = bot.drawIdBanner(info, decodedJpeg);
+    assert.strictEqual(bannerImg.width, 1280); assert.strictEqual(bannerImg.height, 720);
+    let whiteTextPx = 0;
+    for (let y = 180; y < 680; y++) for (let x = 500; x < 1240; x++) {
+      const o = (y * 1280 + x) * 4;
+      if (bannerImg.data[o] > 240 && bannerImg.data[o + 1] > 240 && bannerImg.data[o + 2] > 240) whiteTextPx++;
+    }
+    assert.ok(whiteTextPx > 3000, "teks data ter-render di dalam gambar banner");
+    const bannerPng = bot.encodePngImage(bannerImg.width, bannerImg.height, bannerImg.data);
+    assert.strictEqual(bannerPng[0], 0x89); assert.strictEqual(bannerPng.slice(1, 4).toString(), "PNG");
+    const roundtrip = bot.decodePngImage(bannerPng);
+    assert.strictEqual(roundtrip.width, 1280); assert.strictEqual(roundtrip.height, 720);
+    // Alur showId: unduh foto profil, composite, kirim PNG generate.
+    bot.cfg.token = "TOKEN_UJI";
+    const realFetch3 = global.fetch;
+    const sentForms = [];
+    global.fetch = async (url, opts = {}) => {
+      if (String(url).includes("/file/bot")) return { ok: true, arrayBuffer: async () =>
+        jpegFixture.buffer.slice(jpegFixture.byteOffset, jpegFixture.byteOffset + jpegFixture.length) };
+      sentForms.push([String(url), opts.body]);
+      return { ok: true, json: async () => ({ ok: true, result: { message_id: 902 } }) };
+    };
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: "kecil", width: 160 }, { file_id: "foto-profil-besar", width: 640 }]] };
+      if (method === "getFile") return { file_path: "photos/uji.jpg", file_size: jpegFixture.length };
+      return { message_id: 902 };
+    });
     calls.length = 0;
     await bot.showId(880201, null, prem);
-    const photoCall = calls.find(([m]) => m === "sendPhoto");
-    assert.ok(photoCall, "kartu ID kirim foto banner");
-    assert.strictEqual(photoCall[1].photo, "foto-profil-besar", "foto profil terbesar dipakai");
-    for (const label of ["Premium Uji", "880201", "DC:", "Tahun dibuat:", "Telegram Premium:", "Premium", "Label scam:"])
-      assert.ok(photoCall[1].caption.includes(label), `caption kartu ID ada ${label}`);
-    assert.ok(!photoCall[1].caption.includes("api.telegram.org"), "caption tanpa token/url rahasia");
-    // Tanpa foto profil: banner galaxy bawaan.
+    assert.ok(calls.some(([m, b]) => m === "getFile" && b.file_id === "foto-profil-besar"), "foto profil diunduh untuk banner");
+    assert.strictEqual(sentForms.length, 1, "banner PNG dikirim multipart");
+    assert.ok(sentForms[0][0].endsWith("/sendPhoto"));
+    const sentPng = Buffer.from(await sentForms[0][1].get("photo").arrayBuffer());
+    assert.strictEqual(sentPng[0], 0x89, "yang dikirim PNG generate, bukan foto profil mentah");
+    const sentImg = bot.decodePngImage(sentPng);
+    assert.strictEqual(sentImg.width, 1280); assert.strictEqual(sentImg.height, 720);
+    assert.ok(String(sentForms[0][1].get("caption")).includes("880201"), "caption tetap ada ID ketuk-salin");
+    assert.ok(!String(sentForms[0][1].get("caption")).includes("TOKEN_UJI"), "caption tanpa token");
+    // Tanpa foto profil: banner tetap digenerate dengan inisial.
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
       if (method === "getUserProfilePhotos") return { total_count: 0, photos: [] };
-      return { message_id: 901 };
+      return { message_id: 903 };
     });
-    calls.length = 0;
+    sentForms.length = 0;
     await bot.showId(880202, null, mk(880202));
-    assert.strictEqual(calls.find(([m]) => m === "sendPhoto")[1].photo, bot.DASHBOARD_BANNER_URL,
-      "tanpa foto profil pakai banner galaxy");
+    assert.strictEqual(sentForms.length, 1, "tanpa foto profil banner tetap generate");
+    const noPhotoPng = Buffer.from(await sentForms[0][1].get("photo").arrayBuffer());
+    assert.strictEqual(bot.decodePngImage(noPhotoPng).width, 1280);
+    global.fetch = realFetch3; bot.cfg.token = "";
     bot._setTgForTest(null);
     for (const id of [880001, 880002, 880101, 880102, 880103, 880104, 880105, 880106, 880107, 880201, 880202])
       delete bot.db.users[String(id)];

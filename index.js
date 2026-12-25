@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.22.0-maintenance-transfer-idcard";
+const BOT_VERSION = "1.22.1-maintenance-transfer-idbanner";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -2485,16 +2485,413 @@ function idCardInfo(u) {
     dc: "Tidak tersedia dari Telegram",
     year: `${estimateAccountYear(u.id)} (perkiraan dari ID)`,
     premium: u.isPremium ? "Premium" : "Bukan Premium",
-    scam: "Tidak terdeteksi (label tidak tersedia dari Telegram)",
+    scam: "Tidak terdeteksi / tidak tersedia",
   };
 }
 async function fetchProfilePhotoFileId(u) {
   try {
     const res = await tg("getUserProfilePhotos", { user_id: u.id, limit: 1 });
     const sizes = res?.photos?.[0];
-    if (Array.isArray(sizes) && sizes.length) return sizes[sizes.length - 1].file_id || null;
+    if (Array.isArray(sizes) && sizes.length) {
+      const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
+      return picked.file_id || null;
+    }
   } catch {}
   return null;
+}
+// ---------- banner kartu ID generate gambar (v1.22.1) ----------
+// Banner PNG digenerate sendiri di bot (pure JS, tanpa dependency):
+// foto profil diunduh lalu di-composite ke banner, semua data di-render
+// sebagai teks DI DALAM gambar. Decoder JPEG baseline + PNG ditulis
+// lokal; foto progresif/format lain gagal decode = fallback foto profil
+// + caption lama, bot tidak pernah error ke user.
+const ID_BANNER_W = 1280, ID_BANNER_H = 720;
+const JPEG_ZIGZAG = [0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+function decodeJpegImage(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8)
+    throw new Error("bukan JPEG");
+  const quant = {}, huff = { 0: {}, 1: {} };
+  let width = 0, height = 0, comps = [], restartInterval = 0, scan = null, pos = 2;
+  const u16 = (o) => (buf[o] << 8) | buf[o + 1];
+  while (pos + 4 <= buf.length) {
+    if (buf[pos] !== 0xff) { pos++; continue; }
+    const marker = buf[pos + 1];
+    if (marker === 0xd9) break;
+    if (marker === 0xda) { // SOS
+      const len = u16(pos + 2);
+      const n = buf[pos + 4];
+      scan = [];
+      for (let i = 0; i < n; i++) {
+        const id = buf[pos + 5 + i * 2], tt = buf[pos + 6 + i * 2];
+        scan.push({ id, dc: tt >> 4, ac: tt & 15 });
+      }
+      pos += 2 + len;
+      break;
+    }
+    const len = u16(pos + 2), seg = pos + 4, segEnd = pos + 2 + len;
+    if (marker === 0xdb) { // DQT
+      let o = seg;
+      while (o < segEnd) {
+        const pq = buf[o] >> 4, tq = buf[o] & 15; o++;
+        const table = new Array(64);
+        for (let i = 0; i < 64; i++) { table[JPEG_ZIGZAG[i]] = pq ? u16(o + i * 2) : buf[o + i]; }
+        quant[tq] = table; o += pq ? 128 : 64;
+      }
+    } else if (marker === 0xc4) { // DHT
+      let o = seg;
+      while (o < segEnd) {
+        const tc = buf[o] >> 4, th = buf[o] & 15; o++;
+        const counts = [...buf.slice(o, o + 16)]; o += 16;
+        const total = counts.reduce((a, b) => a + b, 0);
+        const symbols = [...buf.slice(o, o + total)]; o += total;
+        const map = new Map(); let code = 0, idx = 0;
+        for (let l = 1; l <= 16; l++) {
+          for (let i = 0; i < counts[l - 1]; i++) map.set((l << 16) | code++, symbols[idx++]);
+          code <<= 1;
+        }
+        huff[tc][th] = map;
+      }
+    } else if (marker === 0xc0 || marker === 0xc1) { // SOF baseline
+      height = u16(seg + 1); width = u16(seg + 3);
+      const n = buf[seg + 5]; comps = [];
+      for (let i = 0; i < n; i++) {
+        const o = seg + 6 + i * 3;
+        comps.push({ id: buf[o], h: buf[o + 1] >> 4, v: buf[o + 1] & 15, tq: buf[o + 2], dcPred: 0 });
+      }
+    } else if (marker === 0xc2) throw new Error("JPEG progresif tidak didukung");
+    else if (marker === 0xdd) restartInterval = u16(seg);
+    pos = segEnd;
+  }
+  if (!width || !height || !comps.length || !scan) throw new Error("JPEG tidak lengkap");
+  for (const s of scan) {
+    const c = comps.find((x) => x.id === s.id);
+    if (!c) throw new Error("komponen JPEG tidak dikenal");
+    c.dcTable = huff[0][s.dc]; c.acTable = huff[1][s.ac];
+    if (!c.dcTable || !c.acTable || !quant[c.tq]) throw new Error("tabel JPEG hilang");
+  }
+  const maxH = Math.max(...comps.map((c) => c.h)), maxV = Math.max(...comps.map((c) => c.v));
+  for (const c of comps) {
+    c.w = Math.ceil(width * c.h / maxH); c.hgt = Math.ceil(height * c.v / maxV);
+    c.plane = new Float32Array(Math.ceil(c.w / 8) * 8 * Math.ceil(c.hgt / 8) * 8);
+    c.stride = Math.ceil(c.w / 8) * 8;
+  }
+  // Bit reader entropy: FF00 = byte FF asli, FFD0-D7 = restart.
+  let bytePos = pos, bitBuf = 0, bitCnt = 0;
+  const nextByte = () => {
+    if (bytePos >= buf.length) return 0xff;
+    const b = buf[bytePos++];
+    if (b === 0xff) {
+      const m = buf[bytePos];
+      if (m === 0x00) bytePos++;
+      else if (m >= 0xd0 && m <= 0xd7) { bytePos++; return nextByte(); }
+      else return 0xff;
+    }
+    return b;
+  };
+  const getBit = () => {
+    if (!bitCnt) { bitBuf = nextByte(); bitCnt = 8; }
+    const bit = (bitBuf >> 7) & 1; bitBuf = (bitBuf << 1) & 0xff; bitCnt--;
+    return bit;
+  };
+  const getBits = (n) => { let v = 0; for (let i = 0; i < n; i++) v = (v << 1) | getBit(); return v; };
+  const decodeHuff = (map) => {
+    let code = 0;
+    for (let l = 1; l <= 16; l++) {
+      code = (code << 1) | getBit();
+      const sym = map.get((l << 16) | code);
+      if (sym !== undefined) return sym;
+    }
+    throw new Error("kode Huffman rusak");
+  };
+  const receiveExtend = (n) => {
+    if (!n) return 0;
+    const v = getBits(n);
+    return v < (1 << (n - 1)) ? v - ((1 << n) - 1) : v;
+  };
+  const COS = [];
+  for (let u = 0; u < 8; u++) { COS[u] = []; for (let x = 0; x < 8; x++) COS[u][x] = Math.cos((2 * x + 1) * u * Math.PI / 16); }
+  const decodeBlock = (c, bx, by) => {
+    const coef = new Float32Array(64);
+    const t = decodeHuff(c.dcTable);
+    c.dcPred += receiveExtend(t);
+    coef[0] = c.dcPred * quant[c.tq][0];
+    let k = 1;
+    while (k < 64) {
+      const rs = decodeHuff(c.acTable), run = rs >> 4, size = rs & 15;
+      if (!size) { if (run !== 15) break; k += 16; continue; }
+      k += run;
+      if (k >= 64) break;
+      coef[JPEG_ZIGZAG[k]] = receiveExtend(size) * quant[c.tq][JPEG_ZIGZAG[k]];
+      k++;
+    }
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      let sum = 0;
+      for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) {
+        const cu = u === 0 ? Math.SQRT1_2 : 1, cv = v === 0 ? Math.SQRT1_2 : 1;
+        sum += cu * cv * coef[v * 8 + u] * COS[u][x] * COS[v][y];
+      }
+      c.plane[(by * 8 + y) * c.stride + bx * 8 + x] = sum / 4 + 128;
+    }
+  };
+  const mcusX = Math.ceil(width / (maxH * 8)), mcusY = Math.ceil(height / (maxV * 8));
+  let mcuCount = 0;
+  for (let my = 0; my < mcusY; my++) for (let mx = 0; mx < mcusX; mx++) {
+    if (restartInterval && mcuCount && mcuCount % restartInterval === 0) {
+      bitCnt = 0;
+      for (const c of comps) c.dcPred = 0;
+    }
+    for (const c of comps)
+      for (let vy = 0; vy < c.v; vy++) for (let hx = 0; hx < c.h; hx++)
+        decodeBlock(c, mx * c.h + hx, my * c.v + vy);
+    mcuCount++;
+  }
+  const data = new Uint8ClampedArray(width * height * 4);
+  const sample = (c, x, y) => c.plane[Math.min(c.hgt - 1, Math.floor(y * c.hgt / height)) * c.stride +
+    Math.min(c.w - 1, Math.floor(x * c.w / width))];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const o = (y * width + x) * 4;
+    if (comps.length === 1) {
+      const g = sample(comps[0], x, y);
+      data[o] = data[o + 1] = data[o + 2] = g;
+    } else {
+      const yy = sample(comps[0], x, y), cb = sample(comps[1], x, y) - 128, cr = sample(comps[2], x, y) - 128;
+      data[o] = yy + 1.402 * cr;
+      data[o + 1] = yy - 0.34414 * cb - 0.71414 * cr;
+      data[o + 2] = yy + 1.772 * cb;
+    }
+    data[o + 3] = 255;
+  }
+  return { width, height, data };
+}
+function decodePngImage(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8 || buf[0] !== 0x89 || buf[1] !== 0x50)
+    throw new Error("bukan PNG");
+  let pos = 8, width = 0, height = 0, bitDepth = 8, colorType = 6, interlace = 0;
+  const idat = []; let palette = null;
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos), type = buf.toString("ascii", pos + 4, pos + 8);
+    const body = buf.slice(pos + 8, pos + 8 + len);
+    if (type === "IHDR") {
+      width = body.readUInt32BE(0); height = body.readUInt32BE(4);
+      bitDepth = body[8]; colorType = body[9]; interlace = body[12];
+    } else if (type === "PLTE") palette = body;
+    else if (type === "IDAT") idat.push(body);
+    else if (type === "IEND") break;
+    pos += 12 + len;
+  }
+  if (!width || interlace) throw new Error("PNG tidak didukung");
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType];
+  if (!channels || ![8, 16].includes(bitDepth)) throw new Error("PNG tidak didukung");
+  const bytesPerPixel = channels * (bitDepth / 8);
+  const stride = width * bytesPerPixel;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const out = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const row = raw.slice(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const prev = y ? out.slice((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bytesPerPixel ? out[y * stride + x - bytesPerPixel] : 0;
+      const b = prev ? prev[x] : 0;
+      const c = prev && x >= bytesPerPixel ? prev[x - bytesPerPixel] : 0;
+      let v = row[x];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += b;
+      else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) {
+        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      out[y * stride + x] = v & 0xff;
+    }
+  }
+  const data = new Uint8ClampedArray(width * height * 4);
+  const step = bitDepth / 8;
+  for (let i = 0; i < width * height; i++) {
+    const s = i * bytesPerPixel, o = i * 4;
+    if (colorType === 0) { data[o] = data[o + 1] = data[o + 2] = out[s]; data[o + 3] = 255; }
+    else if (colorType === 2) { data[o] = out[s]; data[o + 1] = out[s + step]; data[o + 2] = out[s + 2 * step]; data[o + 3] = 255; }
+    else if (colorType === 3) {
+      const pi = out[s] * 3;
+      data[o] = palette?.[pi] || 0; data[o + 1] = palette?.[pi + 1] || 0; data[o + 2] = palette?.[pi + 2] || 0; data[o + 3] = 255;
+    } else if (colorType === 4) { data[o] = data[o + 1] = data[o + 2] = out[s]; data[o + 3] = out[s + step]; }
+    else { data[o] = out[s]; data[o + 1] = out[s + step]; data[o + 2] = out[s + 2 * step]; data[o + 3] = out[s + 3 * step]; }
+  }
+  return { width, height, data };
+}
+const decodeProfileImage = (buf) =>
+  buf[0] === 0x89 ? decodePngImage(buf) : decodeJpegImage(buf);
+function encodePngImage(width, height, rgba) {
+  const chunk = (type, body) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length, 0); head.write(type, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, "ascii"), body])), 0);
+    return Buffer.concat([head, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++)
+    Buffer.from(rgba.buffer, rgba.byteOffset + y * width * 4, width * 4)
+      .copy(raw, y * (1 + width * 4) + 1);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 6 })), chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+// Font bitmap 5x7 (huruf besar) untuk teks di dalam banner.
+const BANNER_FONT = {
+  A:["01110","10001","10001","11111","10001","10001","10001"],B:["11110","10001","10001","11110","10001","10001","11110"],
+  C:["01110","10001","10000","10000","10000","10001","01110"],D:["11100","10010","10001","10001","10001","10010","11100"],
+  E:["11111","10000","10000","11110","10000","10000","11111"],F:["11111","10000","10000","11110","10000","10000","10000"],
+  G:["01110","10001","10000","10111","10001","10001","01111"],H:["10001","10001","10001","11111","10001","10001","10001"],
+  I:["01110","00100","00100","00100","00100","00100","01110"],J:["00111","00010","00010","00010","00010","10010","01100"],
+  K:["10001","10010","10100","11000","10100","10010","10001"],L:["10000","10000","10000","10000","10000","10000","11111"],
+  M:["10001","11011","10101","10101","10001","10001","10001"],N:["10001","11001","10101","10011","10001","10001","10001"],
+  O:["01110","10001","10001","10001","10001","10001","01110"],P:["11110","10001","10001","11110","10000","10000","10000"],
+  Q:["01110","10001","10001","10001","10101","10010","01101"],R:["11110","10001","10001","11110","10100","10010","10001"],
+  S:["01111","10000","10000","01110","00001","00001","11110"],T:["11111","00100","00100","00100","00100","00100","00100"],
+  U:["10001","10001","10001","10001","10001","10001","01110"],V:["10001","10001","10001","10001","10001","01010","00100"],
+  W:["10001","10001","10001","10101","10101","11011","10001"],X:["10001","01010","00100","00100","00100","01010","10001"],
+  Y:["10001","01010","00100","00100","00100","00100","00100"],Z:["11111","00001","00010","00100","01000","10000","11111"],
+  "0":["01110","10001","10011","10101","11001","10001","01110"],"1":["00100","01100","00100","00100","00100","00100","01110"],
+  "2":["01110","10001","00001","00010","00100","01000","11111"],"3":["11111","00010","00100","00010","00001","10001","01110"],
+  "4":["00010","00110","01010","10010","11111","00010","00010"],"5":["11111","10000","11110","00001","00001","10001","01110"],
+  "6":["00110","01000","10000","11110","10001","10001","01110"],"7":["11111","00001","00010","00100","01000","01000","01000"],
+  "8":["01110","10001","10001","01110","10001","10001","01110"],"9":["01110","10001","10001","01111","00001","00010","01100"],
+  " ":["00000","00000","00000","00000","00000","00000","00000"],"@":["01110","10001","10111","10101","10110","10000","01110"],
+  ".":["00000","00000","00000","00000","00000","01100","01100"],",":["00000","00000","00000","00000","01100","00100","01000"],
+  ":":["00000","01100","01100","00000","01100","01100","00000"],"-":["00000","00000","00000","01110","00000","00000","00000"],
+  "/":["00001","00010","00010","00100","01000","01000","10000"],"(":["00010","00100","01000","01000","01000","00100","00010"],
+  ")":["01000","00100","00010","00010","00010","00100","01000"],"+":["00000","00100","00100","01110","00100","00100","00000"],
+  _:["00000","00000","00000","00000","00000","00000","11111"],"!":["00100","00100","00100","00100","00100","00000","00100"],
+  "?":["01110","10001","00001","00110","00100","00000","00100"],"'":["00100","00100","01000","00000","00000","00000","00000"],
+  "#":["01010","01010","11111","01010","11111","01010","01010"],"%":["11001","11010","00010","00100","01000","01011","10011"],
+  "&":["01100","10010","10100","01000","10101","10010","01101"],"=":["00000","00000","11111","00000","11111","00000","00000"],
+};
+const bannerTextClean = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toUpperCase().replace(/[^A-Z0-9 @.,:\-\/()+_!?#%&'=]/g, "?").trim();
+function drawIdBanner(info, photo) {
+  const W = ID_BANNER_W, H = ID_BANNER_H;
+  const px = new Uint8ClampedArray(W * H * 4);
+  const setPx = (x, y, r, g, b, a = 255) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const o = (y * W + x) * 4, alpha = a / 255;
+    px[o] = r * alpha + px[o] * (1 - alpha);
+    px[o + 1] = g * alpha + px[o + 1] * (1 - alpha);
+    px[o + 2] = b * alpha + px[o + 2] * (1 - alpha);
+    px[o + 3] = 255;
+  };
+  // Latar galaxy: gradasi diagonal + nebula + bintang deterministik.
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = (x / W * 0.65 + y / H * 0.35);
+    const o = (y * W + x) * 4;
+    px[o] = 8 + 38 * t; px[o + 1] = 10 + 18 * (1 - t); px[o + 2] = 38 + 72 * t; px[o + 3] = 255;
+  }
+  const glow = (cx, cy, radius, r, g, b, strength) => {
+    for (let y = Math.max(0, cy - radius); y < Math.min(H, cy + radius); y++)
+      for (let x = Math.max(0, cx - radius); x < Math.min(W, cx + radius); x++) {
+        const d = Math.hypot(x - cx, y - cy) / radius;
+        if (d < 1) setPx(x, y, r, g, b, Math.round(strength * (1 - d) * (1 - d)));
+      }
+  };
+  glow(1080, 90, 420, 0, 190, 255, 90);
+  glow(180, 650, 380, 150, 60, 255, 80);
+  glow(650, 360, 520, 40, 80, 255, 42);
+  let seed = 1234567;
+  const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let i = 0; i < 420; i++) {
+    const x = Math.floor(rand() * W), y = Math.floor(rand() * H), s = rand() > 0.92 ? 2 : 1;
+    for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++)
+      setPx(x + dx, y + dy, 255, 255, 255, 120 + Math.floor(rand() * 135));
+  }
+  const rect = (x0, y0, w, h, r, g, b, a = 255) => {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) setPx(x, y, r, g, b, a);
+  };
+  // Panel + border.
+  rect(36, 36, W - 72, H - 72, 6, 12, 34, 150);
+  rect(36, 36, W - 72, 3, 0, 220, 255); rect(36, H - 39, W - 72, 3, 0, 220, 255);
+  rect(36, 36, 3, H - 72, 0, 220, 255); rect(W - 39, 36, 3, H - 72, 0, 220, 255);
+  const drawText = (text, x, y, scale, r, g, b) => {
+    let cx = x;
+    for (const ch of bannerTextClean(text)) {
+      const glyph = BANNER_FONT[ch] || BANNER_FONT["?"];
+      for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++)
+        if (glyph[row][col] === "1") rect(cx + col * scale, y + row * scale, scale, scale, r, g, b);
+      cx += 6 * scale;
+    }
+    return cx - x;
+  };
+  const textWidth = (text, scale) => bannerTextClean(text).length * 6 * scale;
+  const fitText = (text, scale, maxW) => {
+    let t = bannerTextClean(text);
+    while (t.length > 3 && textWidth(t, scale) > maxW) t = t.slice(0, -1);
+    return t;
+  };
+  // Foto profil lingkaran di kiri (atau inisial bila tidak ada foto).
+  const pcx = 262, pcy = 352, prad = 188;
+  for (let y = pcy - prad - 8; y <= pcy + prad + 8; y++)
+    for (let x = pcx - prad - 8; x <= pcx + prad + 8; x++) {
+      const d = Math.hypot(x - pcx, y - pcy);
+      if (d <= prad + 7 && d > prad) setPx(x, y, 0, 220, 255);
+      else if (d <= prad) {
+        if (photo?.width && photo?.height) {
+          const side = Math.min(photo.width, photo.height);
+          const sx = Math.floor((photo.width - side) / 2 + (x - (pcx - prad)) / (prad * 2) * side);
+          const sy = Math.floor((photo.height - side) / 2 + (y - (pcy - prad)) / (prad * 2) * side);
+          const so = (Math.min(photo.height - 1, Math.max(0, sy)) * photo.width +
+            Math.min(photo.width - 1, Math.max(0, sx))) * 4;
+          setPx(x, y, photo.data[so], photo.data[so + 1], photo.data[so + 2]);
+        } else setPx(x, y, 24, 42, 92);
+      }
+    }
+  if (!photo?.width) {
+    const initials = bannerTextClean(info.name).split(/\s+/).filter(Boolean).slice(0, 2)
+      .map((w) => w[0]).join("") || "?";
+    drawText(initials, pcx - textWidth(initials, 14) / 2, pcy - 49, 14, 180, 240, 255);
+  }
+  drawText("FIKMOTION", 512, 64, 7, 0, 225, 255);
+  drawText("KARTU ID TELEGRAM", 512, 128, 4, 255, 255, 255);
+  rect(512, 172, 700, 3, 0, 220, 255);
+  const rows = [
+    ["NAMA", info.name], ["USERNAME", info.username], ["ID TELEGRAM", info.id],
+    ["DC", info.dc], ["TAHUN DIBUAT", info.year],
+    ["TELEGRAM PREMIUM", info.premium], ["LABEL SCAM", info.scam],
+  ];
+  let ry = 196;
+  for (const [label, value] of rows) {
+    drawText(label, 512, ry, 2, 120, 220, 255);
+    drawText(fitText(value, 3, 700), 512, ry + 22, 3, 255, 255, 255);
+    ry += 66;
+  }
+  drawText("FIKMOTION PREMIUM", 70, H - 72, 2, 150, 200, 255);
+  return { width: W, height: H, data: px };
+}
+async function fetchProfilePhotoPixels(u) {
+  const fileId = await fetchProfilePhotoFileId(u);
+  if (!fileId || !cfg.token) return null;
+  const file = await tg("getFile", { file_id: fileId });
+  if (!file?.file_path || (file.file_size && file.file_size > 8 * 1024 * 1024)) return null;
+  const r = await fetch(`https://api.telegram.org/file/bot${cfg.token}/${file.file_path}`,
+    { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) return null;
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (!buf.length || buf.length > 8 * 1024 * 1024) return null;
+  return decodeProfileImage(buf);
+}
+async function sendIdBannerPhoto(chatId, png, caption, rows) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("caption", cleanDisplay(caption));
+  form.append("parse_mode", "HTML");
+  form.append("reply_markup", JSON.stringify(kb(rows)));
+  form.append("photo", new Blob([png], { type: "image/png" }), "kartu-id-fikmotion.png");
+  const r = await fetch(`https://api.telegram.org/bot${cfg.token}/sendPhoto`, { method: "POST", body: form });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error("sendPhoto: " + (j.description || r.status));
+  return j.result;
 }
 async function showId(chatId, msgId, u) {
   const info = idCardInfo(u);
@@ -2510,12 +2907,22 @@ async function showId(chatId, msgId, u) {
     `Telegram Premium: <b>${esc(info.premium)}</b>\n` +
     `Label scam: <b>${esc(info.scam)}</b>\n\n` +
     `Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
-  const photo = (await fetchProfilePhotoFileId(u)) || DASHBOARD_BANNER_URL;
   try {
+    // Banner generate: foto profil + semua data ter-render DI DALAM gambar.
+    if (!cfg.token) throw new Error("token belum diisi");
+    const pixels = await fetchProfilePhotoPixels(u).catch(() => null);
+    const banner = drawIdBanner(info, pixels);
+    const png = encodePngImage(banner.width, banner.height, banner.data);
     if (msgId) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
-    return await tg("sendPhoto", { chat_id: chatId, photo, caption: cleanDisplay(caption),
-      parse_mode: "HTML", reply_markup: kb(rows) });
+    return await sendIdBannerPhoto(chatId, png,
+      `<b>Kartu ID Telegram</b>\nID Telegram: <code>${info.id}</code>\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`, rows);
   } catch {
+    try {
+      const photo = (await fetchProfilePhotoFileId(u)) || DASHBOARD_BANNER_URL;
+      if (msgId) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
+      return await tg("sendPhoto", { chat_id: chatId, photo, caption: cleanDisplay(caption),
+        parse_mode: "HTML", reply_markup: kb(rows) });
+    } catch {
     // Foto ditolak: rich message dengan banner galaxy + data yang sama.
     const rich = richBannerImg() + richDoc(richTitle("Kartu ID Telegram"),
       `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
@@ -2524,7 +2931,8 @@ async function showId(chatId, msgId, u) {
         ["Label scam", info.scam]]),
       richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
       richFooter(nowWIB(Date.now())));
-    return sendRich(chatId, rich, caption, rows);
+      return sendRich(chatId, rich, caption, rows);
+    }
   }
 }
 
@@ -4135,7 +4543,9 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, showId, estimateAccountYear, idCardInfo, fetchProfilePhotoFileId,
+  featureMenuRows, showFeatures, showId, estimateAccountYear, idCardInfo, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,
+  ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
   maintenanceStatusLabel, parseMaintenanceScheduleInput, checkMaintenanceTransition,
   bonusBucketsToday, transferableBalance, findTransferRecipient, parseTransferInput,
