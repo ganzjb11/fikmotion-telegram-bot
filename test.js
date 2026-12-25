@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.25.0-mtproto-premium");
+    assert.strictEqual(bot.BOT_VERSION, "1.25.1-restart-bot");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1283,6 +1283,47 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot._setUpdateDirForTest(null); bot._setRestartForTest(null); bot._setTgForTest(null);
   }
 
+  // --- Restart Bot manual admin: button danger, konfirmasi, batal,
+  // non-admin ditolak diam-diam, konfirmasi memanggil restart hook ---
+  {
+    const rowsJson = JSON.stringify(bot.adminMenuRows());
+    assert.ok(rowsJson.includes("Restart Bot") && rowsJson.includes("adm:restart"),
+      "menu admin ada button Restart Bot");
+    const restartBtn = bot.adminMenuRows().flat().find((b) => b.callback_data === "adm:restart");
+    assert.strictEqual(restartBtn.style, "danger", "button Restart Bot style danger");
+    const calls = [];
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 910 }; });
+    let restarts = 0;
+    bot._setRestartForTest(() => { restarts++; });
+    const click = (data, id, name) => bot.handleCallback({ id: "cbr-" + data + "-" + id,
+      from: { id, first_name: name }, message: { chat: { id }, message_id: 910 }, data });
+    // Non-admin: tidak melihat menu admin dan callback restart ditolak diam.
+    await click("adm:restart", 222, "User");
+    await click("adm:restart:yes", 222, "User");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(restarts, 0, "non-admin tidak bisa restart");
+    assert.ok(!JSON.stringify(calls).includes("Ya, Restart"), "non-admin tidak melihat konfirmasi restart");
+    // Admin buka konfirmasi: belum restart sebelum Ya.
+    calls.length = 0;
+    await click("adm:restart", 111, "Admin");
+    let html = JSON.stringify(calls);
+    assert.ok(html.includes("Ya, Restart") && html.includes("adm:restart:yes"), "konfirmasi Ya, Restart tampil");
+    assert.ok(html.includes("Batal") && html.includes("adm:restart:no"), "konfirmasi Batal tampil");
+    assert.strictEqual(restarts, 0, "buka konfirmasi belum restart");
+    // Batal: balik menu admin, tidak restart.
+    calls.length = 0;
+    await click("adm:restart:no", 111, "Admin");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(restarts, 0, "batal tidak restart");
+    assert.ok(JSON.stringify(calls).includes("Menu Admin FIKMOTION"), "batal balik ke menu admin");
+    // Ya: pesan Bot Restart lalu restart hook dipanggil sekali.
+    calls.length = 0;
+    await click("adm:restart:yes", 111, "Admin");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(JSON.stringify(calls).includes("Bot Restart"), "pesan Bot Restart tampil");
+    assert.strictEqual(restarts, 1, "konfirmasi restart memanggil restart hook");
+    bot._setRestartForTest(null); bot._setTgForTest(null);
+  }
 
   // --- Kode redeem, klaim harian, leaderboard ---
   {

@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.25.0-mtproto-premium";
+const BOT_VERSION = "1.25.1-restart-bot";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -3877,7 +3877,7 @@ function adminMenuRows() {
     [btn("Broadcast", "adm:broadcast"), btn("Satpam Join", "adm:fj")],
     [btn("Kode Redeem", "adm:redeem", "success"), btn("Pengaturan API & Token", "adm:api", "success")],
     [btn("Backup", "adm:backup", "success"), btn("Cek Update GitHub", "adm:update", "success")],
-    [btn("Export Data", "adm:export")],
+    [btn("Export Data", "adm:export"), btn("Restart Bot", "adm:restart", "danger")],
     [btn("Menu User", "menu", "danger")],
   ];
 }
@@ -4898,6 +4898,30 @@ async function handleCallbackInner(cb, answer) {
 
   // ---------- admin callbacks (sudah dipastikan admin di atas) ----------
   if (data === "adm") { await answer(); return showAdmin(chatId, msgId, u); }
+  if (data === "adm:restart") {
+    await answer();
+    const rows = [[btn("Ya, Restart", "adm:restart:yes", "danger")], [btn("Batal", "adm:restart:no")]];
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Restart Bot"), richQuote("Bot akan berhenti bersih lalu jalan lagi satu instance. Proses yang sedang berjalan ditunggu selesai dulu."),
+        richKv([["Versi bot", BOT_VERSION], ["Mode restart", restartModeLabel(restartModeFor())],
+          ["Status", "Menunggu konfirmasi"]]), richFooter(nowWIB(Date.now()))),
+      `<b>Restart Bot</b>\nBot akan berhenti bersih lalu jalan lagi satu instance. Yakin restart sekarang?`, rows);
+  }
+  if (data === "adm:restart:no") { await answer("Restart dibatalkan."); return showAdmin(chatId, msgId, u); }
+  if (data === "adm:restart:yes") {
+    await answer("Restart bot...");
+    logAct(u, "admin:restart", BOT_VERSION);
+    const out = await editRich(chatId, msgId,
+      richDoc(richTitle("Bot Restart"), richQuote("Bot restart sekarang. Tunggu beberapa detik, lalu tekan /start."),
+        richKv([["Versi bot", BOT_VERSION], ["Mode restart", restartModeLabel(restartModeFor())],
+          ["Status", "Restart"]]), richFooter(nowWIB(Date.now()))),
+      `<b>Bot restart...</b>\nTunggu beberapa detik, lalu tekan /start.`, [backRow("adm")]);
+    setTimeout(() => {
+      Promise.resolve((restartImplForTest || (() => restartSelf({ reason: "Restart manual admin" })))())
+        .catch((e) => console.error("[restart] restart manual gagal:", e.message));
+    }, restartImplForTest ? 0 : 1200);
+    return out;
+  }
   if (data === "adm:update") {
     // Cek saja, TIDAK langsung update. Update baru dipasang setelah admin
     // klik button Update Sekarang.
