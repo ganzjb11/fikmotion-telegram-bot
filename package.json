@@ -1,10 +1,11 @@
 {
   "name": "fikmotion-telegram-bot",
-  "version": "1.25.3",
+  "version": "1.25.4",
   "description": "Bot Telegram FIKMOTION: generate dan aktivasi Alight Motion Premium, menu user dan admin terpisah",
   "main": "index.js",
   "scripts": {
-    "start": "node start.js",
+    "start": "node index.js",
+    "supervisor": "node start.js",
     "test": "node test.js"
   },
   "engines": {

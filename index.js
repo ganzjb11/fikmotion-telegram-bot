@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.25.3-premium-package-auto-install";
+const BOT_VERSION = "1.25.4-panel-start-index";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -47,7 +47,7 @@ const cfg = {
   fikKey: cleanSecret(fileCfg.FIKMOTION_API_KEY),
   fikBaseUrl: String(fileCfg.FIKMOTION_BASE_URL || fileCfg.WEB_URL || fileCfg.webUrl || "https://fikmotion.my.id").replace(/\/$/, ""),
   autoUpdate: fileCfg.AUTO_UPDATE !== false && String(fileCfg.AUTO_UPDATE).toLowerCase() !== "false",
-  // Opsional: "" = otomatis (panel exit, npm start supervisor exit 75,
+  // Opsional: "" = otomatis (panel exit, npm run supervisor exit 75,
   // index.js langsung fallback terminal), "exit" = panel auto-restart,
   // "supervisor" = exit kode restart, "terminal"/"spawn" = fallback.
   restartMode: String(fileCfg.RESTART_MODE || "").trim().toLowerCase(),
@@ -550,7 +550,7 @@ const checkForUpdate = (opts = {}) => checkForUpdateUsing(fetch, { dir: updateDi
 // user mengira bot mati / menjalankan npm start lagi.
 //
 // Mode sekarang:
-// 1. npm start di terminal menjalankan supervisor start.js. Supervisor
+// 1. npm run supervisor di terminal menjalankan supervisor start.js. Supervisor
 //    spawn index.js stdio inherit di terminal yang sama dan menunggu.
 //    Setelah update index.js berhenti polling bersih, simpan data,
 //    lepas lock, lalu exit kode khusus 75. Supervisor langsung spawn
@@ -825,11 +825,11 @@ async function restartSelfOnce(opts = {}) {
   const dir = opts.dir || __dirname;
   if (platform !== "win32") {
     releaseLock();
-    logStage("peringatan", "Update terpasang, jalankan npm start manual", [
+    logStage("peringatan", "Update terpasang, jalankan npm run supervisor manual", [
       ["Tahap", "Tanpa supervisor"],
-      ["Tindakan", "Jalankan npm start supaya restart berikutnya otomatis di terminal sama"],
+      ["Tindakan", "Jalankan npm run supervisor supaya restart berikutnya otomatis di terminal sama"],
     ]);
-    console.error("[auto-update] Update sudah terpasang. Jalankan npm start manual sekali; sesudah itu restart update otomatis di terminal yang sama.");
+    console.error("[auto-update] Update sudah terpasang. Jalankan npm run supervisor manual sekali; sesudah itu restart update otomatis di terminal yang sama.");
     exitImpl(1);
     return { ok: false, mode, exitCode: 1, manual: true };
   }
@@ -858,10 +858,10 @@ async function restartSelfOnce(opts = {}) {
     logStage("gagal", "Restart otomatis gagal, jalankan manual", [
       ["Tahap", "Buka jendela terminal baru gagal"],
       ["Penyebab", cleanConsoleText(e?.message || e)],
-      ["Tindakan", "Jalankan npm start manual sekali"],
+      ["Tindakan", "Jalankan npm run supervisor manual sekali"],
     ]);
     console.error("[auto-update] Buka terminal baru gagal: " + String(e?.message || e) +
-      ". Update sudah terpasang, jalankan npm start manual sekali.");
+      ". Update sudah terpasang, jalankan npm run supervisor manual sekali.");
     exitImpl(1);
     return { ok: false, mode, exitCode: 1, error: e };
   }
@@ -869,7 +869,7 @@ async function restartSelfOnce(opts = {}) {
   releaseLock();
   logStage("sukses", "Jendela terminal baru dibuka, proses lama exit", [
     ["PID lama", String(process.pid)],
-    ["Status", "Log bot lanjut di jendela FIKMOTION Bot; berikutnya pakai npm start"],
+    ["Status", "Log bot lanjut di jendela FIKMOTION Bot; berikutnya pakai npm run supervisor"],
   ]);
   exitImpl(0);
   return { ok: true, mode, exitCode: 0, child };
@@ -5788,10 +5788,10 @@ async function main() {
   if (parentWait.waited && parentWait.timeout) {
     logRestartConsole("gagal", "Proses lama belum exit, bot baru tidak polling", [
       ["PID lama", String(parentWait.parentPid)], ["PID baru", String(process.pid)],
-      ["Tindakan", "Matikan proses lama, lalu jalankan npm start manual sekali"],
+      ["Tindakan", "Matikan proses lama, lalu jalankan npm run supervisor manual sekali"],
     ]);
     console.error("[auto-update] Proses lama PID " + parentWait.parentPid +
-      " belum exit. Bot baru berhenti supaya tidak Conflict; matikan proses lama lalu jalankan npm start manual sekali.");
+      " belum exit. Bot baru berhenti supaya tidak Conflict; matikan proses lama lalu jalankan npm run supervisor manual sekali.");
     process.exit(1);
     return;
   }

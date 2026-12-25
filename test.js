@@ -532,7 +532,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.25.3-premium-package-auto-install");
+    assert.strictEqual(bot.BOT_VERSION, "1.25.4-panel-start-index");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -672,7 +672,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       });
       assert.strictEqual(code, 1);
       assert.strictEqual(spawns, 1, "crash tidak boleh restart loop");
-      assert.ok(errors.some((x) => x.includes("npm start")));
+      assert.ok(errors.some((x) => x.includes("npm run supervisor")));
     }
 
     // index.js langsung Windows tanpa supervisor: fallback jendela
@@ -729,7 +729,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.strictEqual(res.ok, false);
       assert.deepStrictEqual(order, ["stop-polling", "spawn", "release-lock", "exit:1"]);
       assert.ok(stages.some((x) => x.status === "gagal" &&
-        JSON.stringify(x.rows).includes("npm start manual")));
+        JSON.stringify(x.rows).includes("npm run supervisor manual")));
 
       const order2 = [];
       const res2 = await bot.restartSelf({
@@ -2702,7 +2702,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     "supervisor wajib stdio inherit + exit 75");
   const pkg = JSON.parse(fs.readFileSync(__dirname + "/package.json", "utf8"));
   assert.strictEqual(pkg.main, "index.js", "panel MAIN_FILE tetap index.js");
-  assert.strictEqual(pkg.scripts.start, "node start.js", "npm start wajib supervisor");
+  assert.strictEqual(pkg.scripts.start, "node index.js", "npm start panel wajib index.js (panel tidak punya start.js)");
+  assert.strictEqual(pkg.scripts.supervisor, "node start.js", "supervisor laptop wajib start.js");
   // Tidak ada token bot asli (pola token Telegram) di source/config/README/test
   for (const f of ["index.js", "start.js", "config.js", "README.md", "test.js", "package.json"]) {
     const body = fs.readFileSync(__dirname + "/" + f, "utf8");
