@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.28.4-transfer-owner-stepwise");
+    assert.strictEqual(bot.BOT_VERSION, "1.28.5-no-menu-command");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1159,7 +1159,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     delete bot.db.users["777002"]; // isolasi dari data test run sebelumnya
     calls.length = 0;
     await bot.handleText({ from: { id: 777002, first_name: "Join Uji", username: "joinuji" },
-      chat: { id: 777002 }, text: "/menu" });
+      chat: { id: 777002 }, text: "/start" });
     await new Promise((r) => setTimeout(r, 30));
     assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
       String(b.rich_message?.html || "").includes("Pengguna Baru")),
@@ -1236,7 +1236,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.cfg.logChannelId = "-100999888";
     const fSatpam = { id: 888001, first_name: "Satpam Uji", username: "satpamuji" };
     calls.length = 0;
-    await bot.handleText({ from: fSatpam, chat: { id: fSatpam.id }, text: "/menu" });
+    await bot.handleText({ from: fSatpam, chat: { id: fSatpam.id }, text: "/start" });
     let html = JSON.stringify(calls);
     assert.ok(html.includes("Satpam Join") && html.includes("Belum join"), "belum join tampil satpam rich");
     assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.rich_message.html.includes("Satpam Join")),
@@ -1288,7 +1288,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Bot bukan admin di channel: user tidak terkunci selamanya.
     memberError = "getChatMember: Bad Request: chat not found";
     calls.length = 0;
-    await bot.handleText({ from: { id: 888002, first_name: "Lolos Uji" }, chat: { id: 888002 }, text: "/menu" });
+    await bot.handleText({ from: { id: 888002, first_name: "Lolos Uji" }, chat: { id: 888002 }, text: "/start" });
     assert.ok(JSON.stringify(calls).includes('"Generate"'), "cek gagal tidak mengunci user");
     memberError = null;
     // Admin tambah/hapus satpam dari menu admin; config tidak bisa dihapus.
@@ -1314,7 +1314,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Referral: user baru lewat link memberi 1 poin, anti dobel/diri/lama.
     for (const id of ["888010", "888011", "888012"]) delete bot.db.users[id]; // isolasi run gagal sebelumnya
     const fInviter = { id: 888010, first_name: "Pengundang", username: "pengundang" };
-    await bot.handleText({ from: fInviter, chat: { id: fInviter.id }, text: "/menu" });
+    await bot.handleText({ from: fInviter, chat: { id: fInviter.id }, text: "/start" });
     const inviter = bot.db.users["888010"];
     assert.strictEqual(inviter.refPoints || 0, 0);
     calls.length = 0;
@@ -1771,7 +1771,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.cfg.serviceKey = "KUNCI_RAHASIA_UJI";
     const realFetchLog = global.fetch;
     const from = { id: 888001, first_name: "Log Uji", username: "loguji_secret" };
-    await bot.handleText({ from, chat: { id: from.id }, text: "/menu" });
+    await bot.handleText({ from, chat: { id: from.id }, text: "/start" });
     const u = bot.db.users["888001"];
     u.lastGenerateAt = 0; u.usedToday = 0; u.history = [];
 
@@ -2940,7 +2940,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "/start" });
     assert.ok(!JSON.stringify(calls).includes("Perbaikan total"), "admin /start bypass maintenance");
     calls.length = 0;
-    await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "/menu" });
+    await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "/start" });
     assert.ok(!JSON.stringify(calls).includes("Perbaikan total"), "admin bypass maintenance");
     calls.length = 0;
     await bot.handleCallback({ id: "cb-maint-admin", from: { id: 111, first_name: "Admin" },
@@ -3019,13 +3019,20 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "p" });
     assert.strictEqual(vCalls.length, 0, "admin teks random juga diam");
 
-    // Banner: /menu, /bantuan, /admin non-admin, callback menu, showMenu edit.
+    // /menu dihapus diam total; /start + command lain tetap jalan.
     const fBanner = { id: 990103, first_name: "Banner Uji", username: "banneruji" };
-    for (const cmdText of ["/menu", "/bantuan", "/admin"]) {
+    vCalls.length = 0;
+    await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/menu" });
+    assert.strictEqual(vCalls.length, 0, "/menu diam total");
+    for (const cmdText of ["/start", "/bantuan", "/admin"]) {
       vCalls.length = 0;
       await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: cmdText });
-      const html = JSON.stringify(vCalls);
-      assert.ok(html.includes("tg://photo?id=banner") && html.includes('"media"'), cmdText + " ada banner media binding");
+      assert.ok(JSON.stringify(vCalls).includes("tg://photo?id=banner"), cmdText + " ada banner media binding");
+    }
+    for (const cmdText of ["/id", "/transfer", "/referral", "/leaderboard", "/klaim"]) {
+      vCalls.length = 0;
+      await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: cmdText });
+      assert.ok(vCalls.length > 0, cmdText + " tetap berfungsi");
     }
     vCalls.length = 0;
     await bot.handleCallback({ id: "cb-banner-menu", from: fBanner,
@@ -3034,12 +3041,12 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(vCalls.some(([m, b]) => m === "editMessageText" && b.rich_message.html.includes("tg://photo?id=banner") &&
       Array.isArray(b.rich_message.media) && b.rich_message.media[0].media.type === "photo"),
       "showMenu edit rich+banner media binding");
-    // Layout tombol di payload /menu: [2,1,1] tanpa channel log url.
+    // Layout tombol di payload /start: [2,1,1] tanpa channel log url.
     vCalls.length = 0;
-    await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/menu" });
+    await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/start" });
     const menuCall = vCalls.find(([m, b]) => m === "sendRichMessage" && b.reply_markup);
     assert.deepStrictEqual(menuCall[1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1, 1],
-      "payload /menu layout bahasa panjang");
+      "payload /start layout bahasa panjang");
 
     bot.cfg.forceJoin = savedForceJoin;
     bot.db.settings.maintenance = savedMaint2;

@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.28.4-transfer-owner-stepwise";
+const BOT_VERSION = "1.28.5-no-menu-command";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -5722,7 +5722,7 @@ const forceJoinList = () => {
   return out;
 };
 // Hasil lolos TIDAK di-cache: user yang out channel/grup harus langsung
-// tertahan lagi pada /start, /menu, atau klik button berikutnya. Setiap
+// tertahan lagi pada /start atau klik button berikutnya. Setiap
 // gerbang cek getChatMember real-time. Anti-spam cek cukup dengan
 // menggabungkan cek yang sedang berjalan untuk user yang sama
 // (in-flight dedupe), hasil akhirnya tidak disimpan.
@@ -7625,7 +7625,7 @@ function dashboardFrame(stage, u) {
 }
 async function showMenu(chatId, msgId, u) {
   // Menu utama SELALU ada banner, jalur mana pun yang membuka: /start,
-  // /menu, command lain yang mendarat di menu utama, callback Menu
+  // callback Menu
   // Utama/Kembali, ganti bahasa, satpam lolos, maintenance selesai.
   if (!msgId) return sendDashboard(chatId, u);
   const view = dashboardRich(u, true);
@@ -7649,7 +7649,7 @@ async function showMenu(chatId, msgId, u) {
   }
 }
 
-// Dashboard final /start dan /menu: RICH MESSAGE besar (efek membuka
+// Dashboard final /start: RICH MESSAGE besar (efek membuka
 // ruang setelah bubble Menu Ready hilang), bukan foto caption — pesan
 // foto tidak bisa diedit teksnya sehingga tombol dashboard dulu tidak
 // respon dan rich message hilang. Banner gambar disematkan di rich
@@ -7745,7 +7745,7 @@ async function sendDashboard(chatId, u, opts = {}) {
   }
 }
 
-// Rich + banner untuk layar command yang mendarat di menu utama /
+// Rich + banner untuk layar yang mendarat di menu utama /
 // panduan: banner selalu ada, gambar ditolak -> rich sama tanpa gambar.
 async function sendRichWithBanner(chatId, richHtml, fallbackText, rows) {
   try {
@@ -7768,7 +7768,7 @@ async function sendRichWithBanner(chatId, richHtml, fallbackText, rows) {
 // 1) draft "Menu Almost Ready...", 2) draft_id sama diganti "Menu Ready"
 // (perubahannya dianimasikan), 3) sendRichMessage dashboard menggantikan
 // draft. Draft hanya ada di chat private; bila gagal, dashboard langsung
-// dikirim. /menu tetap tanpa animasi.
+// dikirim.
 const START_LOADING_TEXT = "Menu Almost Ready...";
 const START_MENU_READY_TEXT = "✦ Menu Ready \u2713";
 const START_LOADING_DELAY_MS = 1800;
@@ -8084,7 +8084,7 @@ async function handleText(msg) {
     return showMaintenance(msg.chat.id, null, msg.from);
   }
   // Teks random tanpa pending input (mis. cuma "p") diabaikan total:
-  // tidak membalas menu, tidak membuat akun, hemat CPU. Hanya command,
+  // tidak membalas menu, tidak membuat akun, hemat CPU. Hanya command dikenal (tanpa /menu),
   // callback, pending input, dan picker share yang direspon.
   const textEarly = (msg.text || "").trim();
   if (!textEarly.startsWith("/") && !pending.get(msg.from.id)) return;
@@ -8092,7 +8092,7 @@ async function handleText(msg) {
   // dibuat, admin tidak dinotifikasi, menu tidak dirender.
   if (textEarly.startsWith("/")) {
     const cmdEarly = textEarly.split(/\s+/)[0].split("@")[0].toLowerCase();
-    if (!["/start", "/menu", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmdEarly)) return;
+    if (!["/start", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmdEarly)) return; // /menu dihapus: diam total
   }
   const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
@@ -8116,7 +8116,7 @@ async function handleText(msg) {
   if (text.startsWith("/")) {
     const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
     pending.delete(u.id);
-    if (cmd === "/start" || cmd === "/menu") {
+    if (cmd === "/start") {
       if (!db.settings.registrationOpen && !isAdmin(u.id) && u.totalUsed === 0 && u.history.length === 0)
         return send(chatId, `Pendaftaran pengguna baru sedang ditutup admin.`);
       let payload = text.split(/\s+/)[1] || "";
@@ -8137,15 +8137,13 @@ async function handleText(msg) {
         return;
       }
       if (redeemMatch) return redeemCodeForUser(chatId, null, u, redeemMatch[1]);
-      if (cmd === "/start") return showStartAnimation(chatId, u);
-      return sendDashboard(chatId, u);
+      return showStartAnimation(chatId, u);
     }
     if (cmd === "/admin") {
       if (isAdmin(u.id)) return showAdmin(chatId, null, u);
       if (!(await gateForceJoin(chatId, null, u))) return;
-      return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
+      return showMenu(chatId, null, u);
     }
-    // Command tidak dikenal diabaikan total, tidak memunculkan menu.
     if (!["/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmd)) return;
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") {
