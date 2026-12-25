@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.28.3-banner-media-binding");
+    assert.strictEqual(bot.BOT_VERSION, "1.28.4-transfer-owner-stepwise");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2146,12 +2146,27 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const rich = mk(880103, { bonus: 100000 });
     const richTarget = mk(880104);
     assert.strictEqual(bot.executeTransfer(rich, richTarget, 100000).ok, true, "transfer besar tanpa cap");
-    // Role tanpa batas tidak bisa mencetak saldo dari kuota unlimited.
-    const unlimited = mk(880105, { role: "admin", redeemBonus: 4, redeemBonusDate: "" });
-    assert.strictEqual(bot.transferableBalance(unlimited), 4, "unlimited hanya bonus dimiliki");
-    assert.strictEqual(bot.executeTransfer(unlimited, recipient, 5).ok, false, "unlimited tidak bisa mint");
-    assert.strictEqual(bot.executeTransfer(unlimited, recipient, 4).ok, true);
-    assert.strictEqual(bot.transferableBalance(unlimited), 0);
+    // Owner/Admin unlimited mint: saldo 0 tetap bisa transfer berapa pun,
+    // saldo/bonus pengirim tidak berkurang (bug screenshot owner 100 ditolak).
+    const unlimited = mk(880105, { role: "owner", redeemBonus: 0, redeemBonusDate: "" });
+    assert.strictEqual(bot.isUnlimitedTransfer(unlimited), true);
+    assert.strictEqual(bot.transferableBalance(unlimited), Infinity, "owner saldo unlimited");
+    assert.strictEqual(bot.transferBalanceLabel(unlimited), "Tanpa batas (Unlimited)");
+    const beforeMint = bot.quotaOf(recipient).remaining;
+    const mintTf = bot.executeTransfer(unlimited, recipient, 100);
+    assert.strictEqual(mintTf.ok, true, "owner transfer 100 saldo 0 sukses");
+    assert.strictEqual(mintTf.mint, true);
+    assert.strictEqual(bot.quotaOf(recipient).remaining, beforeMint + 100, "penerima +100");
+    assert.strictEqual(unlimited.usedToday, 0, "owner tidak terpotong");
+    assert.strictEqual(unlimited.redeemBonus, 0, "bonus owner tidak terpotong");
+    const adminMint = mk(880108, { role: "admin" });
+    assert.strictEqual(bot.executeTransfer(adminMint, recipient, 100).ok, true, "admin mint 100");
+    // Partner/Reseller/User tetap dari sisa limit hari ini.
+    const partner = mk(880109, { role: "partner", usedToday: 1490 });
+    assert.strictEqual(bot.transferableBalance(partner), 10);
+    assert.strictEqual(bot.executeTransfer(partner, recipient, 11).ok, false, "partner saldo kurang ditolak");
+    assert.strictEqual(bot.executeTransfer(partner, recipient, 10).ok, true);
+    assert.strictEqual(bot.transferableBalance(partner), 0);
     // Alur menu: input -> konfirmasi -> kirim -> penerima dinotifikasi.
     const flowSender = mk(880106);
     const flowRecipient = mk(880107, { username: "flowtarget" });
@@ -2159,10 +2174,34 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.handleCallback({ id: "cb-tf-open", from: { id: 880106, first_name: "Uji 880106" },
       message: { chat: { id: 880106 }, message_id: 900 }, data: "transfer" });
     assert.ok(JSON.stringify(calls).includes("bebas tanpa batas"), "layar transfer jelaskan bebas");
-    await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "@flowtarget 6" });
+    assert.ok(JSON.stringify(calls).includes("Langkah 1"), "prompt penerima saja dulu");
+    // Penerima invalid: error, tidak lanjut ke jumlah.
+    await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "@tidakadauser" });
+    assert.ok(JSON.stringify(calls).includes("Penerima tidak ditemukan"), "penerima invalid ditolak");
+    // Buka lagi, kirim username saja -> prompt jumlah.
+    await bot.handleCallback({ id: "cb-tf-open2", from: { id: 880106, first_name: "Uji 880106" },
+      message: { chat: { id: 880106 }, message_id: 900 }, data: "transfer" });
+    calls.length = 0;
+    await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "@flowtarget" });
+    assert.ok(JSON.stringify(calls).includes("Langkah 2"), "setelah penerima valid prompt jumlah");
+    assert.ok(JSON.stringify(calls).includes("flowtarget"), "preview penerima di prompt jumlah");
+    // Jumlah invalid: tetap di langkah jumlah.
+    await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "abc" });
+    assert.ok(JSON.stringify(calls).includes("Jumlah tidak valid"), "jumlah invalid ditolak");
+    await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "6" });
     const confirmBtn = calls.flatMap(([, b]) => b.reply_markup?.inline_keyboard?.flat() || [])
       .find((b) => String(b.callback_data || "").startsWith("tf:ok:"));
-    assert.ok(confirmBtn, "konfirmasi transfer ada tombol kirim");
+    assert.ok(confirmBtn, "preview ada tombol Submit");
+    assert.strictEqual(confirmBtn.text, "Submit", "tombol Submit");
+    assert.ok(JSON.stringify(calls).includes("Konfirmasi Transfer Limit"), "preview penerima+jumlah+saldo");
+    // Shortcut satu baris lama tetap jalan.
+    const shortcutSender = mk(880110);
+    await bot.handleCallback({ id: "cb-tf-short", from: { id: 880110, first_name: "Uji 880110" },
+      message: { chat: { id: 880110 }, message_id: 900 }, data: "transfer" });
+    calls.length = 0;
+    await bot.handleText({ from: { id: 880110, first_name: "Uji 880110" }, chat: { id: 880110 }, text: "880107 3" });
+    assert.ok(calls.flatMap(([, b]) => b.reply_markup?.inline_keyboard?.flat() || [])
+      .some((b) => b.text === "Submit"), "shortcut id jumlah ke preview Submit");
     calls.length = 0;
     await bot.handleCallback({ id: "cb-tf-ok", from: { id: 880106, first_name: "Uji 880106" },
       message: { chat: { id: 880106 }, message_id: 900 }, data: confirmBtn.callback_data });

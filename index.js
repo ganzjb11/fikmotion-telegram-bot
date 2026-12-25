@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.28.3-banner-media-binding";
+const BOT_VERSION = "1.28.4-transfer-owner-stepwise";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1912,6 +1912,51 @@ const I18N_PHRASES = {
   "zh": "用户：",
   "ar": "المستخدم:"
  },
+ "Owner/Admin tanpa batas: kamu bisa transfer berapa pun, saldo tidak berkurang. Limit yang diterima penerima berlaku hari ini dan reset 00.00 WIB.": {
+  "en": "Owner/Admin unlimited: you can transfer any amount and your balance is not deducted. Limit received by the recipient is valid today and resets at 00:00 WIB.",
+  "zh": "所有者/管理员无限制：你可以转移任意数量，余额不会扣除。接收者收到的额度今日有效，并在 00:00 WIB 重置。",
+  "ar": "المالك/المشرف غير محدود: يمكنك تحويل أي مبلغ دون خصم من رصيدك. الحد الذي يتلقاه المستلم صالح اليوم ويُعاد تعيينه في 00:00 WIB."
+ },
+ "Tanpa batas (Unlimited)": {
+  "en": "Unlimited",
+  "zh": "无限制",
+  "ar": "غير محدود"
+ },
+ "Langkah 1: kirim username atau ID Telegram penerima saja.": {
+  "en": "Step 1: send only the recipient's username or Telegram ID.",
+  "zh": "第 1 步：只发送接收者的用户名或 Telegram ID。",
+  "ar": "الخطوة 1: أرسل اسم مستخدم المستلم أو معرف تيليغرام فقط."
+ },
+ "Langkah 2: kirim jumlah limit saja.": {
+  "en": "Step 2: send only the limit amount.",
+  "zh": "第 2 步：只发送额度数量。",
+  "ar": "الخطوة 2: أرسل مبلغ الحد فقط."
+ },
+ "Penerima ditemukan. Sekarang kirim jumlah limit yang mau ditransfer.": {
+  "en": "Recipient found. Now send the limit amount to transfer.",
+  "zh": "已找到接收者。现在发送要转移的额度数量。",
+  "ar": "تم العثور على المستلم. الآن أرسل مبلغ الحد المراد تحويله."
+ },
+ "Contoh jumlah: 100": {
+  "en": "Example amount: 100",
+  "zh": "数量示例：100",
+  "ar": "مثال على المبلغ: 100"
+ },
+ "Jumlah tidak valid. Kirim angka bulat positif saja, contoh 100.": {
+  "en": "Invalid amount. Send a positive whole number only, e.g. 100.",
+  "zh": "数量无效。只发送正整数，例如 100。",
+  "ar": "مبلغ غير صالح. أرسل رقمًا صحيحًا موجبًا فقط، مثال 100."
+ },
+ "Submit": {
+  "en": "Submit",
+  "zh": "提交",
+  "ar": "إرسال"
+ },
+ "Periksa penerima dan jumlahnya, lalu tekan Submit. Transfer yang sudah terkirim tidak bisa dibatalkan.": {
+  "en": "Check the recipient and amount, then press Submit. A sent transfer cannot be cancelled.",
+  "zh": "检查接收者和数量，然后按提交。已发送的转移无法取消。",
+  "ar": "تحقق من المستلم والمبلغ، ثم اضغط إرسال. لا يمكن إلغاء تحويل تم إرساله."
+ },
  "Role kamu tanpa batas, jadi yang bisa ditransfer hanya bonus limit hari ini yang benar-benar kamu miliki. Kuota tanpa batas tidak bisa dicetak jadi saldo transfer.": {
   "en": "Your role is unlimited, so only today's bonus limit that you actually have can be transferred. Unlimited quota cannot be turned into transfer balance.",
   "zh": "你的角色为无限制，因此只能转移你实际拥有的今日奖励额度。无限制配额不能变成可转移余额。",
@@ -2167,7 +2212,7 @@ const I18N_PHRASES = {
   "zh": "功能菜单中有转移额度，可自由向其他用户发送额度，不限金额、次数、费用和冷却时间。",
   "ar": "في قائمة الميزات يوجد تحويل الحد لإرسال الحد إلى مستخدمين آخرين بحرية دون حد للمبلغ أو التكرار أو الرسوم أو فترة الانتظار."
  },
- "Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5.": {
+ "Kirim username atau ID Telegram penerima, lalu kirim jumlahnya, periksa preview, lalu tekan Submit.": {
   "en": "Send the recipient's Telegram ID or username and the amount, e.g. 123456789 5.",
   "zh": "发送接收者的 Telegram ID 或用户名及金额，例如 123456789 5。",
   "ar": "أرسل معرف تيليغرام للمستلم أو اسم المستخدم والمبلغ، مثال 123456789 5."
@@ -4506,26 +4551,24 @@ function checkMaintenanceTransition(now = Date.now()) {
   return active;
 }
 
-// ---------- transfer limit antar user (v1.22) ----------
-// Bebas tanpa batas jumlah/frekuensi/biaya/jeda. Yang ditransfer adalah
-// saldo limit hari ini milik pengirim: role terbatas memakai sisa limit
-// hari ini (pengirim usedToday naik, penerima bonus hari ini naik, jadi
-// tidak ada limit tercipta dari nol); role tanpa batas hanya bisa
-// mentransfer bonus hari ini yang benar-benar dimiliki (redeem/daily/
-// referral), kuota tanpa batasnya tidak bisa dicetak jadi saldo.
+// ---------- transfer limit antar user (v1.22, owner mint v1.28.4) ----------
+// Owner/Admin unlimited: transfer berapa pun (mint, saldo tidak
+// berkurang). Partner/Reseller/User: dari sisa limit hari ini
+// (pengirim usedToday naik, penerima bonus hari ini naik).
 function bonusBucketsToday(u) {
   const t = todayWIB();
   return [
     ["redeemBonus", "redeemBonusDate"], ["dailyBonus", "dailyBonusDate"], ["refBonus", "refBonusDate"],
   ].map(([amt, date]) => ({ amt, date, value: (!u[date] || u[date] === t) ? (u[amt] || 0) : 0 }));
 }
+const isUnlimitedTransfer = (u) => !!u && (u.role === "owner" || u.role === "admin" || isAdmin(u.id));
 function transferableBalance(u) {
-  const q = quotaOf(u);
-  if (!q.unlimited) return q.remaining;
-  return bonusBucketsToday(u).reduce((sum, b) => sum + b.value, 0);
+  if (isUnlimitedTransfer(u)) return Infinity;
+  return quotaOf(u).remaining;
 }
+const transferBalanceLabel = (u) => isUnlimitedTransfer(u) ? "Tanpa batas (Unlimited)" : String(transferableBalance(u));
 function findTransferRecipient(key) {
-  const raw = String(key || "").trim().replace(/^@/, "");
+  const raw = String(key || "").trim().replace(/^@/, "").replace(/^https?:\/\/t\.me\//i, "");
   if (!raw) return null;
   if (db.users[raw]) return db.users[raw];
   const lower = raw.toLowerCase();
@@ -4538,6 +4581,12 @@ function parseTransferInput(text) {
   if (!Number.isSafeInteger(amount) || amount <= 0) return null;
   return { key: m[1], amount };
 }
+const parseTransferAmount = (text) => {
+  const raw = String(text || "").trim().replace(/[.,\s]/g, "");
+  if (!/^\d{1,15}$/.test(raw)) return null;
+  const amount = Number(raw);
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+};
 // Sinkron penuh (cek + debit + kredit tanpa await di tengah) supaya
 // klik dobel/race tidak bisa menggandakan saldo.
 function executeTransfer(sender, recipient, amount) {
@@ -4546,20 +4595,10 @@ function executeTransfer(sender, recipient, amount) {
   if (!Number.isSafeInteger(amt) || amt <= 0) return { ok: false, error: "Jumlah harus angka bulat positif." };
   if (Number(sender.id) === Number(recipient.id)) return { ok: false, error: "Tidak bisa transfer ke diri sendiri." };
   if (recipient.banned) return { ok: false, error: "Penerima sedang diblokir admin." };
+  const mint = isUnlimitedTransfer(sender);
   const balance = transferableBalance(sender);
-  if (amt > balance) return { ok: false, error: `Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amt}.` };
-  const q = quotaOf(sender);
-  if (!q.unlimited) sender.usedToday = (sender.usedToday || 0) + amt;
-  else {
-    let left = amt;
-    for (const b of bonusBucketsToday(sender)) {
-      if (!left) break;
-      const take = Math.min(left, b.value);
-      sender[b.amt] = b.value - take;
-      if (sender[b.amt] > 0) sender[b.date] = todayWIB();
-      left -= take;
-    }
-  }
+  if (!mint && amt > balance) return { ok: false, error: `Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amt}.` };
+  if (!mint) sender.usedToday = (sender.usedToday || 0) + amt;
   if (recipient.redeemBonusDate !== todayWIB()) { recipient.redeemBonus = 0; recipient.redeemBonusDate = todayWIB(); }
   recipient.redeemBonus = (recipient.redeemBonus || 0) + amt;
   const record = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
@@ -4569,7 +4608,8 @@ function executeTransfer(sender, recipient, amount) {
   save();
   logAct(sender, "transfer-out", `${amt} limit ke ${recipient.id}`);
   logAct(recipient, "transfer-in", `${amt} limit dari ${sender.id}`);
-  return { ok: true, record, senderBalance: transferableBalance(sender) };
+  return { ok: true, record, mint, senderBalance: transferableBalance(sender),
+    senderBalanceLabel: transferBalanceLabel(sender) };
 }
 const pendingTransfers = new Map(); // token -> {fromId,toId,amount,expiresAt}
 
@@ -7432,52 +7472,85 @@ async function showIdCard(chatId, msgId, requester, target, opts = {}) {
 }
 
 // ---------- layar transfer limit ----------
+// Alur bertahap: username/ID penerima -> jumlah -> preview -> Submit.
+// Shortcut satu baris "id jumlah" tetap diterima di langkah pertama.
 async function showTransfer(chatId, msgId, u) {
-  const balance = transferableBalance(u);
+  const mint = isUnlimitedTransfer(u);
   const q = quotaOf(u);
-  const note = q.unlimited
-    ? "Role kamu tanpa batas, jadi yang bisa ditransfer hanya bonus limit hari ini yang benar-benar kamu miliki. Kuota tanpa batas tidak bisa dicetak jadi saldo transfer."
+  const note = mint
+    ? "Owner/Admin tanpa batas: kamu bisa transfer berapa pun, saldo tidak berkurang. Limit yang diterima penerima berlaku hari ini dan reset 00.00 WIB."
     : "Saldo transfer adalah sisa limit hari ini kamu. Limit yang diterima penerima berlaku hari ini dan reset 00.00 WIB.";
   const rich = richDoc(richTitle("Transfer Limit"),
-    richQuote("Kirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda."),
-    richKv([["Saldo bisa ditransfer", String(balance)], ["Sisa limit hari ini", q.unlimited ? "Tanpa batas" : String(q.remaining)]]),
+    richP("Kirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda."),
+    richKv([["Saldo bisa ditransfer", transferBalanceLabel(u)],
+      ["Sisa limit hari ini", q.unlimited ? "Tanpa batas" : String(q.remaining)]]),
     richP(note),
     richSub("Cara Transfer"),
-    richList(["Kirim ID Telegram atau username penerima dan jumlahnya.", "Contoh: 123456789 5", "Contoh: @username 10", "Penerima harus sudah pernah membuka bot ini.", "Periksa layar konfirmasi, lalu tekan Kirim Sekarang."], true),
+    richList(["Langkah 1: kirim username atau ID Telegram penerima saja.",
+      "Contoh: 123456789", "Contoh: @username",
+      "Penerima harus sudah pernah membuka bot ini.",
+      "Langkah 2: kirim jumlah limit saja.",
+      "Periksa penerima dan jumlahnya, lalu tekan Submit."], true),
     richFooter(nowWIB(Date.now())));
   const text = `<b>Transfer Limit</b>\nKirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda.\n` +
-    `Saldo bisa ditransfer: <b>${balance}</b>\n${esc(note)}\n\nKirim ID Telegram atau username penerima dan jumlahnya.\nContoh: <code>123456789 5</code> atau <code>@username 10</code>`;
+    `Saldo bisa ditransfer: <b>${esc(transferBalanceLabel(u))}</b>\n${esc(note)}\n\n` +
+    `Langkah 1: kirim username atau ID Telegram penerima saja.\nContoh: <code>123456789</code> atau <code>@username</code>`;
   const m = msgId ? await editRich(chatId, msgId, rich, text, [[btn("Batal", "features")]])
     : await sendRich(chatId, rich, text, [[btn("Batal", "features")]]);
-  pending.set(u.id, { type: "transfer_input", msgId: m?.message_id || msgId || null });
+  pending.set(u.id, { type: "transfer_recipient", msgId: m?.message_id || msgId || null });
+  return m;
+}
+async function showTransferAmount(chatId, msgId, u, recipient, errorText = "") {
+  const rich = richDoc(richTitle("Transfer Limit"),
+    ...(errorText ? [richP(errorText)] : []),
+    richP("Penerima ditemukan. Sekarang kirim jumlah limit yang mau ditransfer."),
+    richKv([["Ke", `${recipient.name}${recipient.username ? " (@" + recipient.username + ")" : ""} (${recipient.id})`],
+      ["Saldo bisa ditransfer", transferBalanceLabel(u)]]),
+    richSub("Cara Transfer"),
+    richList(["Langkah 2: kirim jumlah limit saja.", "Contoh jumlah: 100"], true),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Transfer Limit</b>\n${errorText ? esc(errorText) + "\n" : ""}` +
+    `Penerima ditemukan. Sekarang kirim jumlah limit yang mau ditransfer.\n` +
+    `Ke: <b>${esc(recipient.name)}</b> (<code>${recipient.id}</code>)\n` +
+    `Saldo bisa ditransfer: <b>${esc(transferBalanceLabel(u))}</b>\nContoh jumlah: <code>100</code>`;
+  const m = msgId ? await editRich(chatId, msgId, rich, text, [[btn("Batal", "features")]])
+    : await sendRich(chatId, rich, text, [[btn("Batal", "features")]]);
+  pending.set(u.id, { type: "transfer_amount", recipientId: recipient.id,
+    msgId: m?.message_id || msgId || null });
   return m;
 }
 async function prepareTransfer(chatId, msgId, u, key, amount) {
   const recipient = findTransferRecipient(key);
   const fail = (text) => {
     const rows = [[btn("Coba Lagi", "transfer", "success")], backRow("features")];
-    const rich = richDoc(richTitle("Transfer Limit"), richQuote(text), richFooter(nowWIB(Date.now())));
+    const rich = richDoc(richTitle("Transfer Limit"), richP(text), richFooter(nowWIB(Date.now())));
     return msgId ? editRich(chatId, msgId, rich, `<b>Transfer Limit</b>\n${esc(text)}`, rows)
       : sendRich(chatId, rich, `<b>Transfer Limit</b>\n${esc(text)}`, rows);
   };
   if (!recipient) return fail("Penerima tidak ditemukan. Penerima harus sudah pernah membuka bot ini, lalu kirim ID Telegram atau username-nya yang benar.");
   if (Number(recipient.id) === Number(u.id)) return fail("Tidak bisa transfer ke diri sendiri.");
   if (recipient.banned) return fail("Penerima sedang diblokir admin.");
+  const amt = parseTransferAmount(amount);
+  if (!amt) return showTransferAmount(chatId, msgId, u, recipient,
+    "Jumlah tidak valid. Kirim angka bulat positif saja, contoh 100.");
+  const mint = isUnlimitedTransfer(u);
   const balance = transferableBalance(u);
-  if (amount > balance) return fail(`Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amount}.`);
+  if (!mint && amt > balance) return fail(`Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amt}.`);
   const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  pendingTransfers.set(token, { fromId: u.id, toId: recipient.id, amount, expiresAt: Date.now() + 5 * 60000 });
-  const rows = [[btn("Kirim Sekarang", `tf:ok:${token}`, "success")], [btn("Batal", `tf:no:${token}`)]];
+  pendingTransfers.set(token, { fromId: u.id, toId: recipient.id, amount: amt, expiresAt: Date.now() + 5 * 60000 });
+  const rows = [[btn("Submit", `tf:ok:${token}`, "success")], [btn("Batal", `tf:no:${token}`)]];
   const rich = richDoc(richTitle("Konfirmasi Transfer Limit"),
     richKv([["Dari", `${u.name} (${u.id})`],
       ["Ke", `${recipient.name}${recipient.username ? " (@" + recipient.username + ")" : ""} (${recipient.id})`],
-      ["Jumlah", `${amount} limit`], ["Saldo kamu sekarang", String(balance)],
-      ["Saldo kamu setelah transfer", String(balance - amount)],
+      ["Jumlah", `${amt} limit`],
+      ["Saldo bisa ditransfer", transferBalanceLabel(u)],
+      ["Saldo kamu setelah transfer", mint ? "Tanpa batas (Unlimited)" : String(balance - amt)],
       ["Berlaku penerima", "Hari ini, reset 00.00 WIB"]]),
-    richP("Periksa penerima dan jumlahnya. Transfer yang sudah terkirim tidak bisa dibatalkan."),
+    richP("Periksa penerima dan jumlahnya, lalu tekan Submit. Transfer yang sudah terkirim tidak bisa dibatalkan."),
     richFooter(nowWIB(Date.now())));
   const text = `<b>Konfirmasi Transfer Limit</b>\nKe: <b>${esc(recipient.name)}</b>${recipient.username ? ` (@${esc(recipient.username)})` : ""} (<code>${recipient.id}</code>)\n` +
-    `Jumlah: <b>${amount} limit</b>\nSaldo kamu: <b>${balance}</b> menjadi <b>${balance - amount}</b>\n\nTransfer yang sudah terkirim tidak bisa dibatalkan.`;
+    `Jumlah: <b>${amt} limit</b>\nSaldo bisa ditransfer: <b>${esc(transferBalanceLabel(u))}</b>\n\n` +
+    `Periksa penerima dan jumlahnya, lalu tekan Submit. Transfer yang sudah terkirim tidak bisa dibatalkan.`;
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 function adminMenuRows() {
@@ -7739,7 +7812,7 @@ Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next.
 
 <b>5. Transfer Limit dan Cek ID</b>
-Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.
+Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim username atau ID Telegram penerima, lalu kirim jumlahnya, periksa preview, lalu tekan Submit. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -8181,13 +8254,21 @@ async function handleText(msg) {
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
   }
   if (p.type === "id_other_input") return showIdOther(chatId, promptMsgId, u, text);
-  if (p.type === "transfer_input") {
-    const parsed = parseTransferInput(text);
-    if (!parsed) return replyRich(
-      richDoc(richTitle("Transfer Limit"), richQuote("Format tidak valid. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5 atau @username 10.")),
-      `<b>Transfer Limit</b>\nFormat tidak valid. Contoh: <code>123456789 5</code> atau <code>@username 10</code>`,
-      [[btn("Coba Lagi", "transfer", "success")], backRow("features")]);
-    return prepareTransfer(chatId, promptMsgId, u, parsed.key, parsed.amount);
+  if (p.type === "transfer_recipient" || p.type === "transfer_input") {
+    const shortcut = parseTransferInput(text);
+    if (shortcut) return prepareTransfer(chatId, promptMsgId, u, shortcut.key, shortcut.amount);
+    const recipient = findTransferRecipient(text);
+    if (!recipient || Number(recipient.id) === Number(u.id) || recipient.banned)
+      return prepareTransfer(chatId, promptMsgId, u, text, 1);
+    return showTransferAmount(chatId, promptMsgId, u, recipient);
+  }
+  if (p.type === "transfer_amount") {
+    const recipient = db.users[String(p.recipientId)];
+    if (!recipient) return prepareTransfer(chatId, promptMsgId, u, p.recipientId, 1);
+    const amount = parseTransferAmount(text);
+    if (!amount) return showTransferAmount(chatId, promptMsgId, u, recipient,
+      "Jumlah tidak valid. Kirim angka bulat positif saja, contoh 100.");
+    return prepareTransfer(chatId, promptMsgId, u, recipient.id, amount);
   }
   if (p.type === "redeem_code") return redeemCodeForUser(chatId, promptMsgId, u, text);
   if (p.type === "check_email") {
@@ -8625,6 +8706,8 @@ async function handleCallbackInner(cb, answer) {
         [[btn("Coba Lagi", "transfer", "success")], backRow("features")]);
     }
     await answer("Transfer terkirim.");
+    logChannelBg(userEventLog("Transfer Limit Terkirim", u,
+      [["Ke", `${recipient.name} (${recipient.id})`], ["Jumlah", `${t.amount} limit`]]));
     sendRich(recipient.id,
       richDoc(richTitle("Limit Diterima"),
         richKv([["Dari", `${u.name} (${u.id})`], ["Jumlah", `${t.amount} limit`],
@@ -8636,9 +8719,9 @@ async function handleCallbackInner(cb, answer) {
     return editRich(chatId, msgId,
       richDoc(richTitle("Transfer Limit Terkirim"),
         richKv([["Ke", `${recipient.name} (${recipient.id})`], ["Jumlah", `${t.amount} limit`],
-          ["Saldo bisa ditransfer sekarang", String(result.senderBalance)]]),
+          ["Saldo bisa ditransfer sekarang", result.senderBalanceLabel || String(result.senderBalance)]]),
         richFooter(nowWIB(Date.now()))),
-      `<b>Transfer Limit Terkirim</b>\n<b>${t.amount} limit</b> terkirim ke <b>${esc(recipient.name)}</b>.\nSaldo bisa ditransfer sekarang: <b>${result.senderBalance}</b>`,
+      `<b>Transfer Limit Terkirim</b>\n<b>${t.amount} limit</b> terkirim ke <b>${esc(recipient.name)}</b>.\nSaldo bisa ditransfer sekarang: <b>${esc(result.senderBalanceLabel || String(result.senderBalance))}</b>`,
       [[btn("Transfer Lagi", "transfer", "success")], backRow("features")]);
   }
   if (data === "referral") { await answer(); return showReferral(chatId, msgId, u); }
@@ -9549,8 +9632,8 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage, maintenanceGateActive, maintenanceScreen, showMaintenance, userLangOf,
   maintenanceStatusLabel, parseMaintenanceScheduleInput, checkMaintenanceTransition,
-  bonusBucketsToday, transferableBalance, findTransferRecipient, parseTransferInput,
-  executeTransfer, pendingTransfers, showTransfer, prepareTransfer, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog, sendRichWithBanner, notifyAdminsRich, notifyAdminsBg,
+  bonusBucketsToday, transferableBalance, transferBalanceLabel, isUnlimitedTransfer, findTransferRecipient, parseTransferInput, parseTransferAmount,
+  executeTransfer, pendingTransfers, showTransfer, showTransferAmount, prepareTransfer, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog, sendRichWithBanner, notifyAdminsRich, notifyAdminsBg,
   channelLogRow, validLogChannelUrl, generateNowRows, redeemDeepLink, redeemNowRows, setBotUsername, ensureBotUsername,
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
