@@ -532,7 +532,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.27.1-command-menu-clear-all");
+    assert.strictEqual(bot.BOT_VERSION, "1.28.0-maintenance-total-block");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2822,6 +2822,81 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const bcHtml = JSON.stringify(bcCalls);
     for (const label of ["Rich Message", "Biasa", "Forward"])
       assert.ok(bcHtml.includes(label), "pilihan broadcast " + label);
+    bot._setTgForTest(null);
+  }
+
+  // --- v1.28 blokir total maintenance ---
+  {
+    const calls = [];
+    bot._setTgForTest(async (m, b) => { calls.push([m, b]); return { message_id: 6100 }; });
+    const savedMaint = bot.db.settings.maintenance;
+    const savedSched = bot.db.settings.maintenanceSchedule;
+    const savedMsg = bot.db.settings.maintenanceMsg;
+    const now = Date.now();
+    bot.db.settings.maintenance = false;
+    bot.db.settings.maintenanceSchedule = { startAt: now - 1000, endAt: now + 3600000, msg: "Perbaikan total" };
+    bot.db.settings.maintenanceMsg = "";
+    const newFrom = { id: 990001, first_name: "Baru Maint", username: "barumaint" };
+    delete bot.db.users["990001"]; delete bot.db.langPrefs["990001"];
+    delete bot.db.maintenancePending["990001"];
+    // /start user baru + referral: layar maintenance, akun TIDAK dibuat.
+    calls.length = 0;
+    await bot.handleText({ from: newFrom, chat: { id: 990001 }, text: "/start ref_111" });
+    let html = JSON.stringify(calls);
+    assert.ok(html.includes("Maintenance") && html.includes("Perbaikan total"), "start kena layar maintenance");
+    assert.ok(html.includes("maint:retry") && html.includes("Coba Lagi"), "tombol Coba Lagi ada");
+    assert.ok(html.includes("Selesai"), "label selesai terjadwal tampil");
+    assert.ok(!bot.db.users["990001"], "akun user baru tidak dibuat saat maintenance");
+    assert.strictEqual(bot.db.maintenancePending["990001"]?.payload, "ref_111", "referral ditahan");
+    // Teks biasa + media + callback fitur semua diblokir.
+    calls.length = 0;
+    await bot.handleText({ from: newFrom, chat: { id: 990001 }, text: "halo" });
+    assert.ok(JSON.stringify(calls).includes("Perbaikan total"), "teks biasa diblokir");
+    calls.length = 0;
+    await bot.handleMessage({ from: newFrom, chat: { id: 990001 }, photo: [{ file_id: "x" }] });
+    assert.ok(JSON.stringify(calls).includes("Perbaikan total"), "media diblokir");
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-maint-gen", from: newFrom,
+      message: { chat: { id: 990001 }, message_id: 6100 }, data: "gen" });
+    html = JSON.stringify(calls);
+    assert.ok(html.includes("Perbaikan total") && !html.includes("Pilih provider"), "callback generate diblokir");
+    assert.ok(!bot.db.users["990001"], "callback tidak membuat akun");
+    // Bahasa boleh diganti saat maintenance, layar ikut bahasa baru.
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-maint-lang", from: newFrom,
+      message: { chat: { id: 990001 }, message_id: 6100 }, data: "lang:en" });
+    html = JSON.stringify(calls);
+    assert.ok(html.includes("Try Again") && html.includes("All features are held"), "layar maintenance Inggris");
+    assert.strictEqual(bot.db.langPrefs["990001"], "en", "bahasa tersimpan tanpa akun");
+    assert.ok(!bot.db.users["990001"], "ganti bahasa tidak membuat akun");
+    for (const [lang, needle] of [["zh", "重试"], ["ar", "حاول مرة أخرى"], ["id", "Coba Lagi"]]) {
+      const view = bot.maintenanceScreen(lang, now);
+      assert.ok(view.text.includes(needle) || JSON.stringify(view.rows).includes(needle), "layar maintenance " + lang);
+      assert.ok(view.text.includes("Selesai") || view.text.includes("Ends") || view.text.includes("结束") || view.text.includes("ينتهي"), "waktu selesai " + lang);
+    }
+    // Admin bypass penuh saat maintenance.
+    calls.length = 0;
+    await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "/menu" });
+    assert.ok(!JSON.stringify(calls).includes("Perbaikan total"), "admin bypass maintenance");
+    // Coba Lagi saat masih aktif: tetap layar maintenance.
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-maint-retry1", from: newFrom,
+      message: { chat: { id: 990001 }, message_id: 6100 }, data: "maint:retry" });
+    assert.ok(JSON.stringify(calls).includes("Perbaikan total"), "retry saat aktif tetap maintenance");
+    assert.ok(!bot.db.users["990001"], "retry saat aktif tidak membuat akun");
+    // Maintenance mati -> Coba Lagi masuk dashboard, akun dibuat, referral jalan.
+    bot.db.settings.maintenanceSchedule = null;
+    const refBefore = bot.db.users["111"]?.refCount || 0;
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-maint-retry2", from: newFrom,
+      message: { chat: { id: 990001 }, message_id: 6100 }, data: "maint:retry" });
+    assert.ok(bot.db.users["990001"], "akun dibuat setelah maintenance mati");
+    assert.strictEqual(bot.db.users["990001"].lang, "en", "bahasa pilihan maintenance terbawa");
+    assert.ok(!bot.db.maintenancePending["990001"], "payload tertahan dibersihkan");
+    assert.ok((bot.db.users["111"]?.refCount || 0) >= refBefore, "referral tertahan diproses");
+    bot.db.settings.maintenance = savedMaint;
+    bot.db.settings.maintenanceSchedule = savedSched;
+    bot.db.settings.maintenanceMsg = savedMsg;
     bot._setTgForTest(null);
   }
 

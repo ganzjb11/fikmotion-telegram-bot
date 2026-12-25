@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.27.1-command-menu-clear-all";
+const BOT_VERSION = "1.28.0-maintenance-total-block";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -102,6 +102,11 @@ const I18N_CORE = {
   chooseLanguage: { id: "Pilih Bahasa", en: "Choose Language", zh: "选择语言", ar: "اختر اللغة" },
   languageSaved: { id: "Bahasa disimpan.", en: "Language saved.", zh: "语言已保存。", ar: "تم حفظ اللغة." },
   activateOwnEmail: { id: "Aktivasi Email Sendiri", en: "Activate Own Email", zh: "激活自己的邮箱", ar: "تفعيل بريدك الإلكتروني" },
+  maintenanceTitle: { id: "Maintenance", en: "Maintenance", zh: "维护中", ar: "الصيانة" },
+  maintenanceDefault: { id: "Layanan sedang dirawat. Coba lagi nanti.", en: "The service is under maintenance. Please try again later.", zh: "服务正在维护，请稍后再试。", ar: "الخدمة قيد الصيانة. حاول مرة أخرى لاحقًا." },
+  maintenanceBlocked: { id: "Semua fitur ditahan selama maintenance. Admin tetap bisa memakai bot.", en: "All features are held during maintenance. Admins can still use the bot.", zh: "维护期间所有功能暂停。管理员仍可使用机器人。", ar: "جميع الميزات متوقفة أثناء الصيانة. يمكن للمشرفين الاستمرار في استخدام الروبوت." },
+  maintenanceEnds: { id: "Selesai", en: "Ends", zh: "结束时间", ar: "ينتهي" },
+  tryAgain: { id: "Coba Lagi", en: "Try Again", zh: "重试", ar: "حاول مرة أخرى" },
 };
 const t = (lang, key) => (I18N_CORE[key] && (I18N_CORE[key][lang] || I18N_CORE[key].id)) || key;
 const I18N_PHRASES = {
@@ -154,6 +159,16 @@ const I18N_PHRASES = {
   "en": "Activate Your Own Email",
   "zh": "激活你自己的邮箱",
   "ar": "تفعيل بريدك الإلكتروني"
+ },
+ "Coba Lagi": {
+  "en": "Try Again",
+  "zh": "重试",
+  "ar": "حاول مرة أخرى"
+ },
+ "Selesai": {
+  "en": "Ends",
+  "zh": "结束时间",
+  "ar": "ينتهي"
  },
  "Kembali": {
   "en": "Back",
@@ -2155,7 +2170,7 @@ const I18N_PHRASES = {
   "zh": "查看 ID 会通过用户名显示你或其他用户的 ID 卡，包含头像、名称、ID、用户名、数据中心、资料颜色、Premium 状态、账户状态和预估创建日期。",
   "ar": "يعرض التحقق من المعرف بطاقة معرفك أو مستخدم آخر عبر اسم المستخدم، وتحتوي على صورة الملف الشخصي والاسم والمعرف واسم المستخدم ومركز البيانات ولون الملف الشخصي وحالة Premium وحالة الحساب وتاريخ الإنشاء التقديري."
  },
- "Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai, admin tetap bisa memakai bot.": {
+ "Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.": {
   "en": "When maintenance is active, generate and Activate Own Email are held until it finishes; admins can still use the bot.",
   "zh": "维护期间，生成和激活自己的邮箱会暂停至维护结束；管理员仍可使用机器人。",
   "ar": "عند نشاط الصيانة، يتوقف الإنشاء وتفعيل بريدك الإلكتروني حتى تنتهي؛ ولا يزال بإمكان المسؤولين استخدام الروبوت."
@@ -3040,7 +3055,7 @@ const I18N_PHRASES = {
   "zh": "功能菜单中有转账限额，可自由向其他用户发送限额，数量、频率、费用和间隔均无限制；还有通过用户名查看你或其他用户的 ID 卡，包含头像、ID、数据中心、个人资料颜色、预计创建日期、Premium 状态和账户状态。",
   "ar": "في قائمة الميزات يوجد تحويل الحد لإرسال الحد إلى مستخدمين آخرين بحرية دون حدود على المبلغ أو التكرار أو الرسوم أو فترة الانتظار، والتحقق من المعرف لبطاقة هويتك أو هوية مستخدم آخر عبر اسم المستخدم، وتشمل صورة الملف الشخصي والمعرف ومركز البيانات ولون الملف الشخصي وتاريخ الإنشاء التقديري وحالة Premium وحالة الحساب."
  },
- "Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai.": {
+ "Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya Coba Lagi dan pilihan bahasa yang bisa dipakai.": {
   "en": "While maintenance is active, generation and magic links are held until it finishes.",
   "zh": "维护期间，生成和魔法链接会暂停，直到维护结束。",
   "ar": "أثناء الصيانة، يتوقف الإنشاء والروابط السحرية حتى تنتهي."
@@ -3210,10 +3225,10 @@ function translateRows(rows) {
   }) : row));
 }
 const langButtonLabel = (u) => `${t(LANGS.includes(u?.lang) ? u.lang : "id", "language")}: ${(LANGS.includes(u?.lang) ? u.lang : "id").toUpperCase()}`;
-async function showLanguage(chatId, msgId, u) {
+async function showLanguage(chatId, msgId, u, backData = "menu") {
   const lang = LANGS.includes(u.lang) ? u.lang : "id";
   const rows = LANGS.map((l) => [btn(`${l === lang ? "• " : ""}${LANG_NAMES[l]}`, `lang:${l}`, l === lang ? "success" : "primary")]);
-  rows.push([btn(translateText(lang, "Kembali"), "menu")]);
+  rows.push([btn(translateText(lang, "Kembali"), backData)]);
   const rich = richDoc(richTitle(t(lang, "chooseLanguage")),
     richQuote("Bahasa Indonesia / English / 中文（简体） / العربية"),
     richKv([[t(lang, "language"), LANG_NAMES[lang]]]), richFooter(nowWIB(Date.now())));
@@ -3252,12 +3267,14 @@ async function deleteCommandMenu(apiFn) {
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, knownUsers: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", maintenanceSchedule: null, announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [], transfers: [] };
+let db = { users: {}, knownUsers: {}, langPrefs: {}, maintenancePending: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", maintenanceSchedule: null, announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [], transfers: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
 db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
 db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
 db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
+db.langPrefs = db.langPrefs && typeof db.langPrefs === "object" ? db.langPrefs : {};
+db.maintenancePending = db.maintenancePending && typeof db.maintenancePending === "object" ? db.maintenancePending : {};
 db.settings.backup = normalizeBackupSettings(db.settings.backup);
 db.knownUsers = db.knownUsers && typeof db.knownUsers === "object" && !Array.isArray(db.knownUsers) ? db.knownUsers : {};
 db.redeemCodes = Array.isArray(db.redeemCodes) ? db.redeemCodes : [];
@@ -3318,6 +3335,8 @@ function normalizeApiSettings(raw) {
 }
 function apiSettings() {
   db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
+db.langPrefs = db.langPrefs && typeof db.langPrefs === "object" ? db.langPrefs : {};
+db.maintenancePending = db.maintenancePending && typeof db.maintenancePending === "object" ? db.maintenancePending : {};
   return db.settings.apiSettings;
 }
 const secretHint = (v) => { const x = String(v || "").trim(); return x ? `****${x.slice(-4)}` : "belum diisi"; };
@@ -4340,7 +4359,7 @@ function getUser(from) {
       banned: false, bonus: 0, usedToday: 0, quotaDate: todayWIB(), totalUsed: 0,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
       generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "",
-      lastGenerateAt: 0, history: [], lang: "id", createdAt: Date.now(), lastSeen: Date.now(),
+      lastGenerateAt: 0, history: [], lang: LANGS.includes(db.langPrefs?.[id]) ? db.langPrefs[id] : "id", createdAt: Date.now(), lastSeen: Date.now(),
     };
     save();
     // Pengguna baru hanya dinotifikasi ke admin, TIDAK masuk log channel.
@@ -5027,6 +5046,52 @@ const sendRich = (chatId, richHtml, fallbackText, rows) =>
   sendRichUsing(tg, sendPlain, chatId, richHtml, fallbackText, rows);
 const editRich = (chatId, msgId, richHtml, fallbackText, rows) =>
   editRichUsing(tg, editPlain, chatId, msgId, richHtml, fallbackText, rows, sendPlain);
+
+// ---------- blokir total maintenance (v1.28) ----------
+// Maintenance aktif (manual/jadwal) + non-admin: SEMUA fitur ditahan.
+// Hanya Coba Lagi dan pilih bahasa yang boleh, supaya user bisa membaca
+// layar maintenance dalam bahasanya. User baru TIDAK dibuatkan akun dan
+// referral/redeem deep-link ditahan di maintenancePending sampai
+// maintenance mati lalu user menekan Coba Lagi / /start lagi.
+const userLangOf = (from) => {
+  const id = String(from?.id || "");
+  const lang = db.users[id]?.lang || db.langPrefs?.[id];
+  return LANGS.includes(lang) ? lang : "id";
+};
+const maintenanceGateActive = (from) => !!from?.id && !isAdmin(from.id) && isMaintenanceActive();
+function maintenanceScreen(lang, now = Date.now()) {
+  const sch = maintenanceSchedule();
+  const scheduled = sch && now >= sch.startAt && now < sch.endAt;
+  const custom = maintenanceMessage(now);
+  const isDefault = custom === "Layanan sedang dirawat. Coba lagi nanti.";
+  const msg = isDefault ? t(lang, "maintenanceDefault") : custom;
+  const rows = [
+    [btn(t(lang, "tryAgain"), "maint:retry", "success")],
+    [btn(`${t(lang, "language")}: ${lang.toUpperCase()}`, "lang", "primary")],
+  ];
+  const kv = [[t(lang, "maintenanceTitle"), msg]];
+  if (scheduled) kv.push([t(lang, "maintenanceEnds"), nowWIB(sch.endAt)]);
+  const rich = richDoc(richTitle(t(lang, "maintenanceTitle")), richQuote(msg),
+    richKv(kv), richP(t(lang, "maintenanceBlocked")), richFooter(nowWIB(now)));
+  const text = `<b>${esc(t(lang, "maintenanceTitle"))}</b>\n<blockquote>${esc(msg)}</blockquote>` +
+    (scheduled ? `\n${esc(t(lang, "maintenanceEnds"))}: <b>${esc(nowWIB(sch.endAt))}</b>` : "") +
+    `\n${esc(t(lang, "maintenanceBlocked"))}`;
+  return { rich, text, rows };
+}
+async function showMaintenance(chatId, msgId, from) {
+  const lang = userLangOf(from);
+  const view = maintenanceScreen(lang);
+  // Layar sudah dibangun dalam bahasa user; kirim tanpa terjemahan frasa
+  // ulang supaya pesan custom admin tidak ikut diterjemahkan.
+  return langAls.run({ lang: "id" }, () =>
+    msgId ? editRich(chatId, msgId, view.rich, view.text, view.rows)
+      : sendRich(chatId, view.rich, view.text, view.rows));
+}
+function rememberMaintenancePending(from, payload) {
+  if (!payload) return;
+  db.maintenancePending[String(from.id)] = { payload: String(payload).slice(0, 64), ts: Date.now() };
+  save();
+}
 // Full Rich Message (v1.24.0): send/edit biasa pun rich-first, teks HTML
 // lama dikonversi jadi judul + quote/tabel/list + footer. Plain hanya
 // fallback otomatis bila rich ditolak.
@@ -7556,7 +7621,7 @@ Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next.
 
 <b>5. Transfer Limit dan Cek ID</b>
-Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai, admin tetap bisa memakai bot.
+Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -7818,6 +7883,15 @@ async function captureBroadcastContent(msg, u, mode) {
 
 async function handleText(msg) {
   rememberSeenUsers(msg, "pesan");
+  // Blokir total maintenance: sebelum akun dibuat / referral diproses.
+  if (maintenanceGateActive(msg.from)) {
+    const text0 = (msg.text || "").trim();
+    const payload = /^\/start(?:@\S+)?\s+(\S+)/.exec(text0)?.[1] || "";
+    if (payload) rememberMaintenancePending(msg.from, payload);
+    pending.delete(msg.from.id);
+    const st = langAls.getStore(); if (st) st.lang = userLangOf(msg.from);
+    return showMaintenance(msg.chat.id, null, msg.from);
+  }
   const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
   const chatId = msg.chat.id;
@@ -7843,7 +7917,13 @@ async function handleText(msg) {
     if (cmd === "/start" || cmd === "/menu") {
       if (!db.settings.registrationOpen && !isAdmin(u.id) && u.totalUsed === 0 && u.history.length === 0)
         return send(chatId, `Pendaftaran pengguna baru sedang ditutup admin.`);
-      const payload = text.split(/\s+/)[1] || "";
+      let payload = text.split(/\s+/)[1] || "";
+      if (cmd === "/start" && !payload && db.maintenancePending[String(u.id)]?.payload) {
+        payload = db.maintenancePending[String(u.id)].payload;
+        delete db.maintenancePending[String(u.id)]; save();
+      } else if (cmd === "/start" && payload && db.maintenancePending[String(u.id)]) {
+        delete db.maintenancePending[String(u.id)]; save();
+      }
       // Referral hanya untuk user baru pada /start pertamanya.
       if (cmd === "/start" && isNewUser) processReferral(u, payload);
       // Deep link redeem dari log channel: /start redeem_<KODE> langsung
@@ -8266,7 +8346,7 @@ async function showAdminSettings(chatId, msgId) {
         "Durasi dari sekarang: 2 jam | Perbaikan server",
         "Jam WIB hari ini/besok: 01:00-03:00 | Perbaikan server",
         "Tanggal lengkap WIB: 2026-12-26 01:00 - 2026-12-26 03:00 | Perbaikan server",
-        "Saat aktif, user biasa tidak bisa generate dan aktivasi email sendiri. Admin tetap bypass.",
+        "Saat aktif, user biasa terblokir total: semua fitur ditahan, hanya Coba Lagi dan pilihan bahasa. Akun user baru tidak dibuat dan referral ditahan sampai maintenance mati. Admin tetap bypass.",
         "Maintenance nyala dan mati otomatis mengikuti jadwal."]))),
     `<b>Pengaturan Bot</b>\nMaintenance: <b>${esc(maintenanceStatusLabel())}</b>\nJadwal: <b>${esc(schLabel)}</b>\nPesan maintenance: ${esc(st.maintenanceMsg || "-")}\nPendaftaran baru: <b>${st.registrationOpen ? "Terbuka" : "Ditutup"}</b>\nJeda generate: <b>${st.cooldownSec} detik</b>\nPengumuman menu: ${esc(st.announcement || "-")}`,
     rows);
@@ -8276,6 +8356,13 @@ async function showAdminSettings(chatId, msgId) {
 async function handleMessage(msg) {
   rememberSeenUsers(msg, "pesan");
   if (!msg?.from?.id || !msg?.chat?.id) return;
+  // Blokir total maintenance untuk share kontak/picker/media/non-teks.
+  // Teks ditangani gate handleText (termasuk payload /start tertahan).
+  if (!msg.text && maintenanceGateActive(msg.from)) {
+    pending.delete(msg.from.id);
+    const st = langAls.getStore(); if (st) st.lang = userLangOf(msg.from);
+    return showMaintenance(msg.chat.id, null, msg.from);
+  }
   if (msg.users_shared || msg.chat_shared) {
     const u = getUser(msg.from);
     if (u.banned && !isAdmin(u.id)) return send(msg.chat.id, `Akun kamu diblokir admin.`);
@@ -8298,6 +8385,55 @@ async function handleMessage(msg) {
 }
 async function handleCallbackInner(cb, answer) {
   rememberSeenUsers(cb, "callback");
+  const cbData0 = cb.data || "";
+  // Blokir total maintenance: hanya Coba Lagi + bahasa yang lolos,
+  // sebelum akun user baru dibuat. Admin bypass penuh.
+  if (maintenanceGateActive(cb.from) && cbData0 !== "lang" && !cbData0.startsWith("lang:") && cbData0 !== "maint:retry") {
+    const st = langAls.getStore(); if (st) st.lang = userLangOf(cb.from);
+    await answer(t(userLangOf(cb.from), "maintenanceTitle"));
+    return showMaintenance(cb.message.chat.id, cb.message.message_id, cb.from);
+  }
+  if (cbData0 === "maint:retry" && !isAdmin(cb.from.id)) {
+    const st = langAls.getStore(); if (st) st.lang = userLangOf(cb.from);
+    if (isMaintenanceActive()) {
+      await answer(t(userLangOf(cb.from), "maintenanceTitle"));
+      return showMaintenance(cb.message.chat.id, cb.message.message_id, cb.from);
+    }
+    // Maintenance selesai: akun baru dibuat sekarang, payload tertahan
+    // (referral/redeem) diproses, lalu dashboard.
+    const isNewUser = !db.users[String(cb.from.id)];
+    const u2 = getUser(cb.from);
+    if (u2.banned) return answer("Akun kamu diblokir admin.");
+    const held = db.maintenancePending[String(u2.id)]?.payload || "";
+    if (held) { delete db.maintenancePending[String(u2.id)]; save(); }
+    await answer();
+    if (!(await gateForceJoin(cb.message.chat.id, cb.message.message_id, u2))) {
+      const rm = /^redeem_([A-Za-z0-9_-]{3,32})$/.exec(held);
+      if (rm) { u2.pendingRedeemCode = rm[1].toUpperCase(); save(); }
+      return;
+    }
+    if (isNewUser && held) processReferral(u2, held);
+    const rm2 = /^redeem_([A-Za-z0-9_-]{3,32})$/.exec(held);
+    if (rm2) return redeemCodeForUser(cb.message.chat.id, cb.message.message_id, u2, rm2[1]);
+    return showMenu(cb.message.chat.id, cb.message.message_id, u2);
+  }
+  if ((cbData0 === "lang" || cbData0.startsWith("lang:")) && maintenanceGateActive(cb.from)) {
+    const chatId0 = cb.message.chat.id, msgId0 = cb.message.message_id;
+    if (cbData0 === "lang") {
+      await answer();
+      const pseudo = { id: cb.from.id, lang: userLangOf(cb.from) };
+      return showLanguage(chatId0, msgId0, pseudo, "maint:retry");
+    }
+    const picked = cbData0.slice(5);
+    if (LANGS.includes(picked)) {
+      db.langPrefs[String(cb.from.id)] = picked;
+      if (db.users[String(cb.from.id)]) db.users[String(cb.from.id)].lang = picked;
+      save();
+      const st = langAls.getStore(); if (st) st.lang = picked;
+    }
+    await answer(t(userLangOf(cb.from), "languageSaved"));
+    return showMaintenance(chatId0, msgId0, cb.from);
+  }
   const u = getUser(cb.from);
   const chatId = cb.message.chat.id, msgId = cb.message.message_id;
   const data = cb.data || "";
@@ -8493,7 +8629,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, generate dan aktivasi email sendiri ditahan sampai selesai."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya Coba Lagi dan pilihan bahasa yang bisa dipakai."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -9137,7 +9273,7 @@ async function sendDocument(chatId, filename, content, caption, mimeType = "text
 const inflight = new Set();
 function dispatchUpdate(up) {
   const fromId = up.message?.from?.id || up.callback_query?.from?.id;
-  const lang = LANGS.includes(db.users[String(fromId)]?.lang) ? db.users[String(fromId)].lang : "id";
+  const lang = LANGS.includes(db.users[String(fromId)]?.lang) ? db.users[String(fromId)].lang : (LANGS.includes(db.langPrefs?.[String(fromId)]) ? db.langPrefs[String(fromId)] : "id");
   const run = langAls.run({ lang }, async () => {
     rememberSeenUsers(up, "update");
     if (up.message) await handleMessage(up.message);
@@ -9280,7 +9416,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, estimateAccount, ACCOUNT_DATE_ANCHORS, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto, idCardRichHtml, sendIdCardRich, deliverIdCard,
   ID_BANNER_W, ID_BANNER_H,
-  normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
+  normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage, maintenanceGateActive, maintenanceScreen, showMaintenance, userLangOf,
   maintenanceStatusLabel, parseMaintenanceScheduleInput, checkMaintenanceTransition,
   bonusBucketsToday, transferableBalance, findTransferRecipient, parseTransferInput,
   executeTransfer, pendingTransfers, showTransfer, prepareTransfer, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
