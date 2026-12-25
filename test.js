@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.22.3-cek-id-user-lain");
+    assert.strictEqual(bot.BOT_VERSION, "1.22.4-cek-id-resolve-username");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1158,6 +1158,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.db.settings.forceJoin = [];
 
     // Referral: user baru lewat link memberi 1 poin, anti dobel/diri/lama.
+    for (const id of ["888010", "888011", "888012"]) delete bot.db.users[id]; // isolasi run gagal sebelumnya
     const fInviter = { id: 888010, first_name: "Pengundang", username: "pengundang" };
     await bot.handleText({ from: fInviter, chat: { id: fInviter.id }, text: "/menu" });
     const inviter = bot.db.users["888010"];
@@ -2053,6 +2054,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.parseIdLookupInput("@ab"), null);
     assert.strictEqual(bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk" },
       { premiumKnown: false }).premium, "Tidak diketahui", "premium user lain tidak diketahui, bukan Tidak");
+    delete bot.db.knownUsers.archivefikk; // isolasi cache dari run sebelumnya
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
       if (method === "getChat" && body.chat_id === "@archivefikk")
@@ -2077,20 +2079,93 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(!targetBtns.some((b) => /transfer/i.test(b.text)), "kartu ID user lain tanpa Transfer Limit");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "8647070655"), "copy ID target");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "@archivefikk"), "copy username target");
-    // Username tidak ditemukan + channel ditolak jelas, tanpa banner.
+    // Username user pribadi belum dikenal: pesan jujur + solusi, bukan
+    // mengklaim username tidak ada. Tanpa banner.
+    delete bot.db.knownUsers.tidakadauserini;
     sentForms.length = 0; calls.length = 0;
     await bot.showIdOther(880201, null, prem, "@tidakadauserini");
-    assert.ok(JSON.stringify(calls).includes("tidak ditemukan"), "username tidak ditemukan pesan jelas");
-    assert.strictEqual(sentForms.length, 0, "tidak ditemukan tanpa banner");
+    const unresolvedHtml = JSON.stringify(calls);
+    assert.ok(unresolvedHtml.includes("belum bisa di-resolve"), "username belum dikenal pesan jujur");
+    assert.ok(unresolvedHtml.includes("forward pesan target"), "solusi forward pesan disebut");
+    assert.ok(unresolvedHtml.includes("share kontak target"), "solusi share kontak disebut");
+    assert.ok(!unresolvedHtml.includes("tidak ditemukan"), "tidak mengklaim username tidak ada");
+    assert.strictEqual(sentForms.length, 0, "belum ter-resolve tanpa banner");
     calls.length = 0;
     await bot.showIdOther(880201, null, prem, "@channeluji");
     assert.ok(JSON.stringify(calls).includes("channel atau grup"), "channel ditolak jelas");
     calls.length = 0;
     await bot.showIdOther(880201, null, prem, "bukan username!");
     assert.ok(JSON.stringify(calls).includes("Format tidak valid"), "format invalid pesan jelas");
+    // Username bot sendiri (@Setojossjis): resolve dari getMe cache,
+    // walau getChat(@username) gagal seperti kejadian di panel.
+    bot._setBotIdentityForTest({ id: 880301, first_name: "tes", username: "Setojossjis", is_bot: true });
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getChat" && String(body.chat_id).startsWith("@")) throw new Error("chat not found");
+      if (method === "getChat") return { id: body.chat_id, type: "private", first_name: "Target", accent_color_id: 5 };
+      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: makeFileId(5), width: 640 }]] };
+      if (method === "getFile") return { file_path: "photos/target.jpg", file_size: jpegFixture.length };
+      return { message_id: 905 };
+    });
+    const ownBot = await bot.resolveIdTarget("@Setojossjis", prem);
+    assert.strictEqual(ownBot.ok, true, "username bot sendiri ter-resolve");
+    assert.strictEqual(ownBot.target.id, 880301);
+    assert.strictEqual(ownBot.status, "Bot", "status bot sendiri Bot");
+    assert.strictEqual(ownBot.premiumKnown, false, "premium bot tidak diketahui");
+    sentForms.length = 0;
+    await bot.showIdOther(880201, null, prem, "@Setojossjis");
+    assert.strictEqual(sentForms.length, 1, "banner bot sendiri terkirim");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("880301"), "caption ID bot sendiri");
+    bot._setBotIdentityForTest(null); bot.setBotUsername("fikmotionbot");
+    // Username user terdaftar di db: resolve dari db sebelum getChat @.
+    mk(880302, { name: "Dikenal Uji", username: "dikenaluji", isPremium: true });
+    calls.length = 0;
+    const fromDb = await bot.resolveIdTarget("@DikenalUji", prem);
+    assert.strictEqual(fromDb.ok, true, "username terdaftar ter-resolve");
+    assert.strictEqual(fromDb.target.id, 880302);
+    assert.ok(!calls.some(([m, b]) => m === "getChat" && String(b.chat_id).startsWith("@")),
+      "user terdaftar tidak perlu getChat username");
+    // Cache knownUsers dari user pernah terlihat.
+    bot.rememberKnownUser({ id: 880303, first_name: "Cache", username: "cacheuji" }, "test");
+    const fromCache = await bot.resolveIdTarget("cacheuji", prem);
+    assert.strictEqual(fromCache.target.id, 880303, "username cache ter-resolve");
+    // Forward pesan target saat prompt Cek ID User Lain.
+    await bot.showIdOtherPrompt(880201, null, prem);
+    sentForms.length = 0; calls.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 }, text: "halo dari target",
+      forward_origin: { type: "user", sender_user: { id: 880304, first_name: "Forward", username: "forwarduji" } } });
+    assert.strictEqual(sentForms.length, 1, "forward pesan menghasilkan banner target");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("880304"), "caption ID target forward");
+    assert.strictEqual(bot.findKnownUserByUsername("forwarduji").id, 880304, "target forward masuk cache");
+    // Share kontak target saat prompt.
+    await bot.showIdOtherPrompt(880201, null, prem);
+    sentForms.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 }, contact: { user_id: 880305, first_name: "Kontak", phone_number: "+620000" } });
+    assert.strictEqual(sentForms.length, 1, "share kontak menghasilkan banner target");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("880305"), "caption ID target kontak");
+    // Forward tersembunyi: dijelaskan, tanpa banner.
+    await bot.showIdOtherPrompt(880201, null, prem);
+    sentForms.length = 0; calls.length = 0;
+    await bot.handleMessage({ from: { id: 880201, first_name: "Premium", username: "premuji" },
+      chat: { id: 880201 }, text: "rahasia",
+      forward_origin: { type: "hidden_user", sender_user_name: "Target" } });
+    assert.ok(JSON.stringify(calls).includes("privasi forward tersembunyi"), "forward tersembunyi dijelaskan");
+    assert.strictEqual(sentForms.length, 0, "forward tersembunyi tanpa banner");
+    // Jalur MTProto opsional (mock resolver): username asing ter-resolve.
+    bot._setMtprotoResolverForTest(async (username) => username === "asinguji"
+      ? { id: 880306, firstName: "Asing", username: "asinguji", premium: true, photo: { dcId: 4 } } : null);
+    const viaMtproto = await bot.resolveIdTarget("@asinguji", prem);
+    assert.strictEqual(viaMtproto.ok, true, "MTProto opsional resolve username asing");
+    assert.strictEqual(viaMtproto.target.id, 880306);
+    assert.strictEqual(viaMtproto.dcId, 4, "DC dari MTProto dipakai");
+    bot._setMtprotoResolverForTest(null);
+    for (const key of ["archivefikk", "dikenaluji", "cacheuji", "forwarduji", "asinguji", "premuji"])
+      delete bot.db.knownUsers[key];
     global.fetch = realFetch3; bot.cfg.token = "";
     bot._setTgForTest(null);
-    for (const id of [880001, 880002, 880101, 880102, 880103, 880104, 880105, 880106, 880107, 880201, 880202])
+    for (const id of [880001, 880002, 880101, 880102, 880103, 880104, 880105, 880106, 880107, 880201, 880202, 880302])
       delete bot.db.users[String(id)];
   }
 
@@ -2104,7 +2179,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     !/(akunlama|inboxkitten|generator\.email|emailnator|tmailcloud|emailqu)\./.test(line) &&
     !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
     !line.includes("FIKMOTION_API") && !/\/api\/v1\//.test(line) && !line.includes("/api/public/") &&
-    !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line));
+    !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line) &&
+    !line.includes('require("telegram")') && !line.includes("Api.contacts"));
   const displaySrc = displayLines.join("\n");
   assert.ok(!/dsmotion/i.test(displaySrc), "tampilan tidak boleh menyebut nama upstream");
   assert.ok(!/(?<![\w@.-])api(?![\w@])/i.test(displaySrc), "tampilan tidak boleh menyebut istilah teknis upstream");

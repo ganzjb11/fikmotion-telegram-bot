@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.22.3-cek-id-user-lain";
+const BOT_VERSION = "1.22.4-cek-id-resolve-username";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -51,6 +51,13 @@ const cfg = {
   // index.js langsung fallback terminal), "exit" = panel auto-restart,
   // "supervisor" = exit kode restart, "terminal"/"spawn" = fallback.
   restartMode: String(fileCfg.RESTART_MODE || "").trim().toLowerCase(),
+  // Opsional Cek ID username user pribadi yang belum pernah interaksi:
+  // isi sendiri di config panel + install paket telegram di panel.
+  // Kosong = jalur opsional ini mati, bot tetap jalan normal dan
+  // memakai cache user dikenal + forward pesan/kontak sebagai solusi.
+  telegramApiId: Number(fileCfg.TELEGRAM_API_ID || 0) || 0,
+  telegramApiHash: cleanSecret(fileCfg.TELEGRAM_API_HASH),
+  telegramSession: cleanSecret(fileCfg.TELEGRAM_SESSION),
 };
 // Normalisasi daftar satpam join: terima array objek {id,url,title}
 // atau string "id | url | judul". ID boleh -1001234567890 atau @username.
@@ -80,13 +87,14 @@ const MAX_BULK = 5;
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", maintenanceSchedule: null, announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [], transfers: [] };
+let db = { users: {}, knownUsers: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", maintenanceSchedule: null, announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [], transfers: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
 db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
 db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
 db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
 db.settings.backup = normalizeBackupSettings(db.settings.backup);
+db.knownUsers = db.knownUsers && typeof db.knownUsers === "object" && !Array.isArray(db.knownUsers) ? db.knownUsers : {};
 db.redeemCodes = Array.isArray(db.redeemCodes) ? db.redeemCodes : [];
 db.transfers = Array.isArray(db.transfers) ? db.transfers : [];
 let saveTimer = null;
@@ -713,22 +721,39 @@ const maskEmail = (email) => {
 // config BOT_USERNAME bila diisi, selain itu dari getMe saat bot start
 // (atau diambil sekali secara malas bila log pertama datang lebih dulu).
 let botUsername = cfg.botUsername || "";
-let botUsernamePromise = null;
+let botIdentity = null;
+let botIdentityPromise = null;
 const setBotUsername = (name) => {
   const clean = String(name || "").trim().replace(/^@/, "");
   if (/^[A-Za-z0-9_]{5,}$/.test(clean)) botUsername = clean;
   return botUsername;
 };
+function setBotIdentity(me) {
+  if (me && Number(me.id) > 0) {
+    botIdentity = { id: Number(me.id), first_name: me.first_name || "Bot", last_name: me.last_name || "",
+      username: String(me.username || "").replace(/^@/, ""), is_bot: true,
+      is_premium: me.is_premium, accent_color_id: me.accent_color_id,
+      profile_accent_color_id: me.profile_accent_color_id };
+    setBotUsername(botIdentity.username);
+  }
+  return botIdentity;
+}
+async function ensureBotIdentity() {
+  if (botIdentity) return botIdentity;
+  if (!botIdentityPromise) {
+    botIdentityPromise = tg("getMe")
+      .then((me) => setBotIdentity(me))
+      .catch(() => null)
+      .finally(() => { botIdentityPromise = null; });
+  }
+  return botIdentityPromise;
+}
 async function ensureBotUsername() {
   if (botUsername) return botUsername;
-  if (!botUsernamePromise) {
-    botUsernamePromise = tg("getMe")
-      .then((me) => setBotUsername(me?.username))
-      .catch(() => "")
-      .finally(() => { botUsernamePromise = null; });
-  }
-  return botUsernamePromise;
+  const me = await ensureBotIdentity();
+  return me?.username || botUsername;
 }
+function _setBotIdentityForTest(me) { botIdentity = null; botIdentityPromise = null; return setBotIdentity(me); }
 const generateNowRows = () => botUsername
   ? [[urlBtn("Generate Sekarang", `https://t.me/${botUsername}`, "success")]]
   : undefined;
@@ -778,7 +803,66 @@ const userEventLog = (title, u, pairs = []) => richDoc(
   richKv([["ID Telegram", String(u.id)], ["Role", ROLE_LABEL[u.role] || u.role], ...pairs]),
   richFooter(nowWIB(Date.now())));
 
+// Cache username -> ID dari user yang pernah terlihat bot. Telegram
+// tidak bisa resolve username user pribadi yang belum pernah interaksi
+// lewat jalur bot biasa, jadi cache ini + forward pesan/kontak adalah
+// jalur yang selalu tersedia tanpa dependency tambahan.
+function normalizeKnownUser(raw, source = "") {
+  if (!raw || typeof raw !== "object") return null;
+  const id = Number(raw.id ?? raw.user_id ?? raw.userId);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const username = String(raw.username || "").trim().replace(/^@/, "");
+  const name = [raw.first_name || raw.firstName, raw.last_name || raw.lastName].filter(Boolean).join(" ") ||
+    raw.name || "";
+  return { id, name, username, isBot: !!(raw.is_bot ?? raw.isBot),
+    isPremium: !!(raw.is_premium ?? raw.isPremium),
+    premiumKnown: raw.is_premium != null || raw.isPremium != null || raw.premiumKnown === true,
+    dcId: Number(raw.dcId || raw.photo?.dcId || raw.photo?.dc_id) || null,
+    status: raw.status || "", source: source || raw.source || "", lastSeen: Date.now() };
+}
+function rememberKnownUser(raw, source = "") {
+  const known = normalizeKnownUser(raw, source);
+  if (!known || !known.username) return null;
+  db.knownUsers = db.knownUsers && typeof db.knownUsers === "object" ? db.knownUsers : {};
+  const key = known.username.toLowerCase();
+  // Username lama milik ID yang sama dibersihkan supaya tidak basi.
+  for (const [k, v] of Object.entries(db.knownUsers))
+    if (k !== key && Number(v?.id) === known.id) delete db.knownUsers[k];
+  const prev = db.knownUsers[key];
+  db.knownUsers[key] = { ...prev, ...known,
+    name: known.name || prev?.name || "", dcId: known.dcId || prev?.dcId || null,
+    status: known.status || prev?.status || "" };
+  const keys = Object.keys(db.knownUsers);
+  if (keys.length > 5000) {
+    keys.sort((a, b) => (db.knownUsers[a]?.lastSeen || 0) - (db.knownUsers[b]?.lastSeen || 0));
+    for (const k of keys.slice(0, keys.length - 5000)) delete db.knownUsers[k];
+  }
+  save();
+  return db.knownUsers[key];
+}
+function findKnownUserByUsername(username) {
+  const key = String(username || "").trim().replace(/^@/, "").toLowerCase();
+  if (!key) return null;
+  const cached = db.knownUsers?.[key];
+  if (cached?.id) return normalizeKnownUser(cached, cached.source || "cache");
+  const registered = Object.values(db.users || {}).find((x) =>
+    String(x?.username || "").toLowerCase() === key);
+  return registered ? normalizeKnownUser({ ...registered, premiumKnown: true }, "terdaftar") : null;
+}
+function rememberSeenUsers(value, source = "update", depth = 0, seen = new Set()) {
+  if (!value || typeof value !== "object" || depth > 8 || seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) { for (const item of value) rememberSeenUsers(item, source, depth + 1, seen); return; }
+  // Objek user Telegram punya first_name + id; kontak punya user_id.
+  if ((value.first_name || value.firstName) && (value.id || value.user_id)) rememberKnownUser(value, source);
+  for (const [key, item] of Object.entries(value)) {
+    if (item && typeof item === "object")
+      rememberSeenUsers(item, key === "forward_origin" || key === "forward_from" ? "forward" :
+        key === "contact" ? "kontak" : source, depth + 1, seen);
+  }
+}
 function getUser(from) {
+  rememberKnownUser(from, "interaksi");
   const id = String(from.id);
   if (!db.users[id]) {
     db.users[id] = {
@@ -2553,18 +2637,21 @@ function accountStatusLabel(...sources) {
     if (src.is_scam || src.scam) return "Scam";
     if (src.is_fake || src.fake) return "Fake";
     if (src.is_restricted || src.restricted) return "Restricted";
+    if (typeof src.status === "string" && /^(Scam|Fake|Restricted|Bot)$/.test(src.status)) return src.status;
   }
+  for (const src of sources)
+    if (src && typeof src === "object" && (src.is_bot || src.isBot)) return "Bot";
   return "User Normal";
 }
 function idCardInfo(u, extra = {}) {
   const chat = extra.chat || {};
   const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.title || u.name || "-";
   const username = chat.username || u.username || "";
-  const dcId = extra.dcId || dcFromFileId(extra.fileId) || null;
+  const dcId = extra.dcId || u.dcId || dcFromFileId(extra.fileId) || null;
   const accentRaw = chat.profile_accent_color_id != null && chat.profile_accent_color_id >= 0
     ? chat.profile_accent_color_id : chat.accent_color_id;
   const color = profileColorFor(accentRaw, u.id);
-  const status = accountStatusLabel(chat, extra.user, u);
+  const status = extra.status || accountStatusLabel(chat, extra.user, u);
   const premiumTrue = !!(u.isPremium || chat.is_premium || extra.user?.is_premium);
   const premiumKnown = premiumTrue || extra.premiumKnown !== false;
   return {
@@ -2583,14 +2670,16 @@ async function fetchIdCardData(u, opts = {}) {
     tg("getUserProfilePhotos", { user_id: u.id, limit: 1 }).catch(() => null),
   ]);
   const chat = chatById || opts.chat || null;
+  if (chat?.username) rememberKnownUser({ ...chat, premiumKnown: opts.premiumKnown }, "getChat");
   const sizes = Array.isArray(photos?.photos?.[0]) ? photos.photos[0] : [];
   const profileFileIds = sizes.map((x) => x.file_id).filter(Boolean);
   const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id].filter(Boolean);
   const allFileIds = [...profileFileIds, ...chatFileIds];
-  const dcId = allFileIds.map(dcFromFileId).find(Boolean) || null;
+  const dcId = allFileIds.map(dcFromFileId).find(Boolean) || opts.dcId || u.dcId || null;
   const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
   const fileId = picked?.file_id || chatFileIds[0] || null;
-  return { chat, photos, fileId, fileIds: allFileIds, dcId, info: idCardInfo(u, { chat, dcId, fileId, premiumKnown: opts.premiumKnown }) };
+  return { chat, photos, fileId, fileIds: allFileIds, dcId,
+    info: idCardInfo(u, { chat, dcId, fileId, premiumKnown: opts.premiumKnown, status: opts.status }) };
 }
 async function fetchProfilePhotoFileId(u) {
   try {
@@ -3033,31 +3122,39 @@ async function sendIdBannerPhoto(chatId, png, caption, rows) {
   if (!j.ok) throw new Error("sendPhoto: " + (j.description || r.status));
   return j.result;
 }
-// Menu Cek ID (v1.22.3): kartu ID sendiri atau user lain via username.
+// Menu Cek ID (v1.22.4): kartu ID sendiri atau user lain.
 // Transfer Limit hanya ada di menu Fitur, tidak lagi di kartu ID.
+// Catatan resolve username: jalur bot biasa hanya bisa getChat
+// @username untuk channel/supergroup/bot publik dan user yang sudah
+// dikenal bot. Username user pribadi yang belum pernah interaksi
+// tidak bisa di-resolve dari username saja; solusinya cache user
+// dikenal, forward pesan target, share kontak target, ID numerik,
+// atau jalur MTProto opsional bila admin mengaktifkannya sendiri.
 async function showIdMenu(chatId, msgId, u) {
   const rows = [
     [btn("Cek ID Saya", "myid", "success"), btn("Cek ID User Lain", "idother")],
     backRow("features"),
   ];
   const rich = richDoc(richTitle("Cek ID Telegram"),
-    richQuote("Lihat kartu ID kamu, atau cek kartu ID pengguna Telegram lain dari username-nya."),
+    richQuote("Lihat kartu ID kamu, atau cek kartu ID pengguna Telegram lain."),
     richKv([["Cek ID Saya", "Kartu ID akun kamu"],
-      ["Cek ID User Lain", "Kirim @username atau ID Telegram pengguna lain"]]),
+      ["Cek ID User Lain", "Kirim @username, ID Telegram, forward pesan target, atau share kontak target"]]),
     richP("Kartu berisi foto profil, nama, ID, username, data center, warna profil, Premium, status akun, dan estimasi tanggal buat."),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Cek ID Telegram</b>\n<blockquote>Lihat kartu ID kamu, atau cek pengguna lain dari username-nya.</blockquote>\nPilih di bawah.`;
+  const text = `<b>Cek ID Telegram</b>\n<blockquote>Lihat kartu ID kamu, atau cek pengguna lain.</blockquote>\nPilih di bawah.`;
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 async function showIdOtherPrompt(chatId, msgId, u) {
   const rows = [[btn("Batal", "idmenu")], backRow("features")];
   const rich = richDoc(richTitle("Cek ID User Lain"),
-    richP("Kirim username pengguna Telegram yang mau dicek ke chat ini."),
+    richP("Kirim salah satu cara ini ke chat ini:"),
+    richList(["@username pengguna Telegram", "ID Telegram numerik",
+      "Forward pesan dari target ke bot ini", "Share kontak target ke bot ini"], true),
     richKv([["Contoh username", "@archivefikk"], ["Contoh link", "t.me/archivefikk"],
       ["Contoh ID", "8647070655"]]),
-    richQuote("Hanya akun pengguna yang bisa dicek. Channel, grup, dan bot tidak bisa dibuatkan kartu ID."),
+    richQuote("Username user pribadi yang belum pernah interaksi dengan bot ini kadang tidak bisa di-resolve Telegram dari username saja. Kalau itu terjadi, forward pesan target atau share kontaknya, bot langsung bisa membuat kartunya."),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Cek ID User Lain</b>\nKirim username pengguna Telegram ke chat ini.\nContoh: <code>@archivefikk</code>, <code>t.me/archivefikk</code>, atau ID <code>8647070655</code>.`;
+  const text = `<b>Cek ID User Lain</b>\nKirim <code>@username</code>, ID Telegram, forward pesan dari target, atau share kontak target ke chat ini.\nContoh: <code>@archivefikk</code>, <code>t.me/archivefikk</code>, atau ID <code>8647070655</code>.`;
   const m = msgId ? await editRich(chatId, msgId, rich, text, rows) : await sendRich(chatId, rich, text, rows);
   pending.set(u.id, { type: "id_other_input", msgId: m?.message_id || msgId || null });
   return m;
@@ -3074,35 +3171,158 @@ function parseIdLookupInput(text) {
   if (/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(raw)) return { kind: "username", username: raw };
   return null;
 }
+function idTargetFromKnown(known, chat = null) {
+  const registered = db.users[String(known.id)] || null;
+  return {
+    ok: true,
+    target: { id: known.id, name: known.name || registered?.name || "-",
+      username: known.username || registered?.username || "",
+      isPremium: !!(known.isPremium || registered?.isPremium),
+      isBot: !!known.isBot, dcId: known.dcId || null, status: known.status || "" },
+    chat, premiumKnown: !!(known.premiumKnown || registered),
+    dcId: known.dcId || null, status: known.status || "",
+  };
+}
+async function resolveKnownIdTarget(known) {
+  let chat = null;
+  try { chat = await tg("getChat", { chat_id: known.id }); } catch {}
+  if (chat && chat.type && chat.type !== "private")
+    return { ok: false, error: "Itu channel atau grup, bukan akun pengguna. Kartu ID hanya bisa untuk pengguna atau bot Telegram." };
+  const fresh = chat ? normalizeKnownUser({ ...chat, premiumKnown: known.premiumKnown }, "getChat") : null;
+  return idTargetFromKnown(fresh ? { ...known, ...fresh, name: fresh.name || known.name,
+    username: fresh.username || known.username, dcId: known.dcId || fresh.dcId } : known, chat);
+}
+// Jalur MTProto opsional: hanya jalan bila admin mengisi sendiri
+// TELEGRAM_API_ID + TELEGRAM_API_HASH di config panel DAN memasang
+// paket telegram di panel. Tanpa itu fungsi ini langsung null dan
+// bot memakai cache/forward/kontak. Tidak ada dependency wajib.
+let mtprotoClientPromise = null;
+let mtprotoResolverForTest = null;
+function _setMtprotoResolverForTest(fn) { mtprotoResolverForTest = fn || null; }
+function normalizeMtprotoUser(raw, username) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = Number(String(raw.id?.toString?.() ?? raw.id ?? ""));
+  if (!id) return null;
+  const usernames = Array.isArray(raw.usernames) ? raw.usernames.map((x) => x?.username).filter(Boolean) : [];
+  const foundUsername = raw.username || usernames[0] || username || "";
+  const status = raw.scam ? "Scam" : raw.fake ? "Fake" : raw.restricted ? "Restricted" : raw.bot ? "Bot" : "";
+  return normalizeKnownUser({ id, first_name: raw.firstName || raw.first_name,
+    last_name: raw.lastName || raw.last_name, username: foundUsername,
+    is_bot: !!raw.bot, is_premium: raw.premium != null ? !!raw.premium : undefined,
+    premiumKnown: raw.premium != null, dcId: raw.photo?.dcId || raw.photo?.dc_id || null,
+    status }, "mtproto");
+}
+async function resolveUsernameViaMtproto(username) {
+  if (mtprotoResolverForTest) {
+    const raw = await mtprotoResolverForTest(username);
+    return raw ? (raw.id && raw.username !== undefined && raw.name !== undefined
+      ? normalizeKnownUser(raw, "mtproto") : normalizeMtprotoUser(raw, username)) : null;
+  }
+  if (!cfg.telegramApiId || !cfg.telegramApiHash || !cfg.token) return null;
+  try {
+    if (!mtprotoClientPromise) {
+      mtprotoClientPromise = (async () => {
+        const { TelegramClient, TgApi } = require("telegram");
+        const { StringSession } = require("telegram/sessions");
+        const client = new TelegramClient(new StringSession(cfg.telegramSession || ""),
+          cfg.telegramApiId, cfg.telegramApiHash, { connectionRetries: 2 });
+        await client.connect();
+        if (!(await client.checkAuthorization().catch(() => false)))
+          await client.start({ botAuthToken: cfg.token });
+        return { client, TgApi };
+      })().catch((e) => { mtprotoClientPromise = null; throw e; });
+    }
+    const { client, TgApi } = await mtprotoClientPromise;
+    const result = await client.invoke(new TgApi.contacts.ResolveUsername({ username }));
+    const users = Array.isArray(result?.users) ? result.users : [];
+    const raw = users.find((x) => String(x?.username || "").toLowerCase() === username.toLowerCase()) || users[0];
+    const known = normalizeMtprotoUser(raw, username);
+    if (known) rememberKnownUser(known, "mtproto");
+    return known;
+  } catch (e) {
+    console.error("[cek-id] jalur MTProto opsional gagal:", String(e?.message || e).slice(0, 160));
+    return null;
+  }
+}
+const unresolvedUsernameError = (username) =>
+  `Username @${username} belum bisa di-resolve bot ini. Telegram tidak mengizinkan bot mencari user pribadi dari username saja bila user itu belum pernah interaksi dengan bot ini, jadi username-nya mungkin tetap ada. Solusinya: forward pesan target ke bot ini, share kontak target, kirim ID Telegram numeriknya, atau target pernah start bot ini dulu.`;
 async function resolveIdTarget(input, requester) {
   const parsed = typeof input === "string" ? parseIdLookupInput(input) : input;
-  if (!parsed) return { ok: false, error: "Format tidak valid. Kirim @username, t.me/username, atau ID Telegram pengguna lain." };
+  if (!parsed) return { ok: false, error: "Format tidak valid. Kirim @username, t.me/username, ID Telegram, forward pesan target, atau share kontak target." };
+  if (parsed.kind === "user" && parsed.user) {
+    const known = rememberKnownUser(parsed.user, parsed.source || "forward") || normalizeKnownUser(parsed.user);
+    if (!known) return { ok: false, error: "Pengguna dari pesan/kontak itu tidak bisa dibaca. Coba forward pesan lain dari target atau kirim ID Telegram-nya." };
+    if (Number(known.id) === Number(requester.id))
+      return { ok: true, target: requester, chat: null, premiumKnown: true, isSelf: true };
+    return resolveKnownIdTarget(known);
+  }
   if (parsed.kind === "id" && Number(parsed.id) === Number(requester.id))
     return { ok: true, target: requester, chat: null, premiumKnown: true, isSelf: true };
   if (parsed.kind === "username" && requester.username &&
       parsed.username.toLowerCase() === String(requester.username).toLowerCase())
     return { ok: true, target: requester, chat: null, premiumKnown: true, isSelf: true };
+  if (parsed.kind === "username") {
+    // Username bot sendiri: getChat(@bot) sering gagal untuk bot
+    // sendiri, jadi pakai identitas getMe yang di-cache.
+    const wanted = parsed.username.toLowerCase();
+    if (botUsername && wanted === botUsername.toLowerCase()) {
+      const me = await ensureBotIdentity();
+      if (me) return { ok: true,
+        target: { id: me.id, name: [me.first_name, me.last_name].filter(Boolean).join(" ") || "Bot",
+          username: me.username, isPremium: !!me.is_premium, isBot: true, status: "Bot" },
+        chat: { ...me, type: "private" }, premiumKnown: me.is_premium != null, status: "Bot", isBot: true };
+    }
+    // User terdaftar / pernah terlihat bot: cache username -> ID.
+    const known = findKnownUserByUsername(parsed.username);
+    if (known) return resolveKnownIdTarget(known);
+  }
+  if (parsed.kind === "id") {
+    const registered = db.users[String(parsed.id)];
+    if (registered) return resolveKnownIdTarget(normalizeKnownUser({ ...registered, premiumKnown: true }, "terdaftar"));
+    const cached = Object.values(db.knownUsers || {}).find((x) => Number(x?.id) === Number(parsed.id));
+    if (cached) return resolveKnownIdTarget(normalizeKnownUser(cached, cached.source || "cache"));
+  }
   let chat = null;
   try {
     chat = await tg("getChat", { chat_id: parsed.kind === "username" ? "@" + parsed.username : parsed.id });
   } catch {
-    return { ok: false, error: parsed.kind === "username"
-      ? `Username @${parsed.username} tidak ditemukan atau tidak bisa diakses. Periksa lagi ejaannya, atau akun itu mungkin sudah ganti username.`
-      : `ID ${parsed.id} tidak ditemukan atau tidak bisa diakses bot. Coba pakai username-nya.` };
+    if (parsed.kind === "username") {
+      const viaMtproto = await resolveUsernameViaMtproto(parsed.username);
+      if (viaMtproto) return resolveKnownIdTarget(viaMtproto);
+      return { ok: false, error: unresolvedUsernameError(parsed.username) };
+    }
+    return { ok: false, error: `ID ${parsed.id} belum bisa diakses bot ini. ID itu mungkin tetap ada, tetapi bot belum pernah bertemu akunnya. Solusinya: forward pesan target ke bot ini, share kontak target, atau target pernah start bot ini dulu.` };
   }
-  if (!chat || !chat.id) return { ok: false, error: "Pengguna tidak ditemukan atau tidak bisa diakses." };
+  if (!chat || !chat.id) return { ok: false, error: "Pengguna tidak bisa diakses bot ini. Coba forward pesan target atau share kontaknya." };
   if (chat.type && chat.type !== "private")
-    return { ok: false, error: "Itu channel atau grup, bukan akun pengguna. Kartu ID hanya bisa untuk pengguna Telegram." };
-  if (chat.is_bot) return { ok: false, error: "Itu akun bot, bukan pengguna. Kartu ID hanya bisa untuk pengguna Telegram." };
-  const registered = db.users[String(chat.id)] || null;
-  const premiumKnown = !!(registered || chat.is_premium != null);
-  const target = {
-    id: chat.id,
-    name: [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.title || registered?.name || "-",
-    username: chat.username || registered?.username || (parsed.kind === "username" ? parsed.username : ""),
-    isPremium: !!(registered?.isPremium || chat.is_premium),
-  };
-  return { ok: true, target, chat, premiumKnown, isSelf: Number(chat.id) === Number(requester.id) };
+    return { ok: false, error: "Itu channel atau grup, bukan akun pengguna. Kartu ID hanya bisa untuk pengguna atau bot Telegram." };
+  const known = rememberKnownUser({ ...chat, premiumKnown: chat.is_premium != null }, "getChat") ||
+    normalizeKnownUser(chat);
+  const resolved = idTargetFromKnown(known, chat);
+  resolved.isSelf = Number(chat.id) === Number(requester.id);
+  resolved.isBot = !!chat.is_bot;
+  if (chat.is_bot) resolved.status = "Bot";
+  return resolved;
+}
+function extractIdTargetFromMessage(msg) {
+  if (!msg || typeof msg !== "object") return null;
+  const origin = msg.forward_origin;
+  if (origin?.type === "user" && origin.sender_user)
+    return { ok: true, input: { kind: "user", user: origin.sender_user, source: "forward" } };
+  if (origin?.type === "hidden_user" || msg.forward_sender_name)
+    return { ok: false, error: "Pesan itu diteruskan dengan privasi forward tersembunyi, jadi pengirim aslinya tidak diberikan Telegram ke bot. Solusinya: share kontak target, kirim ID Telegram numeriknya, atau target pernah start bot ini dulu." };
+  if (origin?.type === "chat" || origin?.type === "channel" || msg.forward_from_chat)
+    return { ok: false, error: "Pesan itu berasal dari channel atau grup, bukan akun pengguna. Forward pesan yang dikirim langsung oleh target, atau share kontak target." };
+  if (msg.forward_from)
+    return { ok: true, input: { kind: "user", user: msg.forward_from, source: "forward" } };
+  if (msg.contact) {
+    if (msg.contact.user_id)
+      return { ok: true, input: { kind: "user", source: "kontak",
+        user: { id: msg.contact.user_id, first_name: msg.contact.first_name,
+          last_name: msg.contact.last_name } } };
+    return { ok: false, error: "Kontak itu tidak punya ID Telegram yang bisa dibaca bot, kemungkinan hanya kontak nomor telepon. Solusinya: forward pesan target ke bot ini atau kirim ID Telegram numeriknya." };
+  }
+  return null;
 }
 async function showIdLookupError(chatId, msgId, message) {
   const rows = [[btn("Coba Lagi", "idother", "success"), btn("Cek ID Saya", "myid")], backRow("features")];
@@ -3114,7 +3334,7 @@ async function showIdOther(chatId, msgId, u, input) {
   const resolved = await resolveIdTarget(input, u);
   if (!resolved.ok) return showIdLookupError(chatId, msgId, resolved.error);
   return showIdCard(chatId, msgId, u, resolved.target,
-    { chat: resolved.chat, premiumKnown: resolved.premiumKnown });
+    { chat: resolved.chat, premiumKnown: resolved.premiumKnown, dcId: resolved.dcId, status: resolved.status });
 }
 async function showId(chatId, msgId, u) {
   return showIdCard(chatId, msgId, u, u, { premiumKnown: true });
@@ -3122,7 +3342,7 @@ async function showId(chatId, msgId, u) {
 async function showIdCard(chatId, msgId, requester, target, opts = {}) {
   const u = target;
   const data = await fetchIdCardData(u, opts).catch(() =>
-    ({ info: idCardInfo(u, { chat: opts.chat, premiumKnown: opts.premiumKnown }), fileId: null }));
+    ({ info: idCardInfo(u, { chat: opts.chat, premiumKnown: opts.premiumKnown, dcId: opts.dcId, status: opts.status }), fileId: null }));
   const info = data.info;
   const rows = [[copyBtn("Salin ID", String(u.id))]];
   const username = info.username !== "-" ? info.username.slice(1) : u.username;
@@ -3518,11 +3738,22 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
 }
 
 async function handleText(msg) {
+  rememberSeenUsers(msg, "pesan");
   const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
   const chatId = msg.chat.id;
   const text = (msg.text || "").trim();
   if (u.banned && !isAdmin(u.id)) return send(chatId, `Akun kamu diblokir admin.`);
+  // Forward pesan/kontak saat prompt Cek ID User Lain: ini jalur utama
+  // untuk user pribadi yang username-nya tidak bisa di-resolve bot.
+  const pendingNow = pending.get(u.id);
+  const forwardedTarget = extractIdTargetFromMessage(msg);
+  if (pendingNow?.type === "id_other_input" && forwardedTarget) {
+    pending.delete(u.id);
+    if (!isAdmin(u.id) && !(await gateForceJoin(chatId, null, u))) return;
+    if (!forwardedTarget.ok) return showIdLookupError(chatId, pendingNow.msgId || null, forwardedTarget.error);
+    return showIdOther(chatId, pendingNow.msgId || null, u, forwardedTarget.input);
+  }
   if (text.startsWith("/")) {
     const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
     pending.delete(u.id);
@@ -3552,7 +3783,11 @@ async function handleText(msg) {
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") {
       const arg = text.split(/\s+/).slice(1).join(" ");
-      return arg ? showIdOther(chatId, null, u, arg) : showIdMenu(chatId, null, u);
+      if (arg) return showIdOther(chatId, null, u, arg);
+      if (forwardedTarget) return forwardedTarget.ok
+        ? showIdOther(chatId, null, u, forwardedTarget.input)
+        : showIdLookupError(chatId, null, forwardedTarget.error);
+      return showIdMenu(chatId, null, u);
     }
     if (cmd === "/transfer") {
       const parsed = parseTransferInput(text.split(/\s+/).slice(1).join(" "));
@@ -3953,7 +4188,19 @@ async function showAdminSettings(chatId, msgId) {
 }
 
 // ---------- callback ----------
+async function handleMessage(msg) {
+  rememberSeenUsers(msg, "pesan");
+  if (!msg?.from?.id || !msg?.chat?.id) return;
+  const extracted = extractIdTargetFromMessage(msg);
+  const pendingNow = pending.get(msg.from.id);
+  if (extracted && pendingNow?.type === "id_other_input") return handleText({ ...msg, text: msg.text || "" });
+  if (msg.text) return handleText(msg);
+  // Pesan non-teks lain (foto/stiker/dll) di luar prompt Cek ID tidak
+  // perlu dibalas menu; user yang terlihat tetap masuk cache username.
+  return;
+}
 async function handleCallbackInner(cb, answer) {
+  rememberSeenUsers(cb, "callback");
   const u = getUser(cb.from);
   const chatId = cb.message.chat.id, msgId = cb.message.message_id;
   const data = cb.data || "";
@@ -4648,7 +4895,8 @@ async function sendDocument(chatId, filename, content, caption, mimeType = "text
 const inflight = new Set();
 function dispatchUpdate(up) {
   const run = (async () => {
-    if (up.message?.text) await handleText(up.message);
+    rememberSeenUsers(up, "update");
+    if (up.message) await handleMessage(up.message);
     else if (up.callback_query) await handleCallback(up.callback_query);
   })().catch((e) => console.error("update error:", e.message));
   inflight.add(run);
@@ -4749,7 +4997,7 @@ async function main() {
   if (!cfg.adminIds.length) console.error("Peringatan: ADMIN_IDS kosong, tidak ada admin.");
   if (!serviceConfigured()) console.error("Peringatan: kunci layanan kosong, generate/aktivasi tidak jalan.");
   const me = await tg("getMe");
-  setBotUsername(me.username);
+  setBotIdentity(me);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
   startAutoBackupScheduler();
   checkMaintenanceTransition();
@@ -4761,7 +5009,7 @@ async function main() {
     { command: "start", description: "Buka menu utama" },
     { command: "menu", description: "Menu utama" },
     { command: "bantuan", description: "Cara penggunaan" },
-    { command: "id", description: "Cek ID kamu atau user lain via username" },
+    { command: "id", description: "Cek ID kamu atau user lain" },
     { command: "referral", description: "Link referral dan tukar poin" },
     { command: "leaderboard", description: "Peringkat referral, generate, magic link, poin" },
     { command: "klaim", description: "Klaim bonus limit harian" },
@@ -4780,7 +5028,9 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
+  rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
+  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
