@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.22.1-maintenance-transfer-idbanner";
+const BOT_VERSION = "1.22.2-idcard-dc-estimasi";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -2445,7 +2445,7 @@ async function showFeatures(chatId, msgId, u) {
       ["Riwayat", "Akun tersimpan + export"],
       ["Inbox", "Baca inbox akun terakhir langsung di bot"],
       ["Status Server", "Server normal + up time"],
-      ["Cek ID Saya", "Banner profil, ID, DC, tahun dibuat, Premium, label scam"],
+      ["Cek ID Saya", "Kartu ID: foto, DC, warna profil, estimasi buat, Premium, status akun"],
       ["Transfer Limit", "Kirim limit ke user lain, bebas tanpa batas"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
       ["Leaderboard", "Peringkat referral, generate, magic link, poin"],
@@ -2461,32 +2461,134 @@ async function showFeatures(chatId, msgId, u) {
   return msgId ? editRich(chatId, msgId, rich, text, featureMenuRows(u))
     : sendRich(chatId, rich, text, featureMenuRows(u));
 }
-// Cek ID banner (v1.22): foto profil user jadi banner foto + caption
-// berisi nama, ID, DC, perkiraan tahun dibuat, status Premium, label
-// scam. Telegram tidak memberi DC, tanggal daftar persis, dan label
-// scam ke bot, jadi ketiganya ditampilkan jujur apa adanya: tahun hanya
-// perkiraan kasar dari rentang ID, DC dan label scam tidak tersedia dari
-// Telegram (bukan klaim akun bersih). Tanpa foto profil memakai banner
-// galaxy bawaan. Tombol copy/back tetap ada; klik dari pesan foto
-// ditangani editRich (hapus foto, kirim layar rich baru).
-function estimateAccountYear(id) {
-  const n = Number(id) || 0;
-  const ranges = [[10000000, 2013], [50000000, 2014], [100000000, 2015], [200000000, 2016],
-    [350000000, 2017], [500000000, 2018], [800000000, 2019], [1100000000, 2020],
-    [1400000000, 2021], [2000000000, 2022], [5500000000, 2023], [7000000000, 2024],
-    [8500000000, 2025], [Infinity, 2026]];
-  return ranges.find(([max]) => n < max)[1];
+// Cek ID kartu (v1.22.2): banner digenerate sebagai gambar berisi foto
+// profil, nama, ID, username, DC, warna profil, Premium, status akun,
+// dan estimasi tanggal buat. DC didecode dari file_id foto profil
+// (blob TL Telegram: base64url + RLE, int32 tipe lalu int32 DC).
+// Estimasi tanggal adalah interpolasi anchor ID->tanggal, bukan tanggal
+// daftar resmi Telegram. Status scam/fake hanya ditampilkan bila field
+// itu benar-benar ada di respons Telegram; selain itu User Normal.
+const ACCOUNT_DATE_ANCHORS = [
+  [1000000, "2013-08-14"], [10000000, "2013-12-01"], [65000000, "2014-12-01"],
+  [150000000, "2015-12-01"], [300000000, "2016-12-01"], [400000000, "2017-12-01"],
+  [550000000, "2018-12-01"], [850000000, "2019-12-01"], [1100000000, "2020-12-01"],
+  [2100000000, "2021-11-01"], [5000000000, "2022-01-01"], [5800000000, "2023-01-01"],
+  [6700000000, "2024-01-01"], [7700000000, "2025-01-01"], [8200000000, "2025-05-01"],
+  [8647070655, "2025-08-24"], [9000000000, "2025-11-15"], [9500000000, "2026-03-01"],
+  [10000000000, "2026-07-01"],
+].map(([id, d]) => [id, Date.parse(d + "T00:00:00Z")]);
+function estimateAccountDate(id) {
+  const n = Math.max(0, Number(id) || 0);
+  const a = ACCOUNT_DATE_ANCHORS;
+  let t;
+  if (n <= a[0][0]) t = a[0][1];
+  else if (n >= a[a.length - 1][0]) {
+    const [x1, y1] = a[a.length - 2], [x2, y2] = a[a.length - 1];
+    t = y2 + (n - x2) * (y2 - y1) / (x2 - x1);
+  } else {
+    const i = a.findIndex(([x]) => n <= x);
+    const [x1, y1] = a[i - 1], [x2, y2] = a[i];
+    t = y1 + (n - x1) * (y2 - y1) / (x2 - x1);
+  }
+  return new Date(Math.min(t, Date.now()));
 }
-function idCardInfo(u) {
+const ID_MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+  "Agustus", "September", "Oktober", "November", "Desember"];
+function estimateAccountDateLabel(id) {
+  const d = estimateAccountDate(id);
+  return `${d.getUTCDate()} ${ID_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+function estimateAccountYear(id) { return estimateAccountDate(id).getUTCFullYear(); }
+// Parser file_id Telegram: base64url, RLE (0x00 + jumlah nol), lalu
+// int32 tipe file (byte tinggi bisa berisi flag/sumber foto) dan int32
+// DC id. Cukup untuk mengambil DC foto profil tanpa dependency.
+function parseTelegramFileId(fileId) {
+  try {
+    const raw = String(fileId || "").trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(raw) || raw.length < 12) return null;
+    const packed = Buffer.from(raw, "base64url");
+    const out = [];
+    for (let i = 0; i < packed.length; i++) {
+      if (packed[i] === 0) {
+        if (i + 1 >= packed.length) return null;
+        const count = packed[++i];
+        for (let j = 0; j < count; j++) out.push(0);
+      } else out.push(packed[i]);
+      if (out.length > 4096) return null;
+    }
+    const buf = Buffer.from(out);
+    if (buf.length < 24) return null;
+    const typeRaw = buf.readInt32LE(0);
+    const type = typeRaw & 0xffffff;
+    const dcId = buf.readInt32LE(4);
+    if (type < 0 || type > 40 || dcId < 1 || dcId > 5) return null;
+    return { type, typeRaw, dcId };
+  } catch { return null; }
+}
+const dcFromFileId = (fileId) => parseTelegramFileId(fileId)?.dcId || null;
+const PROFILE_COLORS = [
+  { id: 0, name: "Merah", rgb: [255, 82, 82] },
+  { id: 1, name: "Oranye", rgb: [255, 145, 60] },
+  { id: 2, name: "Ungu", rgb: [176, 96, 255] },
+  { id: 3, name: "Hijau", rgb: [70, 210, 110] },
+  { id: 4, name: "Cyan", rgb: [50, 205, 225] },
+  { id: 5, name: "Biru", rgb: [70, 140, 255] },
+  { id: 6, name: "Pink", rgb: [255, 82, 165] },
+];
+function profileColorFor(accentColorId, userId) {
+  const raw = accentColorId == null || accentColorId === "" ? NaN : Number(accentColorId);
+  if (Number.isInteger(raw) && raw >= 0 && raw <= 6) return PROFILE_COLORS[raw];
+  if (Number.isInteger(raw) && raw > 6) {
+    // Warna aksen lanjutan Telegram: pakai warna dasar terdekat sebagai
+    // aksen kartu, nama tetap menyebut id warnanya.
+    const base = PROFILE_COLORS[raw % 7];
+    return { id: raw, name: `Warna ${raw}`, rgb: base.rgb };
+  }
+  // Default Telegram untuk nama/warna profil mengikuti ID mod 7.
+  return PROFILE_COLORS[Math.abs(Number(userId) || 0) % 7];
+}
+function accountStatusLabel(...sources) {
+  for (const src of sources) {
+    if (!src || typeof src !== "object") continue;
+    if (src.is_scam || src.scam) return "Scam";
+    if (src.is_fake || src.fake) return "Fake";
+    if (src.is_restricted || src.restricted) return "Restricted";
+  }
+  return "User Normal";
+}
+function idCardInfo(u, extra = {}) {
+  const chat = extra.chat || {};
+  const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ") || u.name || "-";
+  const username = chat.username || u.username || "";
+  const dcId = extra.dcId || dcFromFileId(extra.fileId) || null;
+  const accentRaw = chat.profile_accent_color_id != null && chat.profile_accent_color_id >= 0
+    ? chat.profile_accent_color_id : chat.accent_color_id;
+  const color = profileColorFor(accentRaw, u.id);
+  const status = accountStatusLabel(chat, extra.user, u);
+  const premium = !!(u.isPremium || chat.is_premium || extra.user?.is_premium);
   return {
-    name: u.name || "-",
-    username: u.username ? "@" + u.username : "-",
-    id: String(u.id),
-    dc: "Tidak tersedia dari Telegram",
-    year: `${estimateAccountYear(u.id)} (perkiraan dari ID)`,
-    premium: u.isPremium ? "Premium" : "Bukan Premium",
-    scam: "Tidak terdeteksi / tidak tersedia",
+    name, username: username ? "@" + username : "-", id: String(u.id),
+    dcId, dc: dcId ? `DC - ${dcId}` : "DC tidak terdeteksi",
+    color, colorName: color.name, accentColorId: color.id,
+    premium: premium ? "Ya" : "Tidak", isPremium: premium,
+    status, scam: status,
+    estimate: estimateAccountDateLabel(u.id),
+    year: estimateAccountDateLabel(u.id),
   };
+}
+async function fetchIdCardData(u) {
+  const [chat, photos] = await Promise.all([
+    tg("getChat", { chat_id: u.id }).catch(() => null),
+    tg("getUserProfilePhotos", { user_id: u.id, limit: 1 }).catch(() => null),
+  ]);
+  const sizes = Array.isArray(photos?.photos?.[0]) ? photos.photos[0] : [];
+  const profileFileIds = sizes.map((x) => x.file_id).filter(Boolean);
+  const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id].filter(Boolean);
+  const allFileIds = [...profileFileIds, ...chatFileIds];
+  const dcId = allFileIds.map(dcFromFileId).find(Boolean) || null;
+  const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
+  const fileId = picked?.file_id || chatFileIds[0] || null;
+  return { chat, photos, fileId, fileIds: allFileIds, dcId, info: idCardInfo(u, { chat, dcId, fileId }) };
 }
 async function fetchProfilePhotoFileId(u) {
   try {
@@ -2499,7 +2601,7 @@ async function fetchProfilePhotoFileId(u) {
   } catch {}
   return null;
 }
-// ---------- banner kartu ID generate gambar (v1.22.1) ----------
+// ---------- banner kartu ID generate gambar (v1.22.2) ----------
 // Banner PNG digenerate sendiri di bot (pure JS, tanpa dependency):
 // foto profil diunduh lalu di-composite ke banner, semua data di-render
 // sebagai teks DI DALAM gambar. Decoder JPEG baseline + PNG ditulis
@@ -2776,7 +2878,9 @@ const bannerTextClean = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300
 function drawIdBanner(info, photo) {
   const W = ID_BANNER_W, H = ID_BANNER_H;
   const px = new Uint8ClampedArray(W * H * 4);
+  const accent = info.color?.rgb || [255, 82, 165];
   const setPx = (x, y, r, g, b, a = 255) => {
+    x = Math.round(x); y = Math.round(y);
     if (x < 0 || y < 0 || x >= W || y >= H) return;
     const o = (y * W + x) * 4, alpha = a / 255;
     px[o] = r * alpha + px[o] * (1 - alpha);
@@ -2784,93 +2888,127 @@ function drawIdBanner(info, photo) {
     px[o + 2] = b * alpha + px[o + 2] * (1 - alpha);
     px[o + 3] = 255;
   };
-  // Latar galaxy: gradasi diagonal + nebula + bintang deterministik.
+  // Latar gelap dengan glow warna profil, mirip kartu referensi.
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const t = (x / W * 0.65 + y / H * 0.35);
-    const o = (y * W + x) * 4;
-    px[o] = 8 + 38 * t; px[o + 1] = 10 + 18 * (1 - t); px[o + 2] = 38 + 72 * t; px[o + 3] = 255;
+    const t = x / W * 0.55 + y / H * 0.45, o = (y * W + x) * 4;
+    px[o] = 10 + 18 * t; px[o + 1] = 11 + 10 * (1 - t); px[o + 2] = 24 + 28 * t; px[o + 3] = 255;
   }
-  const glow = (cx, cy, radius, r, g, b, strength) => {
+  const glow = (cx, cy, radius, rgb, strength) => {
     for (let y = Math.max(0, cy - radius); y < Math.min(H, cy + radius); y++)
       for (let x = Math.max(0, cx - radius); x < Math.min(W, cx + radius); x++) {
         const d = Math.hypot(x - cx, y - cy) / radius;
-        if (d < 1) setPx(x, y, r, g, b, Math.round(strength * (1 - d) * (1 - d)));
+        if (d < 1) setPx(x, y, rgb[0], rgb[1], rgb[2], Math.round(strength * (1 - d) * (1 - d)));
       }
   };
-  glow(1080, 90, 420, 0, 190, 255, 90);
-  glow(180, 650, 380, 150, 60, 255, 80);
-  glow(650, 360, 520, 40, 80, 255, 42);
-  let seed = 1234567;
-  const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  for (let i = 0; i < 420; i++) {
-    const x = Math.floor(rand() * W), y = Math.floor(rand() * H), s = rand() > 0.92 ? 2 : 1;
-    for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++)
-      setPx(x + dx, y + dy, 255, 255, 255, 120 + Math.floor(rand() * 135));
-  }
+  glow(1160, 40, 430, accent, 82);
+  glow(80, 700, 360, [70, 90, 255], 46);
   const rect = (x0, y0, w, h, r, g, b, a = 255) => {
-    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) setPx(x, y, r, g, b, a);
+    for (let y = Math.round(y0); y < y0 + h; y++) for (let x = Math.round(x0); x < x0 + w; x++) setPx(x, y, r, g, b, a);
   };
-  // Panel + border.
-  rect(36, 36, W - 72, H - 72, 6, 12, 34, 150);
-  rect(36, 36, W - 72, 3, 0, 220, 255); rect(36, H - 39, W - 72, 3, 0, 220, 255);
-  rect(36, 36, 3, H - 72, 0, 220, 255); rect(W - 39, 36, 3, H - 72, 0, 220, 255);
-  const drawText = (text, x, y, scale, r, g, b) => {
+  const roundedRect = (x0, y0, w, h, radius, r, g, b, a = 255) => {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+      const cx = Math.max(x0 + radius, Math.min(x, x0 + w - radius - 1));
+      const cy = Math.max(y0 + radius, Math.min(y, y0 + h - radius - 1));
+      if (Math.hypot(x - cx, y - cy) <= radius) setPx(x, y, r, g, b, a);
+    }
+  };
+  const circle = (cx, cy, radius, r, g, b, a = 255) => {
+    for (let y = cy - radius; y <= cy + radius; y++)
+      for (let x = cx - radius; x <= cx + radius; x++)
+        if (Math.hypot(x - cx, y - cy) <= radius) setPx(x, y, r, g, b, a);
+  };
+  const ring = (cx, cy, radius, width, rgb) => {
+    for (let y = cy - radius - width; y <= cy + radius + width; y++)
+      for (let x = cx - radius - width; x <= cx + radius + width; x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        if (d <= radius + width && d > radius) setPx(x, y, rgb[0], rgb[1], rgb[2]);
+      }
+  };
+  const clean = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9 @.,:\-\/()+_!?#%&'=]/g, "?").trim();
+  const charScale = (ch, scale) => /[a-z]/.test(ch) ? Math.max(1, Math.round(scale * 0.78)) : scale;
+  const textWidth = (text, scale) => [...clean(text)].reduce((sum, ch) => sum + 6 * charScale(ch, scale), 0);
+  const drawText = (text, x, y, scale, rgb) => {
     let cx = x;
-    for (const ch of bannerTextClean(text)) {
-      const glyph = BANNER_FONT[ch] || BANNER_FONT["?"];
+    for (const ch of clean(text)) {
+      const cs = charScale(ch, scale);
+      const glyph = BANNER_FONT[ch.toUpperCase()] || BANNER_FONT["?"];
+      const yOff = y + (7 * scale - 7 * cs);
       for (let row = 0; row < 7; row++) for (let col = 0; col < 5; col++)
-        if (glyph[row][col] === "1") rect(cx + col * scale, y + row * scale, scale, scale, r, g, b);
-      cx += 6 * scale;
+        if (glyph[row][col] === "1") rect(cx + col * cs, yOff + row * cs, cs, cs, rgb[0], rgb[1], rgb[2]);
+      cx += 6 * cs;
     }
     return cx - x;
   };
-  const textWidth = (text, scale) => bannerTextClean(text).length * 6 * scale;
   const fitText = (text, scale, maxW) => {
-    let t = bannerTextClean(text);
+    let t = clean(text);
     while (t.length > 3 && textWidth(t, scale) > maxW) t = t.slice(0, -1);
     return t;
   };
-  // Foto profil lingkaran di kiri (atau inisial bila tidak ada foto).
-  const pcx = 262, pcy = 352, prad = 188;
-  for (let y = pcy - prad - 8; y <= pcy + prad + 8; y++)
-    for (let x = pcx - prad - 8; x <= pcx + prad + 8; x++) {
-      const d = Math.hypot(x - pcx, y - pcy);
-      if (d <= prad + 7 && d > prad) setPx(x, y, 0, 220, 255);
-      else if (d <= prad) {
-        if (photo?.width && photo?.height) {
-          const side = Math.min(photo.width, photo.height);
-          const sx = Math.floor((photo.width - side) / 2 + (x - (pcx - prad)) / (prad * 2) * side);
-          const sy = Math.floor((photo.height - side) / 2 + (y - (pcy - prad)) / (prad * 2) * side);
-          const so = (Math.min(photo.height - 1, Math.max(0, sy)) * photo.width +
-            Math.min(photo.width - 1, Math.max(0, sx))) * 4;
-          setPx(x, y, photo.data[so], photo.data[so + 1], photo.data[so + 2]);
-        } else setPx(x, y, 24, 42, 92);
+  // Kartu utama.
+  roundedRect(48, 34, W - 96, H - 86, 34, 24, 27, 43, 238);
+  roundedRect(48, 34, W - 96, 4, 2, accent[0], accent[1], accent[2], 110);
+  // Foto profil lingkaran kiri + ring warna profil.
+  const pcx = 252, pcy = 356, prad = 150;
+  ring(pcx, pcy, prad, 7, accent);
+  for (let y = pcy - prad; y <= pcy + prad; y++)
+    for (let x = pcx - prad; x <= pcx + prad; x++) {
+      if (Math.hypot(x - pcx, y - pcy) > prad) continue;
+      if (photo?.width && photo?.height) {
+        const side = Math.min(photo.width, photo.height);
+        const sx = Math.floor((photo.width - side) / 2 + (x - (pcx - prad)) / (prad * 2) * side);
+        const sy = Math.floor((photo.height - side) / 2 + (y - (pcy - prad)) / (prad * 2) * side);
+        const so = (Math.min(photo.height - 1, Math.max(0, sy)) * photo.width +
+          Math.min(photo.width - 1, Math.max(0, sx))) * 4;
+        setPx(x, y, photo.data[so], photo.data[so + 1], photo.data[so + 2]);
+      } else {
+        const t = (x - (pcx - prad)) / (prad * 2);
+        setPx(x, y, 50 + accent[0] * 0.35 * t, 190 - 70 * t, 215 - 40 * t);
       }
     }
   if (!photo?.width) {
-    const initials = bannerTextClean(info.name).split(/\s+/).filter(Boolean).slice(0, 2)
-      .map((w) => w[0]).join("") || "?";
-    drawText(initials, pcx - textWidth(initials, 14) / 2, pcy - 49, 14, 180, 240, 255);
+    const initials = clean(info.name).split(/\s+/).filter(Boolean).slice(0, 2)
+      .map((w) => w[0].toUpperCase()).join("") || "?";
+    drawText(initials, pcx - textWidth(initials, 13) / 2, pcy - 46, 13, [255, 255, 255]);
   }
-  drawText("FIKMOTION", 512, 64, 7, 0, 225, 255);
-  drawText("KARTU ID TELEGRAM", 512, 128, 4, 255, 255, 255);
-  rect(512, 172, 700, 3, 0, 220, 255);
+  // Judul + garis aksen.
+  drawText("TELEGRAM CARD ID", 452, 62, 5, [245, 247, 255]);
+  rect(452, 112, 150, 4, accent[0], accent[1], accent[2]);
+  rect(602, 112, 560, 2, 90, 96, 125, 170);
+  const status = info.status || "User Normal";
+  const displayName = status === "User Normal" ? info.name : `${info.name} [${status.toUpperCase()}]`;
   const rows = [
-    ["NAMA", info.name], ["USERNAME", info.username], ["ID TELEGRAM", info.id],
-    ["DC", info.dc], ["TAHUN DIBUAT", info.year],
-    ["TELEGRAM PREMIUM", info.premium], ["LABEL SCAM", info.scam],
+    ["NAMA LENGKAP", displayName, [245, 247, 255]],
+    ["USER ID", info.id, accent],
+    ["USERNAME", info.username, [245, 247, 255]],
+    ["DATA CENTER", info.dc, accent],
+    ["WARNA PROFIL", info.colorName || "Pink", [245, 247, 255]],
+    ["PREMIUM ACCOUNT", info.premium, [245, 247, 255]],
+    ["STATUS AKUN", status, status === "User Normal" ? [245, 247, 255] : [255, 82, 82]],
+    ["ESTIMASI BUAT", info.estimate || info.year, [245, 247, 255]],
   ];
-  let ry = 196;
-  for (const [label, value] of rows) {
-    drawText(label, 512, ry, 2, 120, 220, 255);
-    drawText(fitText(value, 3, 700), 512, ry + 22, 3, 255, 255, 255);
-    ry += 66;
+  let ry = 132;
+  for (const [label, value, rgb] of rows) {
+    roundedRect(452, ry, 712, 52, 10, 38, 42, 62, 235);
+    drawText(label, 478, ry + 17, 2, [165, 172, 198]);
+    const valueX = 748;
+    drawText(fitText(value, 3, label === "WARNA PROFIL" ? 150 : 392), valueX, ry + 14, 3, rgb);
+    if (label === "WARNA PROFIL") {
+      let dx = 948;
+      for (const c of PROFILE_COLORS) {
+        circle(dx, ry + 26, 10, c.rgb[0], c.rgb[1], c.rgb[2]);
+        if (c.id === (info.accentColorId ?? info.color?.id)) ring(dx, ry + 26, 13, 3, [255, 255, 255]);
+        dx += 30;
+      }
+    }
+    ry += 60;
   }
-  drawText("FIKMOTION PREMIUM", 70, H - 72, 2, 150, 200, 255);
+  const footer = "ID CARD BY FIKMOTION";
+  drawText(footer, (W - textWidth(footer, 2)) / 2, H - 42, 2, [150, 156, 180]);
   return { width: W, height: H, data: px };
 }
-async function fetchProfilePhotoPixels(u) {
-  const fileId = await fetchProfilePhotoFileId(u);
+async function fetchProfilePhotoPixels(u, fileIdOverride) {
+  const fileId = fileIdOverride || await fetchProfilePhotoFileId(u);
   if (!fileId || !cfg.token) return null;
   const file = await tg("getFile", { file_id: fileId });
   if (!file?.file_path || (file.file_size && file.file_size > 8 * 1024 * 1024)) return null;
@@ -2894,43 +3032,45 @@ async function sendIdBannerPhoto(chatId, png, caption, rows) {
   return j.result;
 }
 async function showId(chatId, msgId, u) {
-  const info = idCardInfo(u);
+  const data = await fetchIdCardData(u).catch(() => ({ info: idCardInfo(u), fileId: null }));
+  const info = data.info;
   const rows = [[copyBtn("Salin ID", String(u.id))]];
-  if (u.username) rows[0].push(copyBtn("Salin Username", "@" + u.username));
+  const username = info.username !== "-" ? info.username.slice(1) : u.username;
+  if (username) rows[0].push(copyBtn("Salin Username", "@" + username));
   rows.push([btn("Transfer Limit", "transfer", "success")], backRow("features"));
-  const caption = `<b>Kartu ID Telegram</b>\n` +
-    `Nama: <b>${esc(info.name)}</b>\n` +
+  const caption = `<b>TELEGRAM CARD ID</b>\n` +
+    `Nama Lengkap: <b>${esc(info.name)}</b>\n` +
+    `User ID: <code>${info.id}</code>\n` +
     `Username: <b>${esc(info.username)}</b>\n` +
-    `ID Telegram: <code>${info.id}</code>\n` +
-    `DC: <b>${esc(info.dc)}</b>\n` +
-    `Tahun dibuat: <b>${esc(info.year)}</b>\n` +
-    `Telegram Premium: <b>${esc(info.premium)}</b>\n` +
-    `Label scam: <b>${esc(info.scam)}</b>\n\n` +
+    `Data Center: <b>${esc(info.dc)}</b>\n` +
+    `Warna Profil: <b>${esc(info.colorName)}</b>\n` +
+    `Premium Account: <b>${esc(info.premium)}</b>\n` +
+    `Status Akun: <b>${esc(info.status)}</b>\n` +
+    `Estimasi Buat: <b>${esc(info.estimate)}</b>\n\n` +
     `Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
   try {
-    // Banner generate: foto profil + semua data ter-render DI DALAM gambar.
     if (!cfg.token) throw new Error("token belum diisi");
-    const pixels = await fetchProfilePhotoPixels(u).catch(() => null);
+    const pixels = await fetchProfilePhotoPixels(u, data.fileId).catch(() => null);
     const banner = drawIdBanner(info, pixels);
     const png = encodePngImage(banner.width, banner.height, banner.data);
     if (msgId) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
     return await sendIdBannerPhoto(chatId, png,
-      `<b>Kartu ID Telegram</b>\nID Telegram: <code>${info.id}</code>\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`, rows);
+      `<b>TELEGRAM CARD ID</b>\nUser ID: <code>${info.id}</code>\nData Center: <b>${esc(info.dc)}</b> | Estimasi Buat: <b>${esc(info.estimate)}</b>\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`, rows);
   } catch {
     try {
-      const photo = (await fetchProfilePhotoFileId(u)) || DASHBOARD_BANNER_URL;
+      const photo = data.fileId || (await fetchProfilePhotoFileId(u)) || DASHBOARD_BANNER_URL;
       if (msgId) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
       return await tg("sendPhoto", { chat_id: chatId, photo, caption: cleanDisplay(caption),
         parse_mode: "HTML", reply_markup: kb(rows) });
     } catch {
-    // Foto ditolak: rich message dengan banner galaxy + data yang sama.
-    const rich = richBannerImg() + richDoc(richTitle("Kartu ID Telegram"),
-      `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
-      richKv([["Nama", info.name], ["Username", info.username], ["ID Telegram", info.id],
-        ["DC", info.dc], ["Tahun dibuat", info.year], ["Telegram Premium", info.premium],
-        ["Label scam", info.scam]]),
-      richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
-      richFooter(nowWIB(Date.now())));
+      const rich = richBannerImg() + richDoc(richTitle("TELEGRAM CARD ID"),
+        `<p>Pengguna: ${mentionLink(u.id, info.name, username)}</p>`,
+        richKv([["Nama Lengkap", info.name], ["User ID", info.id], ["Username", info.username],
+          ["Data Center", info.dc], ["Warna Profil", info.colorName],
+          ["Premium Account", info.premium], ["Status Akun", info.status],
+          ["Estimasi Buat", info.estimate]]),
+        richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
+        richFooter(nowWIB(Date.now())));
       return sendRich(chatId, rich, caption, rows);
     }
   }
@@ -3152,7 +3292,7 @@ Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
 
 <b>5. Transfer Limit dan Cek ID</b>
-Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID Saya menampilkan banner foto profil berisi nama, ID, DC, perkiraan tahun dibuat, status Telegram Premium, dan label scam. Saat maintenance aktif, generate dan magic link ditahan sampai selesai, admin tetap bisa memakai bot.
+Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID Saya menampilkan kartu ID berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, generate dan magic link ditahan sampai selesai, admin tetap bisa memakai bot.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -3903,7 +4043,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID Saya untuk banner profil berisi ID, DC, perkiraan tahun dibuat, status Premium, dan label scam. Saat maintenance aktif, generate dan magic link ditahan sampai selesai."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID Saya untuk kartu ID berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, generate dan magic link ditahan sampai selesai."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -4543,7 +4683,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, showId, estimateAccountYear, idCardInfo, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  featureMenuRows, showFeatures, showId, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,

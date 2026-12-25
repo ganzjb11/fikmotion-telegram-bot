@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.22.1-maintenance-transfer-idbanner");
+    assert.strictEqual(bot.BOT_VERSION, "1.22.2-idcard-dc-estimasi");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -956,14 +956,14 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "Inbox", "Status Server", "Cek ID Saya", "Transfer Limit", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
       assert.ok(html.includes(label), `submenu Fitur wajib ada ${label}`);
     assert.ok(calls.some(([m, b]) => m === "editMessageText" && b.rich_message), "submenu Fitur rich satu pesan");
-    // Cek ID banner foto: caption ID/DC/tahun/Premium/scam + copy buttons.
+    // Cek ID kartu: caption ID/DC/warna/estimasi/Premium/status + copy buttons.
     calls.length = 0;
     await click("myid");
     html = JSON.stringify(calls);
     assert.ok(calls.some(([m]) => m === "getUserProfilePhotos"), "cek ID ambil foto profil");
     assert.ok(calls.some(([m]) => m === "sendPhoto"), "cek ID banner foto");
     assert.ok(html.includes("<code>777001</code>"), "ID dalam code agar ketuk salin");
-    for (const label of ["Kartu ID Telegram", "Baru Uji", "@baruuji", "DC:", "Tahun dibuat:", "perkiraan dari ID", "Telegram Premium:", "Label scam:"])
+    for (const label of ["TELEGRAM CARD ID", "Baru Uji", "@baruuji", "Data Center:", "Warna Profil:", "Premium Account:", "Status Akun:", "User Normal", "Estimasi Buat:"])
       assert.ok(html.includes(label), `banner cek ID wajib ada ${label}`);
     const idBtns = calls.filter(([m]) => m === "sendPhoto").at(-1)[1].reply_markup.inline_keyboard.flat();
     assert.ok(idBtns.some((b) => b.copy_text?.text === "777001"), "button copy ID");
@@ -1931,15 +1931,48 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       message: { chat: { id: 880106 }, message_id: 900 }, data: confirmBtn.callback_data });
     assert.strictEqual(bot.transferableBalance(flowSender), 4, "konfirmasi dobel tidak transfer lagi");
 
-    // Kartu ID: foto profil, premium, estimasi tahun, DC/scam jujur.
+    // Kartu ID: DC dari file_id, estimasi tanggal penuh, warna profil,
+    // Premium, status akun normal/scam.
+    const makeFileId = (dcId) => {
+      const raw = Buffer.alloc(40);
+      raw.writeInt32LE(0x02000002, 0); raw.writeInt32LE(dcId, 4);
+      raw.writeBigInt64LE(1234567890123n, 8); raw.writeBigInt64LE(9876543210987n, 16);
+      raw[24] = 8; raw.fill(0x5a, 25, 33); raw[38] = 2; raw[39] = 4;
+      const packed = [];
+      for (let i = 0; i < raw.length;) {
+        if (raw[i] === 0) { let n = 0; while (i < raw.length && raw[i] === 0) { n++; i++; } packed.push(0, n); }
+        else packed.push(raw[i++]);
+      }
+      return Buffer.from(packed).toString("base64url");
+    };
+    for (let dc = 1; dc <= 5; dc++) {
+      assert.strictEqual(bot.dcFromFileId(makeFileId(dc)), dc, `parser file_id DC${dc}`);
+      assert.strictEqual(bot.parseTelegramFileId(makeFileId(dc)).type, 2);
+    }
+    assert.strictEqual(bot.dcFromFileId("AgADBAADZRAxGyhM3FKSE4qKa-RODckQHxsoABDHe0BDC1GzpGACAAEC"), 4, "file_id contoh lama DC4");
+    assert.strictEqual(bot.dcFromFileId("bukan-file-id!!"), null);
+    assert.strictEqual(bot.dcFromFileId(""), null);
     assert.strictEqual(bot.estimateAccountYear(5000000), 2013);
     assert.ok(bot.estimateAccountYear(8000000000) >= 2025);
+    assert.strictEqual(bot.estimateAccountDateLabel(8647070655), "24 Agustus 2025", "estimasi ID referensi");
+    assert.strictEqual(bot.profileColorFor(6, 1).name, "Pink");
+    assert.strictEqual(bot.profileColorFor(0, 1).name, "Merah");
+    assert.strictEqual(bot.profileColorFor(null, 8647070655).name, "Pink", "warna default ID mod 7");
+    assert.strictEqual(bot.accountStatusLabel({}), "User Normal");
+    assert.strictEqual(bot.accountStatusLabel({ is_scam: true }), "Scam");
+    assert.strictEqual(bot.accountStatusLabel({ is_fake: true }), "Fake");
     const prem = mk(880201, { name: "Premium Uji", username: "premuji", isPremium: true });
-    const info = bot.idCardInfo(prem);
-    assert.strictEqual(info.premium, "Premium");
-    assert.ok(info.dc.includes("Tidak tersedia"));
-    assert.ok(info.scam.includes("Tidak terdeteksi"));
-    assert.ok(info.year.includes("perkiraan"));
+    const info = bot.idCardInfo(prem, { dcId: 5, chat: { accent_color_id: 6 } });
+    assert.strictEqual(info.premium, "Ya");
+    assert.strictEqual(info.dc, "DC - 5");
+    assert.strictEqual(info.colorName, "Pink");
+    assert.strictEqual(info.status, "User Normal");
+    assert.ok(/\d+ \w+ \d{4}/.test(info.estimate), "estimasi tanggal penuh");
+    const refInfo = bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk", isPremium: false },
+      { fileId: makeFileId(5), chat: { accent_color_id: 6 } });
+    assert.strictEqual(refInfo.dc, "DC - 5");
+    assert.strictEqual(refInfo.estimate, "24 Agustus 2025");
+    assert.strictEqual(refInfo.premium, "Tidak");
     // Decoder/encoder gambar pure JS + renderer banner.
     const jpegFixture = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5r8J/BT7n+if+O17N4T+Cn3P9E/8AHa9t8KeFNF+T/RvSvZvCnhTRfk/0ao4h4/xWu55ng94oY393v0P/2Q==", "base64");
     const decodedJpeg = bot.decodeJpegImage(jpegFixture);
@@ -1969,13 +2002,15 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     };
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
-      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: "kecil", width: 160 }, { file_id: "foto-profil-besar", width: 640 }]] };
+      if (method === "getChat") return { id: 880201, first_name: "Premium", last_name: "Uji", username: "premuji", accent_color_id: 6, photo: { big_file_id: makeFileId(5), small_file_id: makeFileId(5) } };
+      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: makeFileId(5), width: 160 }, { file_id: makeFileId(5), width: 640 }]] };
       if (method === "getFile") return { file_path: "photos/uji.jpg", file_size: jpegFixture.length };
       return { message_id: 902 };
     });
     calls.length = 0;
     await bot.showId(880201, null, prem);
-    assert.ok(calls.some(([m, b]) => m === "getFile" && b.file_id === "foto-profil-besar"), "foto profil diunduh untuk banner");
+    assert.ok(calls.some(([m]) => m === "getChat"), "cek ID ambil getChat untuk warna profil");
+    assert.ok(calls.some(([m, b]) => m === "getFile" && bot.dcFromFileId(b.file_id) === 5), "foto profil DC5 diunduh untuk banner");
     assert.strictEqual(sentForms.length, 1, "banner PNG dikirim multipart");
     assert.ok(sentForms[0][0].endsWith("/sendPhoto"));
     const sentPng = Buffer.from(await sentForms[0][1].get("photo").arrayBuffer());
@@ -1983,10 +2018,13 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const sentImg = bot.decodePngImage(sentPng);
     assert.strictEqual(sentImg.width, 1280); assert.strictEqual(sentImg.height, 720);
     assert.ok(String(sentForms[0][1].get("caption")).includes("880201"), "caption tetap ada ID ketuk-salin");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("DC - 5"), "caption show DC - 5");
+    assert.ok(String(sentForms[0][1].get("caption")).includes("Estimasi Buat"), "caption show estimasi buat");
     assert.ok(!String(sentForms[0][1].get("caption")).includes("TOKEN_UJI"), "caption tanpa token");
     // Tanpa foto profil: banner tetap digenerate dengan inisial.
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
+      if (method === "getChat") return { id: 880202, first_name: "Uji" };
       if (method === "getUserProfilePhotos") return { total_count: 0, photos: [] };
       return { message_id: 903 };
     });
