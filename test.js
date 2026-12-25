@@ -3,7 +3,7 @@
 const configPath = require.resolve("./config.js");
 require.cache[configPath] = {
   id: configPath, filename: configPath, loaded: true,
-  exports: { BOT_TOKEN: "", ADMIN_IDS: [111], DSMOTION_API_KEY: "", DSMOTION_BASE_URL: "https://am.dapjisync.my.id", WEB_URL: "https://fikmotion.my.id", GITHUB_REPO: "", GITHUB_BRANCH: "main", GITHUB_TOKEN: "", AUTO_UPDATE: true, LOG_CHANNEL_ID: "", LOG_CHANNEL_URL: "", BOT_USERNAME: "fikmotionbot" },
+  exports: { BOT_TOKEN: "", ADMIN_IDS: ["111"], DSMOTION_API_KEY: "", DSMOTION_BASE_URL: "https://am.dapjisync.my.id", WEB_URL: "https://fikmotion.my.id", GITHUB_REPO: "", GITHUB_BRANCH: "main", GITHUB_TOKEN: "", AUTO_UPDATE: true, LOG_CHANNEL_ID: "", LOG_CHANNEL_URL: "", BOT_USERNAME: "fikmotionbot" },
 };
 const assert = require("assert");
 const fs = require("fs");
@@ -15,6 +15,11 @@ bot._setConsoleLogForTest(() => {});
 assert.strictEqual(esc("<b>&"), "&lt;b&gt;&amp;");
 assert.strictEqual(isAdmin(111), true);
 assert.strictEqual(isAdmin(222), false);
+assert.strictEqual(isAdmin("111"), true, "admin id string cocok");
+assert.deepStrictEqual(bot.parseAdminIds(["8647070655"]), [8647070655]);
+assert.deepStrictEqual(bot.parseAdminIds("[8647070655, 123]"), [8647070655, 123]);
+assert.deepStrictEqual(bot.parseAdminIds("8647070655,123"), [8647070655, 123]);
+assert.deepStrictEqual(bot.parseAdminIds(8647070655), [8647070655]);
 assert.strictEqual(quotaOf({ role: "user", bonus: 0, usedToday: 3 }).remaining, 7);
 assert.strictEqual(quotaOf({ role: "reseller", bonus: 50, usedToday: 0 }).daily, 550);
 assert.strictEqual(quotaOf({ role: "admin", bonus: 0, usedToday: 99 }).unlimited, true);
@@ -532,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.28.0-maintenance-total-block");
+    assert.strictEqual(bot.BOT_VERSION, "1.28.1-maintenance-no-quote");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2041,7 +2046,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(src.includes(label), `restart single-instance ${label} wajib`);
   assert.ok(src.includes('parse_mode: "HTML"'), "fallback HTML lama wajib ada");
   assert.ok(src.includes('"sendRichMessage"') && src.includes("rich_message"), "sendRichMessage wajib");
-  assert.ok(src.includes("<blockquote>") && src.includes("<b>") && src.includes("<code>"), "blockquote/bold/code wajib");
+  assert.ok(!bot.richQuote("x").includes("blockquote") && src.includes("<b>") && src.includes("<code>"), "tanpa blockquote, bold/code wajib");
   assert.ok(src.includes("inline_keyboard"), "tombol inline wajib");
   assert.ok(src.includes("am.dapjisync.my.id") && src.includes('"x-apikey"'), "upstream langsung wajib");
   for (const route of ["/api/limit", "/api/bulk", "/api/send", "/api/verif"])
@@ -2662,8 +2667,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const escConv = bot.richFromPlainHtml("<b>Judul</b>\nNama: <script>alert(1)</script>");
     assert.ok(!escConv.includes("<script>"), "konverter rich wajib escape input");
     const quoteConv = bot.richFromPlainHtml("Akun kamu diblokir admin.");
-    assert.ok(quoteConv.includes("<blockquote>") || quoteConv.includes("<h2>"),
-      "pesan tunggal jadi rich quote/judul");
+    assert.ok(!quoteConv.includes("blockquote") && quoteConv.includes("<h2>"),
+      "pesan tunggal jadi rich judul tanpa blockquote");
+    const dash = bot.dashboardFrame(4, { id: 111, name: "Admin", role: "admin", usedToday: 0, totalUsed: 0, history: [] });
+    assert.ok(!dash.rich.includes("blockquote") && !dash.text.includes("blockquote"), "dashboard /start tanpa quote");
+    assert.ok(!bot.richFromPlainHtml("<b>X</b>\n<blockquote>isi</blockquote>").includes("blockquote"), "konverter buang blockquote");
     // Audit: sendMessage plain hanya di sendPlain (fallback), picker reply
     // keyboard, penutup keyboard, dan fallback update. Layar biasa rich.
     const plainSendLines = src.split("\n").filter((l) => l.includes('tg("sendMessage"'));
@@ -2846,6 +2854,11 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(html.includes("Maintenance") && html.includes("Perbaikan total"), "start kena layar maintenance");
     assert.ok(html.includes("maint:retry") && html.includes("Coba Lagi"), "tombol Coba Lagi ada");
     assert.ok(html.includes("Selesai"), "label selesai terjadwal tampil");
+    assert.strictEqual((html.match(/Perbaikan total/g) || []).length, 1, "pesan maintenance tidak duplikat quote+tabel");
+    const maintView = bot.maintenanceScreen("id", now);
+    assert.strictEqual((maintView.rich.match(/Perbaikan total/g) || []).length, 1, "rich maintenance pesan sekali");
+    assert.strictEqual((maintView.text.match(/Perbaikan total/g) || []).length, 1, "fallback maintenance pesan sekali");
+    assert.ok(!maintView.rich.includes("blockquote") && !maintView.text.includes("blockquote"), "maintenance tanpa quote");
     assert.ok(!bot.db.users["990001"], "akun user baru tidak dibuat saat maintenance");
     assert.strictEqual(bot.db.maintenancePending["990001"]?.payload, "ref_111", "referral ditahan");
     // Teks biasa + media + callback fitur semua diblokir.
@@ -2874,10 +2887,20 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.ok(view.text.includes(needle) || JSON.stringify(view.rows).includes(needle), "layar maintenance " + lang);
       assert.ok(view.text.includes("Selesai") || view.text.includes("Ends") || view.text.includes("结束") || view.text.includes("ينتهي"), "waktu selesai " + lang);
     }
-    // Admin bypass penuh saat maintenance.
+    // Admin bypass penuh saat maintenance: config string "111",
+    // update from.id number, /start + /menu + callback admin lolos.
+    assert.strictEqual(bot.isAdmin(111), true, "config admin string, update number");
+    assert.strictEqual(bot.maintenanceGateActive({ id: 111 }), false, "gate admin mati");
+    calls.length = 0;
+    await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "/start" });
+    assert.ok(!JSON.stringify(calls).includes("Perbaikan total"), "admin /start bypass maintenance");
     calls.length = 0;
     await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "/menu" });
     assert.ok(!JSON.stringify(calls).includes("Perbaikan total"), "admin bypass maintenance");
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-maint-admin", from: { id: 111, first_name: "Admin" },
+      message: { chat: { id: 111 }, message_id: 6101 }, data: "adm" });
+    assert.ok(!JSON.stringify(calls).includes("Perbaikan total"), "callback admin bypass maintenance");
     // Coba Lagi saat masih aktif: tetap layar maintenance.
     calls.length = 0;
     await bot.handleCallback({ id: "cb-maint-retry1", from: newFrom,

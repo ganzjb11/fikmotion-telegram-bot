@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.28.0-maintenance-total-block";
+const BOT_VERSION = "1.28.1-maintenance-no-quote";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -19,10 +19,17 @@ const cleanSecret = (v) => {
   const s = String(v || "").trim();
   return s.startsWith("ISI_") ? "" : s;
 };
+// ADMIN_IDS di panel bisa terisi banyak bentuk: [123], ["123"],
+// "123,456", "[123,456]", atau angka tunggal. Ambil semua rangkaian
+// digit dari bentuk apa pun supaya admin tidak kehilangan bypass
+// hanya karena format config, lalu dedupe sebagai Number.
+const parseAdminIds = (raw) => {
+  const text = Array.isArray(raw) ? raw.flat(Infinity).join(",") : String(raw ?? "");
+  return [...new Set((text.match(/\d+/g) || []).map(Number).filter(Boolean))];
+};
 const cfg = {
   token: cleanSecret(fileCfg.BOT_TOKEN || fileCfg.token),
-  adminIds: (Array.isArray(fileCfg.ADMIN_IDS) ? fileCfg.ADMIN_IDS : String(fileCfg.ADMIN_IDS || "").split(","))
-    .map((s) => Number(String(s).trim())).filter(Boolean),
+  adminIds: parseAdminIds(fileCfg.ADMIN_IDS),
   loadingEmojiId: String(fileCfg.LOADING_EMOJI_ID || "").trim(),
   // Channel log (opsional): isi ID channel (contoh -1001234567890) di
   // config.js panel dan jadikan bot admin channel. Kosong = log mati.
@@ -3309,13 +3316,24 @@ const cleanDisplay = (s) => {
   let out = String(s ?? "").replace(/FIKMOTION API|Pengaturan API (?:&|&amp;) Token/g, (m) => {
     keep.push(m); return `\uE000${keep.length - 1}\uE001`;
   });
-  out = out.replace(/dsmotion/gi, "layanan")
+  out = out.replace(/<\/?blockquote[^>]*>/gi, "")
+    .replace(/dsmotion/gi, "layanan")
     .replace(/(?<![\w@.-])api(?![\w@])/gi, "layanan")
     .replace(/\blayanan\s+layanan\b/gi, "layanan");
   return out.replace(/\uE000(\d+)\uE001/g, (_, i) => keep[Number(i)] || "");
 };
 const esc = (s) => cleanDisplay(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const isAdmin = (id) => cfg.adminIds.includes(Number(id));
+// Bandingkan sebagai string digit supaya id update number/string dan
+// ADMIN_IDS config string/number selalu cocok. Role admin/owner yang
+// sudah tersimpan di db juga bypass, jaga-jaga config panel berubah
+// format; role itu hanya bisa lahir dari ADMIN_IDS / promosi admin.
+const isAdmin = (id) => {
+  const key = String(id ?? "").replace(/\D/g, "");
+  if (!key) return false;
+  if (cfg.adminIds.some((x) => String(x) === key)) return true;
+  const role = db.users?.[key]?.role;
+  return role === "admin" || role === "owner";
+};
 
 // ---------- Pengaturan API & Token (admin, tersimpan di data.json) ----------
 // Override dari bot mengalahkan config.js. Nilai penuh tidak pernah
@@ -4127,7 +4145,8 @@ const notifyPendingUpdate = () => notifyPendingUpdateUsing(tg);
 const richTitle = (t) => `<h3>FIKMOTION PREMIUM</h3><h2>${esc(t)}</h2>`;
 const richSub = (t) => `<h3>${esc(t)}</h3>`;
 const richP = (t) => `<p>${esc(t)}</p>`;
-const richQuote = (t) => `<blockquote>${esc(t)}</blockquote>`;
+// Tanpa elemen quote/blockquote sama sekali: bekas richQuote jadi paragraf biasa.
+const richQuote = (t) => `<p>${esc(t)}</p>`;
 const richList = (items, ordered = false) =>
   `<${ordered ? "ol" : "ul"}>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</${ordered ? "ol" : "ul"}>`;
 const richTable = (headers, rows, caption) =>
@@ -5069,11 +5088,13 @@ function maintenanceScreen(lang, now = Date.now()) {
     [btn(t(lang, "tryAgain"), "maint:retry", "success")],
     [btn(`${t(lang, "language")}: ${lang.toUpperCase()}`, "lang", "primary")],
   ];
-  const kv = [[t(lang, "maintenanceTitle"), msg]];
-  if (scheduled) kv.push([t(lang, "maintenanceEnds"), nowWIB(sch.endAt)]);
+  // Pesan hanya sekali di quote; tabel hanya untuk info selesai
+  // terjadwal, tidak mengulang pesan yang sama.
+  const kv = scheduled ? [[t(lang, "maintenanceEnds"), nowWIB(sch.endAt)]] : [];
   const rich = richDoc(richTitle(t(lang, "maintenanceTitle")), richQuote(msg),
-    richKv(kv), richP(t(lang, "maintenanceBlocked")), richFooter(nowWIB(now)));
-  const text = `<b>${esc(t(lang, "maintenanceTitle"))}</b>\n<blockquote>${esc(msg)}</blockquote>` +
+    ...(kv.length ? [richKv(kv)] : []),
+    richP(t(lang, "maintenanceBlocked")), richFooter(nowWIB(now)));
+  const text = `<b>${esc(t(lang, "maintenanceTitle"))}</b>\n${esc(msg)}` +
     (scheduled ? `\n${esc(t(lang, "maintenanceEnds"))}: <b>${esc(nowWIB(sch.endAt))}</b>` : "") +
     `\n${esc(t(lang, "maintenanceBlocked"))}`;
   return { rich, text, rows };
@@ -5702,7 +5723,7 @@ async function showForceJoin(chatId, msgId, u, result) {
     richQuote("Sebelum memakai FIKMOTION, kamu wajib join channel/group berikut dulu."),
     richTable(["Channel / Group", "Status"], rowsTable, "Wajib join"),
     richP(note), richFooter(nowWIB(Date.now())));
-  const text = `<b>Satpam Join</b>\n<blockquote>Sebelum memakai FIKMOTION, kamu wajib join channel/group berikut dulu.</blockquote>\n` +
+  const text = `<b>Satpam Join</b>\nSebelum memakai FIKMOTION, kamu wajib join channel/group berikut dulu.\n` +
     result.list.map((item) => `- ${esc(item.title)}: <b>${result.missing.some((x) => String(x.id) === String(item.id)) ? "Belum join" : "Sudah join"}</b>`).join("\n") +
     `\n\n${esc(note)}`;
   return msgId ? editRich(chatId, msgId, rich, text, forceJoinRows(result))
@@ -5772,7 +5793,7 @@ async function showReferral(chatId, msgId, u) {
     richTable(["Paket", "Harga poin"], REF_PACKAGES.map((pkg) => [`${pkg.limit} limit`, `${pkg.points} poin`]), "Tukar poin jadi limit"),
     richP("Bonus limit dari tukar poin berlaku hari ini dan reset 00.00 WIB."),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Referral FIKMOTION</b>\n<blockquote>Undang teman bergabung lewat link kamu. Setiap pengguna baru memberi kamu 1 poin.</blockquote>\n` +
+  const text = `<b>Referral FIKMOTION</b>\nUndang teman bergabung lewat link kamu. Setiap pengguna baru memberi kamu 1 poin.\n` +
     `Jumlah diundang: <b>${u.refCount || 0}</b>\nPoin kamu: <b>${u.refPoints || 0}</b>\n` +
     (link ? `Link referral: <code>${esc(link)}</code>\n` : "") +
     `\nPaket tukar:\n` + REF_PACKAGES.map((pkg) => `- ${pkg.limit} limit = ${pkg.points} poin`).join("\n");
@@ -6027,7 +6048,7 @@ async function showLeaderboard(chatId, msgId, u, cat = "ref", page = 0) {
 const backRow = (to = "menu") => [btn("Kembali", to)];
 function header(u) {
   const q = quotaOf(u);
-  return `<b>FIKMOTION</b>\n<blockquote>Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.</blockquote>\n` +
+  return `<b>FIKMOTION</b>\nGenerate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.\n` +
     `Nama: <b>${esc(u.name)}</b>\nRole: <b>${ROLE_LABEL[u.role]}</b>\n` +
     `Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b> (reset 00.00 WIB)` +
     (db.settings.announcement ? `\n\n<b>Pengumuman</b>\n${esc(db.settings.announcement)}` : "") +
@@ -6083,7 +6104,7 @@ async function showFeatures(chatId, msgId, u) {
       ["Web FIKMOTION", "Buka versi web"],
     ], "Daftar fitur"),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Fitur FIKMOTION</b>\n<blockquote>Semua fitur lain ada di sini, menu utama tetap bersih.</blockquote>\nPilih fitur di bawah.`;
+  const text = `<b>Fitur FIKMOTION</b>\nSemua fitur lain ada di sini, menu utama tetap bersih.\nPilih fitur di bawah.`;
   return msgId ? editRich(chatId, msgId, rich, text, featureMenuRows(u))
     : sendRich(chatId, rich, text, featureMenuRows(u));
 }
@@ -6874,7 +6895,7 @@ async function showIdMenu(chatId, msgId, u) {
       ["Pilih Chat", "Pilih user, bot, group, atau channel dari daftar kontak Telegram kamu"]]),
     richP("Kartu berisi foto profil, nama, ID, username, data center, warna profil, Premium, status akun, dan estimasi tanggal buat."),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Cek ID Telegram</b>\n<blockquote>Lihat kartu ID kamu, atau cek pengguna lain.</blockquote>\nPilih di bawah.`;
+  const text = `<b>Cek ID Telegram</b>\nLihat kartu ID kamu, atau cek pengguna lain.\nPilih di bawah.`;
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 
@@ -7416,7 +7437,7 @@ async function showTransfer(chatId, msgId, u) {
     richSub("Cara Transfer"),
     richList(["Kirim ID Telegram atau username penerima dan jumlahnya.", "Contoh: 123456789 5", "Contoh: @username 10", "Penerima harus sudah pernah membuka bot ini.", "Periksa layar konfirmasi, lalu tekan Kirim Sekarang."], true),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Transfer Limit</b>\n<blockquote>Kirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda.</blockquote>\n` +
+  const text = `<b>Transfer Limit</b>\nKirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda.\n` +
     `Saldo bisa ditransfer: <b>${balance}</b>\n${esc(note)}\n\nKirim ID Telegram atau username penerima dan jumlahnya.\nContoh: <code>123456789 5</code> atau <code>@username 10</code>`;
   const m = msgId ? await editRich(chatId, msgId, rich, text, [[btn("Batal", "features")]])
     : await sendRich(chatId, rich, text, [[btn("Batal", "features")]]);
@@ -7486,7 +7507,7 @@ function dashboardFrame(stage, u) {
     richQuote("Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram."),
   ];
   const textParts = [
-    `<b>FIKMOTION</b>\n<b>Premium Dashboard</b>\n<blockquote>Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.</blockquote>`,
+    `<b>FIKMOTION</b>\n<b>Premium Dashboard</b>\nGenerate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.`,
   ];
   if (stage >= 2) {
     richParts.push(richSub(`Halo, ${u.name}`),
@@ -7701,7 +7722,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   const steps = [`Provider: ${actualProvider}`, `Jumlah: ${total}`, "Memproses...", "Biasanya 30-60 detik per akun."];
   await editRich(chatId, msgId,
     richDoc(richTitle("Memproses Generate"), richKv([["Provider", actualProvider], ["Jumlah", String(total)], ["Status", "Memproses..."], ["Estimasi", "30-60 detik per akun"]])),
-    `<b>Memproses Generate</b>\n<blockquote>${steps.join("\n")}</blockquote>`);
+    `<b>Memproses Generate</b>\n${steps.join("\n")}`);
   u.lastGenerateAt = Date.now(); save();
   logGenerateConsole("proses", u, { provider: actualProvider, total, remaining: remainingText(q) });
   // Log channel generate hanya saat BERHASIL; proses/gagal tidak masuk log.
@@ -7733,7 +7754,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   logGenerateConsole(accounts.length < total ? "sebagian" : "sukses", u, { provider: actualProvider, total,
     successCount: parsed.successCount, durationMs: Date.now() - genStartedAt, remaining: remainingText(q2),
     note: accounts.length < total ? `Hanya ${accounts.length} dari ${total} akun berhasil` : undefined });
-  let text = `<b>Selesai: ${accounts.length} Akun Premium Aktif</b>\n<blockquote>Provider ${esc(actualProvider)}. Simpan email di bawah, jangan dibagikan.</blockquote>\n`;
+  let text = `<b>Selesai: ${accounts.length} Akun Premium Aktif</b>\nProvider ${esc(actualProvider)}. Simpan email di bawah, jangan dibagikan.\n`;
   const rows = [];
   accounts.forEach((a, i) => {
     text += `\n<b>${i + 1}. ${esc(a.email)}</b>${a.password ? `\nKata sandi: <code>${esc(a.password)}</code>` : ""}`;
@@ -7759,7 +7780,7 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
 // ---------- broadcast admin upgrade (v1.27) ----------
 // Pilihan Rich Message / Biasa (pesan asli) / Forward. Konten apa pun:
 // teks + entities (premium/custom emoji, bold, link, spoiler, code,
-// blockquote, quote), foto, video, dokumen/file, audio, voice,
+// format teks), foto, video, dokumen/file, audio, voice,
 // animasi/GIF, stiker, video note, album/media group + caption.
 // Biasa memakai copyMessage (entities/media/caption utuh), Forward
 // memakai forwardMessage, Rich memakai sendRichMessage untuk teks dan
@@ -7806,7 +7827,7 @@ async function broadcastSendOne(apiFn, draft, target) {
       }));
     } else {
       // Biasa / Rich-media: copyMessage menjaga entities premium/custom
-      // emoji, caption, quote, dan semua tipe media apa adanya.
+      // emoji, caption, dan semua tipe media apa adanya.
       await apiFn("copyMessage", { chat_id: target.id,
         from_chat_id: msg.chat.id, message_id: msg.message_id,
         reply_markup: kb(rows) });
@@ -7984,7 +8005,7 @@ async function handleText(msg) {
     if (isMaintenanceActive() && !isAdmin(u.id)) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Maintenance aktif" });
       return replyEdit(`Sedang maintenance. Coba lagi nanti.`, [backRow()]); }
-    const m = { message_id: await progressId(`<b>Mengirim Aktivasi Email Sendiri</b>\n<blockquote>${esc(text)}</blockquote>`) };
+    const m = { message_id: await progressId(`<b>Mengirim Aktivasi Email Sendiri</b>\n${esc(text)}`) };
     if (!serviceConfigured()) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Layanan belum dikonfigurasi admin" });
       return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
@@ -8020,7 +8041,7 @@ async function handleText(msg) {
     if (!q.unlimited && q.remaining < 1) { logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(q), note: "Limit hari ini habis" });
       return replyEdit(`Limit hari ini habis. Reset 00.00 WIB.`, [backRow()]); }
-    const m = { message_id: await progressId(`<b>Memverifikasi Aktivasi</b>\n<blockquote>${esc(p.email)}</blockquote>`) };
+    const m = { message_id: await progressId(`<b>Memverifikasi Aktivasi</b>\n${esc(p.email)}`) };
     if (!serviceConfigured()) { logMagicConsole("peringatan", u, { tahap: "Verifikasi aktivasi",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(q), note: "Layanan belum dikonfigurasi admin" });
       return edit(chatId, m.message_id, `Layanan belum dikonfigurasi admin. Coba lagi nanti.`, [backRow()]); }
@@ -8228,7 +8249,7 @@ function stats() {
 }
 async function showAdmin(chatId, msgId, u) {
   const s = stats();
-  const text = `<b>Menu Admin FIKMOTION</b>\n<blockquote>Hanya admin yang melihat menu ini.</blockquote>\n` +
+  const text = `<b>Menu Admin FIKMOTION</b>\nHanya admin yang melihat menu ini.\n` +
     `Pengguna: <b>${s.users.length}</b> (diblokir ${s.banned})\nAkun ter-generate: <b>${s.accounts}</b> (hari ini ${s.accountsToday})\n` +
     `Keberhasilan: <b>${s.rate}%</b> (${s.genOk.length}/${s.gen.length} permintaan)\nPermintaan naik role menunggu: <b>${s.pendingReq}</b>\n` +
     `Maintenance: <b>${esc(maintenanceStatusLabel())}</b> | Pendaftaran: <b>${db.settings.registrationOpen ? "Terbuka" : "Ditutup"}</b>`;
@@ -8275,7 +8296,7 @@ async function showAdminForceJoin(chatId, msgId) {
     richQuote("User wajib join channel/group ini sebelum bisa memakai bot. Bot harus jadi admin di channel/group tersebut supaya bisa mengecek member."),
     table, richFooter(nowWIB(Date.now())));
   const text = `<b>Satpam Join</b>
-<blockquote>User wajib join channel/group ini sebelum bisa memakai bot. Bot harus jadi admin di sana.</blockquote>
+User wajib join channel/group ini sebelum bisa memakai bot. Bot harus jadi admin di sana.
 ` +
     (list.length ? list.map((x) => `- ${esc(x.title)} (${esc(String(x.id))}) [${x.source === "config" ? "config" : "menu admin"}]`).join("\n")
       : "Belum ada satpam join.");
@@ -8537,7 +8558,7 @@ async function handleCallbackInner(cb, answer) {
     return editRich(chatId, msgId,
       richDoc(richTitle("Generate Akun Premium"), richQuote("Pilih provider. Semua menghasilkan akun Premium aktif, inbox bisa dibuka langsung di bot."),
         richTable(["Provider", "Status"], PROVIDERS.map((x) => [x, db.settings.providers[x] === false ? "Off" : "Aktif"])), richFooter(nowWIB(Date.now()))),
-      `<b>Generate Akun Premium</b>\n<blockquote>Pilih provider. Semua menghasilkan akun Premium aktif.</blockquote>`, [...rows, backRow()]);
+      `<b>Generate Akun Premium</b>\nPilih provider. Semua menghasilkan akun Premium aktif.`, [...rows, backRow()]);
   }
   if (data.startsWith("genp:")) {
     await answer();
@@ -9397,7 +9418,7 @@ async function main() {
   await pollingController.start(0);
 }
 if (require.main === module) main();
-module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, userMenuRows, cfg,
+module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS, ROLE_QUOTA, userMenuRows, cfg,
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage, richFromPlainHtml,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
