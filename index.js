@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.28.1-maintenance-no-quote";
+const BOT_VERSION = "1.28.2-menu-banner-log-indo";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -4274,10 +4274,16 @@ async function sendLogChannelRich(richHtml, rows) {
   if (!cfg.logChannelId) return null;
   try {
     if ((!rows || typeof rows === "function") && !botUsername) await ensureBotUsername();
-    const finalRows = typeof rows === "function" ? rows() : (rows || generateNowRows());
-    return await tg("sendRichMessage", {
-      chat_id: cfg.logChannelId, rich_message: richMessage(cleanDisplay(richHtml)),
-      reply_markup: finalRows ? kb(finalRows) : undefined,
+    // Log channel SELALU Bahasa Indonesia, apa pun bahasa user yang
+    // memicu event: bahasa bot hanya untuk user, bukan untuk log.
+    // Konteks id dipaksa di sini supaya tombol (Generate Sekarang dll)
+    // dan isi rich tidak ikut diterjemahkan ke en/zh/ar.
+    return await langAls.run({ lang: "id" }, async () => {
+      const finalRows = typeof rows === "function" ? rows() : (rows || generateNowRows());
+      return tg("sendRichMessage", {
+        chat_id: cfg.logChannelId, rich_message: richMessage(cleanDisplay(tr(richHtml))),
+        reply_markup: finalRows ? kb(finalRows) : undefined,
+      });
     });
   } catch (e) {
     console.error("[log-channel] gagal kirim log:", e.message);
@@ -6058,10 +6064,12 @@ function userMenuRows(u) {
   // Menu utama bersih: Generate, Aktivasi Email Sendiri, Fitur, plus Channel Log bila
   // LOG_CHANNEL_URL diisi. Fitur lain ada di submenu Fitur. Admin dapat
   // button tambahan Menu Admin.
-  // Layout: baris 1 Generate | Aktivasi Email Sendiri | Bahasa, baris 2 Fitur,
-  // baris 3 Channel Log blok panjang (bila URL diisi).
+  // Layout: baris 1 Generate | Aktivasi Email Sendiri (tidak ketutup
+  // tombol bahasa), baris 2 Bahasa blok panjang, baris 3 Fitur blok
+  // panjang, lalu Channel Log blok panjang (bila URL diisi).
   const rows = [
-    [btn("Generate", "gen", "success"), btn("Aktivasi Email Sendiri", "act"), btn(langButtonLabel(u), "lang")],
+    [btn("Generate", "gen", "success"), btn("Aktivasi Email Sendiri", "act")],
+    [btn(langButtonLabel(u), "lang", "primary")],
     [btn("Fitur", "features")],
   ];
   const logRow = channelLogRow();
@@ -7543,11 +7551,24 @@ function dashboardFrame(stage, u) {
   return { rich: richDoc(...richParts), text: textParts.join("\n\n") };
 }
 async function showMenu(chatId, msgId, u) {
-  const view = dashboardFrame(4, u);
-  const rich = view.rich + richP("Pilih menu di bawah.");
-  const text = view.text + `\n\nPilih menu di bawah.`;
-  if (msgId) return editRich(chatId, msgId, rich, text, userMenuRows(u));
-  return sendRich(chatId, rich, text, userMenuRows(u));
+  // Menu utama SELALU ada banner, jalur mana pun yang membuka: /start,
+  // /menu, command lain yang mendarat di menu utama, callback Menu
+  // Utama/Kembali, ganti bahasa, satpam lolos, maintenance selesai.
+  if (!msgId) return sendDashboard(chatId, u);
+  const view = dashboardRich(u, true);
+  try {
+    return await tg("editMessageText", {
+      chat_id: chatId, message_id: msgId,
+      rich_message: richMessage(cleanDisplay(tr(view.rich))),
+      reply_markup: kb(view.rows),
+    });
+  } catch (e) {
+    if (isNotModified(e)) return { message_id: msgId, not_modified: true };
+    // Edit rich+banner ditolak: rich yang sama tanpa gambar, bukan
+    // plain HTML, supaya menu tetap rich dan tombol tetap respon.
+    const noBanner = dashboardRich(u, false);
+    return editRich(chatId, msgId, noBanner.rich, noBanner.text, noBanner.rows);
+  }
 }
 
 // Dashboard final /start dan /menu: RICH MESSAGE besar (efek membuka
@@ -7588,6 +7609,19 @@ async function sendDashboard(chatId, u, opts = {}) {
     // Gambar di rich ditolak: rich yang sama tanpa gambar, heading
     // banner rich besar tetap tampil. Plain HTML hanya bila rich gagal.
     return sendRichUsing(apiFn, sendPlain, chatId, noBanner.rich, noBanner.text, noBanner.rows);
+  }
+}
+
+// Rich + banner untuk layar command yang mendarat di menu utama /
+// panduan: banner selalu ada, gambar ditolak -> rich sama tanpa gambar.
+async function sendRichWithBanner(chatId, richHtml, fallbackText, rows) {
+  try {
+    return await tg("sendRichMessage", {
+      chat_id: chatId, rich_message: richMessage(cleanDisplay(tr(richBannerImg() + richHtml))),
+      reply_markup: rows ? kb(rows) : undefined,
+    });
+  } catch {
+    return sendRich(chatId, richHtml, fallbackText, rows);
   }
 }
 
@@ -7913,6 +7947,17 @@ async function handleText(msg) {
     const st = langAls.getStore(); if (st) st.lang = userLangOf(msg.from);
     return showMaintenance(msg.chat.id, null, msg.from);
   }
+  // Teks random tanpa pending input (mis. cuma "p") diabaikan total:
+  // tidak membalas menu, tidak membuat akun, hemat CPU. Hanya command,
+  // callback, pending input, dan picker share yang direspon.
+  const textEarly = (msg.text || "").trim();
+  if (!textEarly.startsWith("/") && !pending.get(msg.from.id)) return;
+  // Command tidak dikenal juga diam total sejak awal: akun tidak
+  // dibuat, admin tidak dinotifikasi, menu tidak dirender.
+  if (textEarly.startsWith("/")) {
+    const cmdEarly = textEarly.split(/\s+/)[0].split("@")[0].toLowerCase();
+    if (!["/start", "/menu", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmdEarly)) return;
+  }
   const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
   const chatId = msg.chat.id;
@@ -7964,6 +8009,8 @@ async function handleText(msg) {
       if (!(await gateForceJoin(chatId, null, u))) return;
       return showMenu(chatId, null, u); // user tidak diberi tahu menu admin ada
     }
+    // Command tidak dikenal diabaikan total, tidak memunculkan menu.
+    if (!["/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmd)) return;
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") {
       const arg = text.split(/\s+/).slice(1).join(" ");
@@ -7980,12 +8027,12 @@ async function handleText(msg) {
     if (cmd === "/referral") return showReferral(chatId, null, u);
     if (cmd === "/leaderboard") return showLeaderboard(chatId, null, u, "ref", 0);
     if (cmd === "/klaim") return showDailyClaim(chatId, null, u);
-    if (cmd === "/bantuan" || cmd === "/help") return send(chatId, GUIDE, [backRow()]);
-    return showMenu(chatId, null, u);
+    if (cmd === "/bantuan" || cmd === "/help") return sendRichWithBanner(chatId, richFromPlainHtml(GUIDE), GUIDE, [backRow()]);
+    return;
   }
   if (!isAdmin(u.id) && !(await gateForceJoin(chatId, null, u))) return;
   const p = pending.get(u.id);
-  if (!p) return showMenu(chatId, null, u);
+  if (!p) return; // teks random tanpa pending: diam, jangan tampilkan menu
   pending.delete(u.id);
   // Hasil input teks mengedit pesan prompt yang sama, bukan pesan baru.
   const promptMsgId = p.msgId || null;
@@ -9440,7 +9487,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage, maintenanceGateActive, maintenanceScreen, showMaintenance, userLangOf,
   maintenanceStatusLabel, parseMaintenanceScheduleInput, checkMaintenanceTransition,
   bonusBucketsToday, transferableBalance, findTransferRecipient, parseTransferInput,
-  executeTransfer, pendingTransfers, showTransfer, prepareTransfer, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
+  executeTransfer, pendingTransfers, showTransfer, prepareTransfer, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog, sendRichWithBanner, notifyAdminsRich, notifyAdminsBg,
   channelLogRow, validLogChannelUrl, generateNowRows, redeemDeepLink, redeemNowRows, setBotUsername, ensureBotUsername,
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,

@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.28.1-maintenance-no-quote");
+    assert.strictEqual(bot.BOT_VERSION, "1.28.2-menu-banner-log-indo");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -847,7 +847,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
     const rowLens = bot.userMenuRows(user).map((r) => r.length);
-    assert.deepStrictEqual(rowLens, [3, 1], "layout menu: Generate|Aktivasi|Bahasa, Fitur blok panjang");
+    assert.deepStrictEqual(rowLens, [2, 1, 1], "layout menu: Generate|Aktivasi, Bahasa panjang, Fitur blok panjang");
     assert.deepStrictEqual(bot.userMenuRows(user).flat().map((b) => b.text),
       ["Generate", "Aktivasi Email Sendiri", "Bahasa: ID", "Fitur"], "menu utama: Generate, Aktivasi Email Sendiri, Bahasa, Fitur");
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
@@ -876,8 +876,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(richCalls[0][1].rich_message.html.includes("<img"), "banner di rich dashboard");
     assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
     assert.deepStrictEqual(
-      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [3, 1],
-      "dashboard user layout Generate|Aktivasi|Bahasa, Fitur full");
+      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1, 1],
+      "dashboard user layout Generate|Aktivasi, Bahasa panjang, Fitur full");
 
     // Gambar di rich ditolak: retry rich tanpa gambar (rich tidak hilang).
     const retryCalls = [];
@@ -1220,10 +1220,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     });
     const clickAs = (data, f) => bot.handleCallback({ id: "cbj-" + data + "-" + f.id,
       from: f, message: { chat: { id: f.id }, message_id: 810 }, data });
-    // Layout: Generate|Aktivasi|Bahasa, Fitur full, Channel Log full.
+    // Layout: Generate|Aktivasi, Bahasa panjang, Fitur full, Channel Log full.
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user" }).map((r) => r.map((b) => b.text)),
-      [["Generate", "Aktivasi Email Sendiri", "Bahasa: ID"], ["Fitur"], ["Channel Log"]], "layout menu utama sesuai permintaan");
+      [["Generate", "Aktivasi Email Sendiri"], ["Bahasa: ID"], ["Fitur"], ["Channel Log"]], "layout menu utama sesuai permintaan");
     bot.cfg.logChannelUrl = "";
     // Satpam dari config: belum join tertahan rich, sudah join lolos.
     bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
@@ -2920,6 +2920,84 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.db.settings.maintenance = savedMaint;
     bot.db.settings.maintenanceSchedule = savedSched;
     bot.db.settings.maintenanceMsg = savedMsg;
+    bot._setTgForTest(null);
+  }
+
+
+  // --- v1.28.2: layout bahasa panjang, log Indo, teks random diam,
+  // banner di semua jalur menu utama ---
+  {
+    // Layout persis: Generate|Aktivasi / Bahasa panjang / Fitur / Channel Log / admin.
+    bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
+    assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user", lang: "zh" }).map((r) => r.map((b) => b.callback_data || b.url)),
+      [["gen", "act"], ["lang"], ["features"], ["https://t.me/fikmotionlog"]], "bahasa baris panjang sendiri, aktivasi tidak ketutup");
+    assert.deepStrictEqual(bot.userMenuRows({ id: 111, role: "admin", lang: "id" }).map((r) => r.length),
+      [2, 1, 1, 1, 2], "admin: bahasa+fitur+channel log panjang, baris admin terakhir");
+    bot.cfg.logChannelUrl = "";
+
+    const vCalls = [];
+    bot._setTgForTest(async (method, body) => { vCalls.push([method, body]); return { message_id: 9100 }; });
+    const savedMaint2 = bot.db.settings.maintenance;
+    const savedSched2 = bot.db.settings.maintenanceSchedule;
+    bot.db.settings.maintenance = false; bot.db.settings.maintenanceSchedule = null;
+    const savedForceJoin = bot.cfg.forceJoin; bot.cfg.forceJoin = [];
+
+    // Log channel selalu Indo walau konteks user zh: isi + tombol.
+    bot.cfg.logChannelId = "-100999888";
+    const uZh = { id: 990101, name: "Zh Uji", role: "user", lang: "zh" };
+    vCalls.length = 0;
+    await bot.langAls.run({ lang: "zh" }, () =>
+      bot.sendLogChannelRich(bot.userEventLog("Generate Berhasil", uZh, [["Provider", "akunlama"], ["Berhasil", "1 dari 1"]])));
+    let logPayload = JSON.stringify(vCalls);
+    assert.ok(logPayload.includes("Generate Berhasil") && logPayload.includes("Pengguna:"), "log channel isi Indo saat user zh");
+    assert.ok(logPayload.includes("Generate Sekarang"), "tombol log channel Indo saat user zh");
+    assert.ok(!logPayload.includes(bot.translateText("zh", "Generate Sekarang")), "tombol log tidak jadi zh");
+    // Notifikasi admin juga Indo walau konteks zh.
+    vCalls.length = 0;
+    await bot.langAls.run({ lang: "zh" }, () =>
+      bot.notifyAdminsRich(bot.userEventLog("Generate Gagal", uZh, [["Error", "Server gangguan"]]), "<b>Generate gagal</b>"));
+    logPayload = JSON.stringify(vCalls);
+    assert.ok(logPayload.includes("Generate Gagal") && logPayload.includes("Pengguna:"), "notifikasi admin Indo saat user zh");
+
+    // Teks random "p" + command tidak dikenal: diam total, akun tidak dibuat.
+    delete bot.db.users["990102"];
+    vCalls.length = 0;
+    await bot.handleText({ from: { id: 990102, first_name: "Random" }, chat: { id: 990102 }, text: "p" });
+    assert.strictEqual(vCalls.length, 0, "teks random p tidak dibalas menu");
+    assert.ok(!bot.db.users["990102"], "teks random tidak membuat akun");
+    await bot.handleText({ from: { id: 990102, first_name: "Random" }, chat: { id: 990102 }, text: "/ngasal" });
+    assert.strictEqual(vCalls.length, 0, "command tidak dikenal diabaikan");
+    await bot.handleMessage({ from: { id: 990102, first_name: "Random" }, chat: { id: 990102 }, photo: [{ file_id: "x" }] });
+    assert.strictEqual(vCalls.length, 0, "media random tanpa pending diabaikan");
+    // User lama teks random juga diam (tidak makan CPU render menu).
+    vCalls.length = 0;
+    await bot.handleText({ from: { id: 111, first_name: "Admin" }, chat: { id: 111 }, text: "p" });
+    assert.strictEqual(vCalls.length, 0, "admin teks random juga diam");
+
+    // Banner: /menu, /bantuan, /admin non-admin, callback menu, showMenu edit.
+    const fBanner = { id: 990103, first_name: "Banner Uji", username: "banneruji" };
+    for (const cmdText of ["/menu", "/bantuan", "/admin"]) {
+      vCalls.length = 0;
+      await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: cmdText });
+      const html = JSON.stringify(vCalls);
+      assert.ok(html.includes("<img") && html.includes(bot.DASHBOARD_BANNER_URL), cmdText + " ada banner");
+    }
+    vCalls.length = 0;
+    await bot.handleCallback({ id: "cb-banner-menu", from: fBanner,
+      message: { chat: { id: fBanner.id }, message_id: 9101 }, data: "menu" });
+    assert.ok(JSON.stringify(vCalls).includes(bot.DASHBOARD_BANNER_URL), "callback Menu Utama edit ada banner");
+    assert.ok(vCalls.some(([m, b]) => m === "editMessageText" && b.rich_message.html.includes("<img")),
+      "showMenu edit rich+banner");
+    // Layout tombol di payload /menu: [2,1,1] tanpa channel log url.
+    vCalls.length = 0;
+    await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/menu" });
+    const menuCall = vCalls.find(([m, b]) => m === "sendRichMessage" && b.reply_markup);
+    assert.deepStrictEqual(menuCall[1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1, 1],
+      "payload /menu layout bahasa panjang");
+
+    bot.cfg.forceJoin = savedForceJoin;
+    bot.db.settings.maintenance = savedMaint2;
+    bot.db.settings.maintenanceSchedule = savedSched2;
     bot._setTgForTest(null);
   }
 
