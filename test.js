@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.21.0-auto-backup");
+    assert.strictEqual(bot.BOT_VERSION, "1.22.0-maintenance-transfer-idcard");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -953,22 +953,25 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await click("features");
     let html = JSON.stringify(calls);
     for (const label of ["Fitur FIKMOTION", "Cek Status Premium", "Profil & Limit", "Riwayat",
-      "Inbox", "Status Server", "Cek ID Saya", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
+      "Inbox", "Status Server", "Cek ID Saya", "Transfer Limit", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
       assert.ok(html.includes(label), `submenu Fitur wajib ada ${label}`);
     assert.ok(calls.some(([m, b]) => m === "editMessageText" && b.rich_message), "submenu Fitur rich satu pesan");
-    // Cek ID: <code> ketuk-salin + copy_text ID & username + mention klik.
+    // Cek ID banner foto: caption ID/DC/tahun/Premium/scam + copy buttons.
     calls.length = 0;
     await click("myid");
     html = JSON.stringify(calls);
+    assert.ok(calls.some(([m]) => m === "getUserProfilePhotos"), "cek ID ambil foto profil");
+    assert.ok(calls.some(([m]) => m === "sendPhoto"), "cek ID banner foto");
     assert.ok(html.includes("<code>777001</code>"), "ID dalam code agar ketuk salin");
-    assert.ok(html.includes("tg://user?id=777001"), "nama/username bisa diklik");
-    const idBtns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    for (const label of ["Kartu ID Telegram", "Baru Uji", "@baruuji", "DC:", "Tahun dibuat:", "perkiraan dari ID", "Telegram Premium:", "Label scam:"])
+      assert.ok(html.includes(label), `banner cek ID wajib ada ${label}`);
+    const idBtns = calls.filter(([m]) => m === "sendPhoto").at(-1)[1].reply_markup.inline_keyboard.flat();
     assert.ok(idBtns.some((b) => b.copy_text?.text === "777001"), "button copy ID");
     assert.ok(idBtns.some((b) => b.copy_text?.text === "@baruuji"), "button copy username");
     // /id juga rich + copy.
     calls.length = 0;
     await bot.handleText({ from, chat: { id: from.id }, text: "/id" });
-    assert.ok(calls.some(([m]) => m === "sendRichMessage"), "/id rich message");
+    assert.ok(calls.some(([m]) => m === "sendPhoto"), "/id banner foto");
     assert.ok(JSON.stringify(calls).includes("copy_text"), "/id ada button copy");
 
     // Log channel: rich wajib ke LOG_CHANNEL_ID, mention klik, tanpa istilah upstream.
@@ -1826,6 +1829,139 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(src.includes(label), `button inbox ${label} wajib`);
   assert.ok(src.includes('style: style || buttonStyleFor') && src.includes('"primary"') &&
     src.includes('"success"') && src.includes('"danger"'), "tombol berwarna wajib");
+
+  // --- v1.22 maintenance terjadwal + transfer limit + kartu ID ---
+  {
+    const calls = [];
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getUserProfilePhotos") return { total_count: 1, photos: [[{ file_id: "kecil" }, { file_id: "foto-profil-besar" }]] };
+      return { message_id: 900 };
+    });
+    const mk = (id, extra = {}) => {
+      bot.db.users[String(id)] = { id, name: "Uji " + id, username: "uji" + id, role: "user",
+        banned: false, bonus: 0, usedToday: 0, quotaDate: "", totalUsed: 0, history: [],
+        refBonus: 0, refBonusDate: "", dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "",
+        createdAt: Date.now(), lastSeen: Date.now(), ...extra };
+      return bot.db.users[String(id)];
+    };
+    // Maintenance: parse durasi/jam/tanggal, aktif terjadwal, bypass admin.
+    const now = Date.now();
+    const dur = bot.parseMaintenanceScheduleInput("2 jam | Perbaikan server", now);
+    assert.strictEqual(dur.endAt - dur.startAt, 2 * 3600000);
+    assert.strictEqual(dur.msg, "Perbaikan server");
+    const hm = bot.parseMaintenanceScheduleInput("01:00-03:00 | Malam", now);
+    assert.ok(hm.endAt > hm.startAt && hm.endAt - hm.startAt === 2 * 3600000, "jadwal jam WIB 2 jam");
+    const full = bot.parseMaintenanceScheduleInput("2026-12-26 01:00 - 2026-12-26 03:00 | Tanggal", now);
+    assert.strictEqual(new Date(full.startAt + 7 * 3600000).toISOString().slice(0, 16), "2026-12-26T01:00");
+    assert.strictEqual(bot.parseMaintenanceScheduleInput("besok aja", now), null);
+    bot.db.settings.maintenance = false;
+    bot.db.settings.maintenanceSchedule = { startAt: now - 1000, endAt: now + 3600000, msg: "Sedang diperbaiki" };
+    assert.strictEqual(bot.isMaintenanceActive(now), true, "jadwal aktif menyalakan maintenance");
+    assert.strictEqual(bot.maintenanceMessage(now), "Sedang diperbaiki");
+    assert.ok(bot.maintenanceStatusLabel(now).includes("AKTIF (jadwal"));
+    const dashUser = bot.dashboardFrame(4, mk(880001));
+    assert.ok(dashUser.text.includes("Maintenance") && dashUser.text.includes("Sedang diperbaiki"), "dashboard user lihat maintenance terjadwal");
+    const dashAdmin = bot.dashboardFrame(4, { ...mk(880002), id: 111, role: "admin" });
+    assert.ok(dashAdmin.text.includes("Layanan normal"), "admin bypass maintenance di dashboard");
+    // Generate user biasa ditahan maintenance terjadwal.
+    calls.length = 0;
+    await bot.doGenerate(880001, 900, bot.db.users["880001"], "akunlama", 1);
+    assert.ok(JSON.stringify(calls).includes("Sedang diperbaiki"), "generate ditahan maintenance terjadwal");
+    // Jadwal lewat: mati otomatis + dibersihkan checker.
+    bot.db.settings.maintenanceSchedule = { startAt: now - 7200000, endAt: now - 3600000, msg: "Lewat" };
+    assert.strictEqual(bot.isMaintenanceActive(now), false, "jadwal lewat mati otomatis");
+    bot.checkMaintenanceTransition(now);
+    assert.strictEqual(bot.db.settings.maintenanceSchedule, null, "jadwal kedaluwarsa dibersihkan");
+    // Admin jadwalkan + batalkan lewat callback.
+    const adminFrom = { id: 111, first_name: "Admin" };
+    await bot.handleCallback({ id: "cb-maint-sched", from: adminFrom, message: { chat: { id: 111 }, message_id: 900 }, data: "adm:set:maintsched" });
+    await bot.handleText({ from: adminFrom, chat: { id: 111 }, text: "30 menit | Tes jadwal" });
+    assert.ok(bot.db.settings.maintenanceSchedule, "admin bisa jadwalkan maintenance");
+    assert.strictEqual(bot.isMaintenanceActive(), true, "jadwal durasi langsung aktif");
+    await bot.handleCallback({ id: "cb-maint-cancel", from: adminFrom, message: { chat: { id: 111 }, message_id: 900 }, data: "adm:set:maintcancel" });
+    assert.strictEqual(bot.db.settings.maintenanceSchedule, null, "admin bisa batalkan jadwal");
+    assert.strictEqual(bot.isMaintenanceActive(), false);
+
+    // Transfer: bebas tanpa cap untuk saldo dimiliki, atomik, anti mint.
+    const sender = mk(880101, { usedToday: 0 });
+    const recipient = mk(880102, { username: "penerima" });
+    assert.strictEqual(bot.transferableBalance(sender), 10);
+    assert.deepStrictEqual(bot.parseTransferInput("@penerima 7"), { key: "penerima", amount: 7 });
+    assert.strictEqual(bot.findTransferRecipient("penerima").id, 880102);
+    const okTf = bot.executeTransfer(sender, recipient, 7);
+    assert.strictEqual(okTf.ok, true);
+    assert.strictEqual(bot.transferableBalance(sender), 3, "pengirim berkurang");
+    assert.strictEqual(bot.quotaOf(recipient).remaining, 17, "penerima bertambah hari ini");
+    assert.strictEqual(bot.executeTransfer(sender, sender, 1).ok, false, "self transfer ditolak");
+    assert.strictEqual(bot.executeTransfer(sender, null, 1).ok, false, "penerima belum terdaftar ditolak");
+    assert.strictEqual(bot.executeTransfer(sender, recipient, 999).ok, false, "saldo tidak cukup ditolak");
+    assert.strictEqual(bot.transferableBalance(sender), 3, "transfer gagal tidak mengubah saldo");
+    // Tanpa cap jumlah: saldo bonus besar boleh ditransfer sekaligus.
+    const rich = mk(880103, { bonus: 100000 });
+    const richTarget = mk(880104);
+    assert.strictEqual(bot.executeTransfer(rich, richTarget, 100000).ok, true, "transfer besar tanpa cap");
+    // Role tanpa batas tidak bisa mencetak saldo dari kuota unlimited.
+    const unlimited = mk(880105, { role: "admin", redeemBonus: 4, redeemBonusDate: "" });
+    assert.strictEqual(bot.transferableBalance(unlimited), 4, "unlimited hanya bonus dimiliki");
+    assert.strictEqual(bot.executeTransfer(unlimited, recipient, 5).ok, false, "unlimited tidak bisa mint");
+    assert.strictEqual(bot.executeTransfer(unlimited, recipient, 4).ok, true);
+    assert.strictEqual(bot.transferableBalance(unlimited), 0);
+    // Alur menu: input -> konfirmasi -> kirim -> penerima dinotifikasi.
+    const flowSender = mk(880106);
+    const flowRecipient = mk(880107, { username: "flowtarget" });
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-tf-open", from: { id: 880106, first_name: "Uji 880106" },
+      message: { chat: { id: 880106 }, message_id: 900 }, data: "transfer" });
+    assert.ok(JSON.stringify(calls).includes("bebas tanpa batas"), "layar transfer jelaskan bebas");
+    await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "@flowtarget 6" });
+    const confirmBtn = calls.flatMap(([, b]) => b.reply_markup?.inline_keyboard?.flat() || [])
+      .find((b) => String(b.callback_data || "").startsWith("tf:ok:"));
+    assert.ok(confirmBtn, "konfirmasi transfer ada tombol kirim");
+    calls.length = 0;
+    await bot.handleCallback({ id: "cb-tf-ok", from: { id: 880106, first_name: "Uji 880106" },
+      message: { chat: { id: 880106 }, message_id: 900 }, data: confirmBtn.callback_data });
+    assert.strictEqual(bot.transferableBalance(flowSender), 4);
+    assert.strictEqual(bot.quotaOf(flowRecipient).remaining, 16);
+    assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 880107 &&
+      b.rich_message.html.includes("Limit Diterima")), "penerima dinotifikasi");
+    // Token konfirmasi sekali pakai.
+    await bot.handleCallback({ id: "cb-tf-ok2", from: { id: 880106, first_name: "Uji 880106" },
+      message: { chat: { id: 880106 }, message_id: 900 }, data: confirmBtn.callback_data });
+    assert.strictEqual(bot.transferableBalance(flowSender), 4, "konfirmasi dobel tidak transfer lagi");
+
+    // Kartu ID: foto profil, premium, estimasi tahun, DC/scam jujur.
+    assert.strictEqual(bot.estimateAccountYear(5000000), 2013);
+    assert.ok(bot.estimateAccountYear(8000000000) >= 2025);
+    const prem = mk(880201, { name: "Premium Uji", username: "premuji", isPremium: true });
+    const info = bot.idCardInfo(prem);
+    assert.strictEqual(info.premium, "Premium");
+    assert.ok(info.dc.includes("Tidak tersedia"));
+    assert.ok(info.scam.includes("Tidak terdeteksi"));
+    assert.ok(info.year.includes("perkiraan"));
+    calls.length = 0;
+    await bot.showId(880201, null, prem);
+    const photoCall = calls.find(([m]) => m === "sendPhoto");
+    assert.ok(photoCall, "kartu ID kirim foto banner");
+    assert.strictEqual(photoCall[1].photo, "foto-profil-besar", "foto profil terbesar dipakai");
+    for (const label of ["Premium Uji", "880201", "DC:", "Tahun dibuat:", "Telegram Premium:", "Premium", "Label scam:"])
+      assert.ok(photoCall[1].caption.includes(label), `caption kartu ID ada ${label}`);
+    assert.ok(!photoCall[1].caption.includes("api.telegram.org"), "caption tanpa token/url rahasia");
+    // Tanpa foto profil: banner galaxy bawaan.
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "getUserProfilePhotos") return { total_count: 0, photos: [] };
+      return { message_id: 901 };
+    });
+    calls.length = 0;
+    await bot.showId(880202, null, mk(880202));
+    assert.strictEqual(calls.find(([m]) => m === "sendPhoto")[1].photo, bot.DASHBOARD_BANNER_URL,
+      "tanpa foto profil pakai banner galaxy");
+    bot._setTgForTest(null);
+    for (const id of [880001, 880002, 880101, 880102, 880103, 880104, 880105, 880106, 880107, 880201, 880202])
+      delete bot.db.users[String(id)];
+  }
+
   // Scan tampilan: baris source di luar config internal, sanitizer, host
   // Telegram, dan route internal tidak boleh memuat nama/istilah upstream.
   const displayLines = src.split("\n").filter((line) =>

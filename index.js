@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.21.0-auto-backup";
+const BOT_VERSION = "1.22.0-maintenance-transfer-idcard";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -80,7 +80,7 @@ const MAX_BULK = 5;
 
 // ---------- database JSON ----------
 const DB_FILE = path.join(__dirname, "data.json");
-let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [] };
+let db = { users: {}, logs: [], settings: { maintenance: false, maintenanceMsg: "", maintenanceSchedule: null, announcement: "", cooldownSec: 30, providers: {}, registrationOpen: true, forceJoin: [], apiSettings: {}, backup: {} }, requests: [], redeemCodes: [], transfers: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, "utf8"))); } catch {}
 db.settings = db.settings || {};
 db.settings.providers = db.settings.providers || {};
@@ -88,6 +88,7 @@ db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin);
 db.settings.apiSettings = normalizeApiSettings(db.settings.apiSettings);
 db.settings.backup = normalizeBackupSettings(db.settings.backup);
 db.redeemCodes = Array.isArray(db.redeemCodes) ? db.redeemCodes : [];
+db.transfers = Array.isArray(db.transfers) ? db.transfers : [];
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
@@ -782,7 +783,7 @@ function getUser(from) {
   if (!db.users[id]) {
     db.users[id] = {
       id: from.id, name: [from.first_name, from.last_name].filter(Boolean).join(" "),
-      username: from.username || "", role: isAdmin(from.id) ? "admin" : "user",
+      username: from.username || "", isPremium: !!from.is_premium, role: isAdmin(from.id) ? "admin" : "user",
       banned: false, bonus: 0, usedToday: 0, quotaDate: todayWIB(), totalUsed: 0,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
       generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "",
@@ -804,6 +805,7 @@ function getUser(from) {
   u.redeemBonus = u.redeemBonus || 0; u.redeemBonusDate = u.redeemBonusDate || "";
   u.referredBy = u.referredBy ?? null; u.refBonus = u.refBonus || 0; u.refBonusDate = u.refBonusDate || "";
   u.name = [from.first_name, from.last_name].filter(Boolean).join(" ") || u.name;
+  u.isPremium = !!from.is_premium;
   u.username = from.username || u.username;
   u.lastSeen = Date.now();
   if (isAdmin(from.id)) u.role = "admin";
@@ -821,6 +823,158 @@ function quotaOf(u) {
     bonusToday(u.dailyBonus, u.dailyBonusDate) + bonusToday(u.redeemBonus, u.redeemBonusDate);
   return { unlimited: false, daily, used: u.usedToday, remaining: Math.max(0, daily - u.usedToday) };
 }
+
+// ---------- maintenance terjadwal (v1.22) ----------
+// Manual (settings.maintenance) ATAU jadwal aktif membuat maintenance
+// menyala. Jadwal tersimpan di data.json settings.maintenanceSchedule
+// {startAt,endAt,msg}; nyala/mati otomatis mengikuti waktu, admin bypass.
+function normalizeMaintenanceSchedule(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const startAt = Number(raw.startAt), endAt = Number(raw.endAt);
+  if (!Number.isFinite(startAt) || !Number.isFinite(endAt) || endAt <= startAt) return null;
+  return { startAt, endAt, msg: String(raw.msg || "").slice(0, 500) };
+}
+const maintenanceSchedule = () => normalizeMaintenanceSchedule(db.settings.maintenanceSchedule);
+function isMaintenanceActive(now = Date.now()) {
+  if (db.settings.maintenance) return true;
+  const sch = maintenanceSchedule();
+  return !!sch && now >= sch.startAt && now < sch.endAt;
+}
+function maintenanceMessage(now = Date.now()) {
+  const sch = maintenanceSchedule();
+  if (sch && now >= sch.startAt && now < sch.endAt && sch.msg) return sch.msg;
+  return db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.";
+}
+function maintenanceStatusLabel(now = Date.now()) {
+  const sch = maintenanceSchedule();
+  if (db.settings.maintenance) return "AKTIF (manual)";
+  if (sch && now >= sch.startAt && now < sch.endAt) return `AKTIF (jadwal, selesai ${nowWIB(sch.endAt)})`;
+  if (sch && sch.startAt > now) return `Terjadwal ${nowWIB(sch.startAt)} sampai ${nowWIB(sch.endAt)}`;
+  return "Mati";
+}
+// Input admin: "2 jam | pesan", "120 menit | pesan",
+// "01:00-03:00 | pesan" (WIB, hari ini/besok), atau
+// "2026-12-26 01:00 - 2026-12-26 03:00 | pesan" (WIB).
+function parseMaintenanceScheduleInput(text, now = Date.now()) {
+  const raw = String(text || "").trim();
+  const [whenRaw, ...msgParts] = raw.split("|");
+  const when = (whenRaw || "").trim();
+  const msg = msgParts.join("|").trim().slice(0, 500);
+  const dur = /^(\d{1,6})\s*(menit|jam)$/i.exec(when);
+  if (dur) {
+    const mins = Number(dur[1]) * (dur[2].toLowerCase() === "jam" ? 60 : 1);
+    if (mins <= 0) return null;
+    return { startAt: now, endAt: now + mins * 60000, msg };
+  }
+  const wibTs = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h - 7, mi);
+  const full = /^(\d{4})-(\d{2})-(\d{2})[ ](\d{1,2}):(\d{2})\s*-\s*(\d{4})-(\d{2})-(\d{2})[ ](\d{1,2}):(\d{2})$/.exec(when);
+  if (full) {
+    const n = full.slice(1).map(Number);
+    if (n[3] > 23 || n[4] > 59 || n[8] > 23 || n[9] > 59) return null;
+    const startAt = wibTs(n[0], n[1], n[2], n[3], n[4]);
+    const endAt = wibTs(n[5], n[6], n[7], n[8], n[9]);
+    return endAt > startAt ? { startAt, endAt, msg } : null;
+  }
+  const hm = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/.exec(when);
+  if (hm) {
+    const [h1, m1, h2, m2] = hm.slice(1).map(Number);
+    if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return null;
+    const wibNow = new Date(now + 7 * 3600e3);
+    let startAt = wibTs(wibNow.getUTCFullYear(), wibNow.getUTCMonth() + 1, wibNow.getUTCDate(), h1, m1);
+    let endAt = wibTs(wibNow.getUTCFullYear(), wibNow.getUTCMonth() + 1, wibNow.getUTCDate(), h2, m2);
+    if (endAt <= startAt) endAt += 86400000;
+    if (endAt <= now) { startAt += 86400000; endAt += 86400000; }
+    return { startAt, endAt, msg };
+  }
+  return null;
+}
+let lastMaintenanceActive = null;
+const syncMaintenanceState = () => { lastMaintenanceActive = isMaintenanceActive(); };
+function checkMaintenanceTransition(now = Date.now()) {
+  const sch = maintenanceSchedule();
+  if (sch && sch.endAt <= now && !db.settings.maintenance) {
+    db.settings.maintenanceSchedule = null; save();
+  }
+  const active = isMaintenanceActive(now);
+  if (lastMaintenanceActive === null) { lastMaintenanceActive = active; return active; }
+  if (active !== lastMaintenanceActive) {
+    lastMaintenanceActive = active;
+    const label = active ? "Maintenance Dimulai" : "Maintenance Selesai";
+    logAct({ id: 0, name: "Sistem", role: "admin" }, "admin:maintenance-auto", active ? "on" : "off");
+    notifyAdminsBg(
+      richDoc(richTitle(label), richKv([["Status", maintenanceStatusLabel(now)], ["Pesan", maintenanceMessage(now)]]), richFooter(nowWIB(now))),
+      `<b>${label}</b>\nStatus: <b>${esc(maintenanceStatusLabel(now))}</b>\n${esc(maintenanceMessage(now))}`);
+  }
+  return active;
+}
+
+// ---------- transfer limit antar user (v1.22) ----------
+// Bebas tanpa batas jumlah/frekuensi/biaya/jeda. Yang ditransfer adalah
+// saldo limit hari ini milik pengirim: role terbatas memakai sisa limit
+// hari ini (pengirim usedToday naik, penerima bonus hari ini naik, jadi
+// tidak ada limit tercipta dari nol); role tanpa batas hanya bisa
+// mentransfer bonus hari ini yang benar-benar dimiliki (redeem/daily/
+// referral), kuota tanpa batasnya tidak bisa dicetak jadi saldo.
+function bonusBucketsToday(u) {
+  const t = todayWIB();
+  return [
+    ["redeemBonus", "redeemBonusDate"], ["dailyBonus", "dailyBonusDate"], ["refBonus", "refBonusDate"],
+  ].map(([amt, date]) => ({ amt, date, value: (!u[date] || u[date] === t) ? (u[amt] || 0) : 0 }));
+}
+function transferableBalance(u) {
+  const q = quotaOf(u);
+  if (!q.unlimited) return q.remaining;
+  return bonusBucketsToday(u).reduce((sum, b) => sum + b.value, 0);
+}
+function findTransferRecipient(key) {
+  const raw = String(key || "").trim().replace(/^@/, "");
+  if (!raw) return null;
+  if (db.users[raw]) return db.users[raw];
+  const lower = raw.toLowerCase();
+  return Object.values(db.users).find((x) => (x.username || "").toLowerCase() === lower) || null;
+}
+function parseTransferInput(text) {
+  const m = /^@?([A-Za-z0-9_]{5,32}|\d{5,})[\s,]+(\d{1,15})$/.exec(String(text || "").trim());
+  if (!m) return null;
+  const amount = Number(m[2]);
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+  return { key: m[1], amount };
+}
+// Sinkron penuh (cek + debit + kredit tanpa await di tengah) supaya
+// klik dobel/race tidak bisa menggandakan saldo.
+function executeTransfer(sender, recipient, amount) {
+  const amt = Number(amount);
+  if (!sender || !recipient) return { ok: false, error: "Penerima tidak ditemukan. Penerima harus sudah pernah membuka bot ini." };
+  if (!Number.isSafeInteger(amt) || amt <= 0) return { ok: false, error: "Jumlah harus angka bulat positif." };
+  if (Number(sender.id) === Number(recipient.id)) return { ok: false, error: "Tidak bisa transfer ke diri sendiri." };
+  if (recipient.banned) return { ok: false, error: "Penerima sedang diblokir admin." };
+  const balance = transferableBalance(sender);
+  if (amt > balance) return { ok: false, error: `Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amt}.` };
+  const q = quotaOf(sender);
+  if (!q.unlimited) sender.usedToday = (sender.usedToday || 0) + amt;
+  else {
+    let left = amt;
+    for (const b of bonusBucketsToday(sender)) {
+      if (!left) break;
+      const take = Math.min(left, b.value);
+      sender[b.amt] = b.value - take;
+      if (sender[b.amt] > 0) sender[b.date] = todayWIB();
+      left -= take;
+    }
+  }
+  if (recipient.redeemBonusDate !== todayWIB()) { recipient.redeemBonus = 0; recipient.redeemBonusDate = todayWIB(); }
+  recipient.redeemBonus = (recipient.redeemBonus || 0) + amt;
+  const record = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    fromId: sender.id, fromName: sender.name, toId: recipient.id, toName: recipient.name,
+    amount: amt, ts: Date.now() };
+  db.transfers = [...(db.transfers || []), record].slice(-2000);
+  save();
+  logAct(sender, "transfer-out", `${amt} limit ke ${recipient.id}`);
+  logAct(recipient, "transfer-in", `${amt} limit dari ${sender.id}`);
+  return { ok: true, record, senderBalance: transferableBalance(sender) };
+}
+const pendingTransfers = new Map(); // token -> {fromId,toId,amount,expiresAt}
+
 function logAct(u, action, detail, ok = true, extra = {}) {
   db.logs.push({ ts: Date.now(), userId: u.id, name: u.name, role: u.role, action, detail, ok, ...extra });
   if (db.logs.length > 5000) db.logs = db.logs.slice(-5000);
@@ -2251,7 +2405,7 @@ function header(u) {
     `Nama: <b>${esc(u.name)}</b>\nRole: <b>${ROLE_LABEL[u.role]}</b>\n` +
     `Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b> (reset 00.00 WIB)` +
     (db.settings.announcement ? `\n\n<b>Pengumuman</b>\n${esc(db.settings.announcement)}` : "") +
-    (db.settings.maintenance && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}` : "");
+    (isMaintenanceActive() && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(maintenanceMessage())}` : "");
 }
 function userMenuRows(u) {
   // Menu utama bersih: Generate, Magic Link, Fitur, plus Channel Log bila
@@ -2273,6 +2427,7 @@ function featureMenuRows(u) {
     [btn("Cek Status Premium", "check"), btn("Profil & Limit", "profile")],
     [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
     [btn("Status Server", "status"), btn("Cek ID Saya", "myid")],
+    [btn("Transfer Limit", "transfer", "success")],
     [btn("Referral", "referral", "success"), btn("Leaderboard", "lb:ref:0")],
     [btn("Klaim Bonus Harian", "daily", "success"), btn("Kode Redeem", "redeem", "success")],
     [btn("Panduan", "guide"), btn("FAQ", "faq")],
@@ -2290,7 +2445,8 @@ async function showFeatures(chatId, msgId, u) {
       ["Riwayat", "Akun tersimpan + export"],
       ["Inbox", "Baca inbox akun terakhir langsung di bot"],
       ["Status Server", "Server normal + up time"],
-      ["Cek ID Saya", "ID bisa diketuk untuk menyalin"],
+      ["Cek ID Saya", "Banner profil, ID, DC, tahun dibuat, Premium, label scam"],
+      ["Transfer Limit", "Kirim limit ke user lain, bebas tanpa batas"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
       ["Leaderboard", "Peringkat referral, generate, magic link, poin"],
       ["Klaim Bonus Harian", "Bonus limit tiap hari + streak"],
@@ -2305,20 +2461,120 @@ async function showFeatures(chatId, msgId, u) {
   return msgId ? editRich(chatId, msgId, rich, text, featureMenuRows(u))
     : sendRich(chatId, rich, text, featureMenuRows(u));
 }
-// Cek ID: ID dalam <code> (ketuk = salin) + button copy_text Telegram.
+// Cek ID banner (v1.22): foto profil user jadi banner foto + caption
+// berisi nama, ID, DC, perkiraan tahun dibuat, status Premium, label
+// scam. Telegram tidak memberi DC, tanggal daftar persis, dan label
+// scam ke bot, jadi ketiganya ditampilkan jujur apa adanya: tahun hanya
+// perkiraan kasar dari rentang ID, DC dan label scam tidak tersedia dari
+// Telegram (bukan klaim akun bersih). Tanpa foto profil memakai banner
+// galaxy bawaan. Tombol copy/back tetap ada; klik dari pesan foto
+// ditangani editRich (hapus foto, kirim layar rich baru).
+function estimateAccountYear(id) {
+  const n = Number(id) || 0;
+  const ranges = [[10000000, 2013], [50000000, 2014], [100000000, 2015], [200000000, 2016],
+    [350000000, 2017], [500000000, 2018], [800000000, 2019], [1100000000, 2020],
+    [1400000000, 2021], [2000000000, 2022], [5500000000, 2023], [7000000000, 2024],
+    [8500000000, 2025], [Infinity, 2026]];
+  return ranges.find(([max]) => n < max)[1];
+}
+function idCardInfo(u) {
+  return {
+    name: u.name || "-",
+    username: u.username ? "@" + u.username : "-",
+    id: String(u.id),
+    dc: "Tidak tersedia dari Telegram",
+    year: `${estimateAccountYear(u.id)} (perkiraan dari ID)`,
+    premium: u.isPremium ? "Premium" : "Bukan Premium",
+    scam: "Tidak terdeteksi (label tidak tersedia dari Telegram)",
+  };
+}
+async function fetchProfilePhotoFileId(u) {
+  try {
+    const res = await tg("getUserProfilePhotos", { user_id: u.id, limit: 1 });
+    const sizes = res?.photos?.[0];
+    if (Array.isArray(sizes) && sizes.length) return sizes[sizes.length - 1].file_id || null;
+  } catch {}
+  return null;
+}
 async function showId(chatId, msgId, u) {
+  const info = idCardInfo(u);
   const rows = [[copyBtn("Salin ID", String(u.id))]];
   if (u.username) rows[0].push(copyBtn("Salin Username", "@" + u.username));
-  rows.push(backRow("features"));
-  const rich = richDoc(richTitle("ID Telegram Kamu"),
-    `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
-    `<p>ID Telegram: <code>${u.id}</code></p>`,
-    u.username ? `<p>Username: <code>@${esc(u.username)}</code></p>` : "",
-    richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
+  rows.push([btn("Transfer Limit", "transfer", "success")], backRow("features"));
+  const caption = `<b>Kartu ID Telegram</b>\n` +
+    `Nama: <b>${esc(info.name)}</b>\n` +
+    `Username: <b>${esc(info.username)}</b>\n` +
+    `ID Telegram: <code>${info.id}</code>\n` +
+    `DC: <b>${esc(info.dc)}</b>\n` +
+    `Tahun dibuat: <b>${esc(info.year)}</b>\n` +
+    `Telegram Premium: <b>${esc(info.premium)}</b>\n` +
+    `Label scam: <b>${esc(info.scam)}</b>\n\n` +
+    `Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
+  const photo = (await fetchProfilePhotoFileId(u)) || DASHBOARD_BANNER_URL;
+  try {
+    if (msgId) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
+    return await tg("sendPhoto", { chat_id: chatId, photo, caption: cleanDisplay(caption),
+      parse_mode: "HTML", reply_markup: kb(rows) });
+  } catch {
+    // Foto ditolak: rich message dengan banner galaxy + data yang sama.
+    const rich = richBannerImg() + richDoc(richTitle("Kartu ID Telegram"),
+      `<p>Pengguna: ${mentionLink(u.id, u.name, u.username)}</p>`,
+      richKv([["Nama", info.name], ["Username", info.username], ["ID Telegram", info.id],
+        ["DC", info.dc], ["Tahun dibuat", info.year], ["Telegram Premium", info.premium],
+        ["Label scam", info.scam]]),
+      richP("Ketuk ID untuk menyalin, atau pakai tombol Salin di bawah."),
+      richFooter(nowWIB(Date.now())));
+    return sendRich(chatId, rich, caption, rows);
+  }
+}
+
+// ---------- layar transfer limit ----------
+async function showTransfer(chatId, msgId, u) {
+  const balance = transferableBalance(u);
+  const q = quotaOf(u);
+  const note = q.unlimited
+    ? "Role kamu tanpa batas, jadi yang bisa ditransfer hanya bonus limit hari ini yang benar-benar kamu miliki. Kuota tanpa batas tidak bisa dicetak jadi saldo transfer."
+    : "Saldo transfer adalah sisa limit hari ini kamu. Limit yang diterima penerima berlaku hari ini dan reset 00.00 WIB.";
+  const rich = richDoc(richTitle("Transfer Limit"),
+    richQuote("Kirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda."),
+    richKv([["Saldo bisa ditransfer", String(balance)], ["Sisa limit hari ini", q.unlimited ? "Tanpa batas" : String(q.remaining)]]),
+    richP(note),
+    richSub("Cara Transfer"),
+    richList(["Kirim ID Telegram atau username penerima dan jumlahnya.", "Contoh: 123456789 5", "Contoh: @username 10", "Penerima harus sudah pernah membuka bot ini.", "Periksa layar konfirmasi, lalu tekan Kirim Sekarang."], true),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>ID Telegram Kamu</b>\nPengguna: ${mentionLink(u.id, u.name, u.username)}\nID Telegram: <code>${u.id}</code>` +
-    (u.username ? `\nUsername: <code>@${esc(u.username)}</code>` : "") +
-    `\nKetuk ID untuk menyalin, atau pakai tombol Salin di bawah.`;
+  const text = `<b>Transfer Limit</b>\n<blockquote>Kirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda.</blockquote>\n` +
+    `Saldo bisa ditransfer: <b>${balance}</b>\n${esc(note)}\n\nKirim ID Telegram atau username penerima dan jumlahnya.\nContoh: <code>123456789 5</code> atau <code>@username 10</code>`;
+  const m = msgId ? await editRich(chatId, msgId, rich, text, [[btn("Batal", "features")]])
+    : await sendRich(chatId, rich, text, [[btn("Batal", "features")]]);
+  pending.set(u.id, { type: "transfer_input", msgId: m?.message_id || msgId || null });
+  return m;
+}
+async function prepareTransfer(chatId, msgId, u, key, amount) {
+  const recipient = findTransferRecipient(key);
+  const fail = (text) => {
+    const rows = [[btn("Coba Lagi", "transfer", "success")], backRow("features")];
+    const rich = richDoc(richTitle("Transfer Limit"), richQuote(text), richFooter(nowWIB(Date.now())));
+    return msgId ? editRich(chatId, msgId, rich, `<b>Transfer Limit</b>\n${esc(text)}`, rows)
+      : sendRich(chatId, rich, `<b>Transfer Limit</b>\n${esc(text)}`, rows);
+  };
+  if (!recipient) return fail("Penerima tidak ditemukan. Penerima harus sudah pernah membuka bot ini, lalu kirim ID Telegram atau username-nya yang benar.");
+  if (Number(recipient.id) === Number(u.id)) return fail("Tidak bisa transfer ke diri sendiri.");
+  if (recipient.banned) return fail("Penerima sedang diblokir admin.");
+  const balance = transferableBalance(u);
+  if (amount > balance) return fail(`Saldo limit yang bisa ditransfer tidak cukup. Saldo kamu ${balance}, kamu mau transfer ${amount}.`);
+  const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  pendingTransfers.set(token, { fromId: u.id, toId: recipient.id, amount, expiresAt: Date.now() + 5 * 60000 });
+  const rows = [[btn("Kirim Sekarang", `tf:ok:${token}`, "success")], [btn("Batal", `tf:no:${token}`)]];
+  const rich = richDoc(richTitle("Konfirmasi Transfer Limit"),
+    richKv([["Dari", `${u.name} (${u.id})`],
+      ["Ke", `${recipient.name}${recipient.username ? " (@" + recipient.username + ")" : ""} (${recipient.id})`],
+      ["Jumlah", `${amount} limit`], ["Saldo kamu sekarang", String(balance)],
+      ["Saldo kamu setelah transfer", String(balance - amount)],
+      ["Berlaku penerima", "Hari ini, reset 00.00 WIB"]]),
+    richP("Periksa penerima dan jumlahnya. Transfer yang sudah terkirim tidak bisa dibatalkan."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Konfirmasi Transfer Limit</b>\nKe: <b>${esc(recipient.name)}</b>${recipient.username ? ` (@${esc(recipient.username)})` : ""} (<code>${recipient.id}</code>)\n` +
+    `Jumlah: <b>${amount} limit</b>\nSaldo kamu: <b>${balance}</b> menjadi <b>${balance - amount}</b>\n\nTransfer yang sudah terkirim tidak bisa dibatalkan.`;
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 function adminMenuRows() {
@@ -2347,7 +2603,7 @@ function dateLabelWIB(ts = Date.now()) {
 function dashboardFrame(stage, u) {
   const q = quotaOf(u);
   const admin = isAdmin(u.id);
-  const status = db.settings.maintenance && !admin ? "Maintenance" : "Layanan normal";
+  const status = isMaintenanceActive() && !admin ? "Maintenance" : "Layanan normal";
   const richParts = [
     `<h1>FIKMOTION</h1><h2>Premium Dashboard</h2>`,
     richQuote("Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram."),
@@ -2380,9 +2636,9 @@ function dashboardFrame(stage, u) {
       richParts.push(richDetails("Pengumuman", richP(db.settings.announcement), true));
       textParts.push(`<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
     }
-    if (db.settings.maintenance && !admin) {
-      richParts.push(richDetails("Maintenance", richP(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti."), true));
-      textParts.push(`<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Layanan sedang dirawat. Coba lagi nanti.")}`);
+    if (isMaintenanceActive() && !admin) {
+      richParts.push(richDetails("Maintenance", richP(maintenanceMessage()), true));
+      textParts.push(`<b>Maintenance</b>\n${esc(maintenanceMessage())}`);
     }
     richParts.push(richFooter(nowWIB(Date.now())));
   }
@@ -2487,6 +2743,9 @@ Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 <b>4. Bonus Harian, Redeem, Leaderboard</b>
 Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next.
 
+<b>5. Transfer Limit dan Cek ID</b>
+Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5. Cek ID Saya menampilkan banner foto profil berisi nama, ID, DC, perkiraan tahun dibuat, status Telegram Premium, dan label scam. Saat maintenance aktif, generate dan magic link ditahan sampai selesai, admin tetap bisa memakai bot.
+
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
 
@@ -2542,8 +2801,8 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
   const q = quotaOf(u);
   const genWarn = (note) => logGenerateConsole("peringatan", u, { provider, total,
     durationMs: Date.now() - genStartedAt, remaining: remainingText(q), note });
-  if (db.settings.maintenance && !isAdmin(u.id)) { genWarn("Maintenance aktif");
-    return edit(chatId, msgId, `<b>Maintenance</b>\n${esc(db.settings.maintenanceMsg || "Coba lagi nanti.")}`, [backRow()]); }
+  if (isMaintenanceActive() && !isAdmin(u.id)) { genWarn("Maintenance aktif");
+    return edit(chatId, msgId, `<b>Maintenance</b>\n${esc(maintenanceMessage())}`, [backRow()]); }
   if (db.settings.providers[provider] === false) { genWarn("Provider dinonaktifkan admin");
     return edit(chatId, msgId, `Provider <b>${esc(provider)}</b> sedang dinonaktifkan admin. Pilih provider lain.`, [[btn("Pilih Provider Lain", "gen")], backRow()]); }
   const wait = db.settings.cooldownSec - Math.floor((Date.now() - u.lastGenerateAt) / 1000);
@@ -2653,6 +2912,10 @@ async function handleText(msg) {
     }
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") return showId(chatId, null, u);
+    if (cmd === "/transfer") {
+      const parsed = parseTransferInput(text.split(/\s+/).slice(1).join(" "));
+      return parsed ? prepareTransfer(chatId, null, u, parsed.key, parsed.amount) : showTransfer(chatId, null, u);
+    }
     if (cmd === "/referral") return showReferral(chatId, null, u);
     if (cmd === "/leaderboard") return showLeaderboard(chatId, null, u, "ref", 0);
     if (cmd === "/klaim") return showDailyClaim(chatId, null, u);
@@ -2678,7 +2941,7 @@ async function handleText(msg) {
     if (!emailOk) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Alamat email tidak valid" });
       return replyEdit(`Alamat email tidak valid.`, [[btn("Coba Lagi", "act")], backRow()]); }
-    if (db.settings.maintenance && !isAdmin(u.id)) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
+    if (isMaintenanceActive() && !isAdmin(u.id)) { logMagicConsole("peringatan", u, { tahap: "Kirim magic link",
         durationMs: Date.now() - magicStartedAt, remaining: remainingText(quotaOf(u)), note: "Maintenance aktif" });
       return replyEdit(`Sedang maintenance. Coba lagi nanti.`, [backRow()]); }
     const m = { message_id: await progressId(`<b>Mengirim Magic Link</b>\n<blockquote>${esc(text)}</blockquote>`) };
@@ -2745,6 +3008,14 @@ async function handleText(msg) {
         remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
       logChannelBg(userEventLog("Magic Link Gagal", u, [["Email", maskEmail(p.email)], ["Error", "Koneksi timeout"]]));
       return edit(chatId, m.message_id, `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena aktivasi mungkin tetap terproses.`, [[btn("Coba Lagi", "act")], backRow()]); }
+  }
+  if (p.type === "transfer_input") {
+    const parsed = parseTransferInput(text);
+    if (!parsed) return replyRich(
+      richDoc(richTitle("Transfer Limit"), richQuote("Format tidak valid. Kirim ID Telegram atau username penerima dan jumlahnya, contoh 123456789 5 atau @username 10.")),
+      `<b>Transfer Limit</b>\nFormat tidak valid. Contoh: <code>123456789 5</code> atau <code>@username 10</code>`,
+      [[btn("Coba Lagi", "transfer", "success")], backRow("features")]);
+    return prepareTransfer(chatId, promptMsgId, u, parsed.key, parsed.amount);
   }
   if (p.type === "redeem_code") return redeemCodeForUser(chatId, promptMsgId, u, text);
   if (p.type === "check_email") {
@@ -2819,6 +3090,20 @@ async function handleText(msg) {
   }
   if (p.type === "adm_announce") { db.settings.announcement = text === "-" ? "" : text; save(); logAct(u, "admin:announcement", text.slice(0, 80)); return replyEdit(`Pengumuman ${text === "-" ? "dihapus" : "dipasang"}.`, [backRow("adm")]); }
   if (p.type === "adm_maintmsg") { db.settings.maintenanceMsg = text; save(); return replyEdit(`Pesan maintenance disimpan.`, [backRow("adm")]); }
+  if (p.type === "adm_maintsched") {
+    const sch = parseMaintenanceScheduleInput(text);
+    if (!sch) return replyRich(
+      richDoc(richTitle("Jadwal Maintenance"), richQuote("Format tidak valid. Contoh: 2 jam | Perbaikan server. Atau 01:00-03:00 | Perbaikan server. Atau 2026-12-26 01:00 - 2026-12-26 03:00 | Perbaikan server. Semua waktu WIB.")),
+      `<b>Jadwal Maintenance</b>\nFormat tidak valid. Contoh: <code>2 jam | Perbaikan server</code> atau <code>01:00-03:00 | Perbaikan server</code> (WIB).`,
+      [[btn("Coba Lagi", "adm:set:maintsched", "success")], backRow("adm:settings")]);
+    db.settings.maintenanceSchedule = sch; save();
+    logAct(u, "admin:maintenance-schedule", `${nowWIB(sch.startAt)} sampai ${nowWIB(sch.endAt)}`);
+    syncMaintenanceState();
+    notifyAdminsBg(richDoc(richTitle("Jadwal Maintenance Dibuat"),
+      richKv([["Mulai", nowWIB(sch.startAt)], ["Selesai", nowWIB(sch.endAt)], ["Pesan", sch.msg || maintenanceMessage()]])),
+      `<b>Jadwal Maintenance Dibuat</b>\n${nowWIB(sch.startAt)} sampai ${nowWIB(sch.endAt)}\n${esc(sch.msg || maintenanceMessage())}`);
+    return showAdminSettings(chatId, promptMsgId);
+  }
   if (p.type === "adm_cooldown") {
     const n = Math.max(0, Math.min(600, parseInt(text) || 0));
     db.settings.cooldownSec = n; save(); logAct(u, "admin:cooldown", String(n));
@@ -2903,12 +3188,12 @@ async function showAdmin(chatId, msgId, u) {
   const text = `<b>Menu Admin FIKMOTION</b>\n<blockquote>Hanya admin yang melihat menu ini.</blockquote>\n` +
     `Pengguna: <b>${s.users.length}</b> (diblokir ${s.banned})\nAkun ter-generate: <b>${s.accounts}</b> (hari ini ${s.accountsToday})\n` +
     `Keberhasilan: <b>${s.rate}%</b> (${s.genOk.length}/${s.gen.length} permintaan)\nPermintaan naik role menunggu: <b>${s.pendingReq}</b>\n` +
-    `Maintenance: <b>${db.settings.maintenance ? "AKTIF" : "Mati"}</b> | Pendaftaran: <b>${db.settings.registrationOpen ? "Terbuka" : "Ditutup"}</b>`;
+    `Maintenance: <b>${esc(maintenanceStatusLabel())}</b> | Pendaftaran: <b>${db.settings.registrationOpen ? "Terbuka" : "Ditutup"}</b>`;
   const rows = adminMenuRows();
   const rich = richDoc(richTitle("Menu Admin FIKMOTION"), richQuote("Hanya admin yang melihat menu ini."),
     richKv([["Pengguna", `${s.users.length} (diblokir ${s.banned})`], ["Akun ter-generate", `${s.accounts} (hari ini ${s.accountsToday})`],
       ["Keberhasilan", `${s.rate}% (${s.genOk.length}/${s.gen.length} permintaan)`], ["Permintaan naik role menunggu", String(s.pendingReq)],
-      ["Maintenance", db.settings.maintenance ? "AKTIF" : "Mati"], ["Pendaftaran", db.settings.registrationOpen ? "Terbuka" : "Ditutup"],
+      ["Maintenance", maintenanceStatusLabel()], ["Pendaftaran", db.settings.registrationOpen ? "Terbuka" : "Ditutup"],
       ["Versi bot", BOT_VERSION], ["Commit terakhir", versionInfo.commit ? String(versionInfo.commit).slice(0, 7) : "-"],
       ["Terakhir update", versionInfo.updatedAt ? nowWIB(versionInfo.updatedAt) : "-"]]));
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
@@ -2997,18 +3282,31 @@ async function showAdminApiSettings(chatId, msgId, note) {
 }
 async function showAdminSettings(chatId, msgId) {
   const st = db.settings;
+  const sch = maintenanceSchedule();
+  const schLabel = sch ? `${nowWIB(sch.startAt)} sampai ${nowWIB(sch.endAt)}` : "-";
+  const rows = [
+    [btn(st.maintenance ? "Matikan Maintenance" : "Aktifkan Maintenance", "adm:set:maint")],
+    [btn("Jadwalkan Maintenance", "adm:set:maintsched", "success")],
+  ];
+  if (sch) rows.push([btn("Batalkan Jadwal Maintenance", "adm:set:maintcancel")]);
+  rows.push(
+    [btn("Atur Pesan Maintenance", "adm:set:maintmsg"), btn(st.registrationOpen ? "Tutup Pendaftaran" : "Buka Pendaftaran", "adm:set:reg")],
+    [btn("Atur Jeda Generate", "adm:set:cooldown"), btn("Atur Pengumuman", "adm:set:announce")],
+    [btn("Reset Limit Semua User", "adm:set:resetall")],
+    backRow("adm"));
   return editRich(chatId, msgId,
-    richDoc(richTitle("Pengaturan Bot"), richKv([["Maintenance", st.maintenance ? "AKTIF" : "Mati"],
+    richDoc(richTitle("Pengaturan Bot"), richKv([["Maintenance", maintenanceStatusLabel()],
+      ["Jadwal maintenance", schLabel],
       ["Pesan maintenance", st.maintenanceMsg || "-"], ["Pendaftaran baru", st.registrationOpen ? "Terbuka" : "Ditutup"],
-      ["Jeda generate", `${st.cooldownSec} detik`], ["Pengumuman menu", st.announcement || "-"]])),
-    `<b>Pengaturan Bot</b>\nMaintenance: <b>${st.maintenance ? "AKTIF" : "Mati"}</b>\nPesan maintenance: ${esc(st.maintenanceMsg || "-")}\nPendaftaran baru: <b>${st.registrationOpen ? "Terbuka" : "Ditutup"}</b>\nJeda generate: <b>${st.cooldownSec} detik</b>\nPengumuman menu: ${esc(st.announcement || "-")}`,
-    [
-      [btn(st.maintenance ? "Matikan Maintenance" : "Aktifkan Maintenance", "adm:set:maint")],
-      [btn("Atur Pesan Maintenance", "adm:set:maintmsg"), btn(st.registrationOpen ? "Tutup Pendaftaran" : "Buka Pendaftaran", "adm:set:reg")],
-      [btn("Atur Jeda Generate", "adm:set:cooldown"), btn("Atur Pengumuman", "adm:set:announce")],
-      [btn("Reset Limit Semua User", "adm:set:resetall")],
-      backRow("adm"),
-    ]);
+      ["Jeda generate", `${st.cooldownSec} detik`], ["Pengumuman menu", st.announcement || "-"]]),
+      richDetails("Cara jadwal maintenance", richList([
+        "Durasi dari sekarang: 2 jam | Perbaikan server",
+        "Jam WIB hari ini/besok: 01:00-03:00 | Perbaikan server",
+        "Tanggal lengkap WIB: 2026-12-26 01:00 - 2026-12-26 03:00 | Perbaikan server",
+        "Saat aktif, user biasa tidak bisa generate dan magic link. Admin tetap bypass.",
+        "Maintenance nyala dan mati otomatis mengikuti jadwal."]))),
+    `<b>Pengaturan Bot</b>\nMaintenance: <b>${esc(maintenanceStatusLabel())}</b>\nJadwal: <b>${esc(schLabel)}</b>\nPesan maintenance: ${esc(st.maintenanceMsg || "-")}\nPendaftaran baru: <b>${st.registrationOpen ? "Terbuka" : "Ditutup"}</b>\nJeda generate: <b>${st.cooldownSec} detik</b>\nPengumuman menu: ${esc(st.announcement || "-")}`,
+    rows);
 }
 
 // ---------- callback ----------
@@ -3042,6 +3340,42 @@ async function handleCallbackInner(cb, answer) {
   if (data === "menu") { await answer(); return showMenu(chatId, msgId, u); }
   if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
   if (data === "myid") { await answer(); return showId(chatId, msgId, u); }
+  if (data === "transfer") { await answer(); return showTransfer(chatId, msgId, u); }
+  if (data.startsWith("tf:no:")) { pendingTransfers.delete(data.slice(6)); await answer("Transfer dibatalkan."); return showFeatures(chatId, msgId, u); }
+  if (data.startsWith("tf:ok:")) {
+    const token = data.slice(6);
+    const t = pendingTransfers.get(token);
+    pendingTransfers.delete(token);
+    if (!t || Number(t.fromId) !== Number(u.id) || t.expiresAt < Date.now()) {
+      await answer("Konfirmasi kedaluwarsa. Ulangi transfer ya.");
+      return showTransfer(chatId, msgId, u);
+    }
+    const recipient = db.users[String(t.toId)];
+    const result = executeTransfer(u, recipient, t.amount);
+    if (!result.ok) {
+      await answer("Transfer gagal.");
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Transfer Limit Gagal"), richQuote(result.error), richFooter(nowWIB(Date.now()))),
+        `<b>Transfer Limit Gagal</b>\n${esc(result.error)}`,
+        [[btn("Coba Lagi", "transfer", "success")], backRow("features")]);
+    }
+    await answer("Transfer terkirim.");
+    sendRich(recipient.id,
+      richDoc(richTitle("Limit Diterima"),
+        richKv([["Dari", `${u.name} (${u.id})`], ["Jumlah", `${t.amount} limit`],
+          ["Sisa limit kamu hari ini", quotaOf(recipient).unlimited ? "Tanpa batas" : String(quotaOf(recipient).remaining)],
+          ["Berlaku", "Hari ini, reset 00.00 WIB"]]),
+        richFooter(nowWIB(Date.now()))),
+      `<b>Limit Diterima</b>\nKamu menerima <b>${t.amount} limit</b> dari <b>${esc(u.name)}</b>. Berlaku hari ini, reset 00.00 WIB.`,
+      [backRow("features")]).catch(() => {});
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Transfer Limit Terkirim"),
+        richKv([["Ke", `${recipient.name} (${recipient.id})`], ["Jumlah", `${t.amount} limit`],
+          ["Saldo bisa ditransfer sekarang", String(result.senderBalance)]]),
+        richFooter(nowWIB(Date.now()))),
+      `<b>Transfer Limit Terkirim</b>\n<b>${t.amount} limit</b> terkirim ke <b>${esc(recipient.name)}</b>.\nSaldo bisa ditransfer sekarang: <b>${result.senderBalance}</b>`,
+      [[btn("Transfer Lagi", "transfer", "success")], backRow("features")]);
+  }
   if (data === "referral") { await answer(); return showReferral(chatId, msgId, u); }
   if (data.startsWith("ref:buy:")) { await answer(); return buyReferralPackage(chatId, msgId, u, parseInt(data.slice(8)) || 0); }
   if (data === "daily") { await answer(); return showDailyClaim(chatId, msgId, u); }
@@ -3128,6 +3462,14 @@ async function handleCallbackInner(cb, answer) {
   }
   if (data === "status") {
     await answer("Memeriksa...");
+    if (isMaintenanceActive() && !isAdmin(u.id)) {
+      const sch = maintenanceSchedule();
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Status Server"), richKv([["Server", "maintenance"],
+          ...(sch ? [["Selesai", nowWIB(sch.endAt)]] : [])]), richP(maintenanceMessage())),
+        `<b>Maintenance</b>\n${esc(maintenanceMessage())}${sch ? `\nSelesai: <b>${esc(nowWIB(sch.endAt))}</b>` : ""}`,
+        [[btn("Periksa Lagi", "status")], backRow("features")]);
+    }
     const rows = [[btn("Periksa Lagi", "status")], backRow("features")];
     const gagal = () => editRich(chatId, msgId,
       richDoc(richTitle("Status Server"), richKv([["Server", "gangguan"]]), richP("Coba lagi nanti.")),
@@ -3153,7 +3495,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Magic Link, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID Saya untuk banner profil berisi ID, DC, perkiraan tahun dibuat, status Premium, dan label scam. Saat maintenance aktif, generate dan magic link ditahan sampai selesai."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -3570,7 +3912,28 @@ async function handleCallbackInner(cb, answer) {
     return showAdminProviders(chatId, msgId);
   }
   if (data === "adm:settings") { await answer(); return showAdminSettings(chatId, msgId); }
-  if (data === "adm:set:maint") { db.settings.maintenance = !db.settings.maintenance; save(); logAct(u, "admin:maintenance", String(db.settings.maintenance)); await answer(); return showAdminSettings(chatId, msgId); }
+  if (data === "adm:set:maint") {
+    db.settings.maintenance = !db.settings.maintenance; save();
+    logAct(u, "admin:maintenance", String(db.settings.maintenance));
+    syncMaintenanceState();
+    await answer(db.settings.maintenance ? "Maintenance aktif." : "Maintenance mati.");
+    return showAdminSettings(chatId, msgId);
+  }
+  if (data === "adm:set:maintsched") { await answer(); const m = await editRich(chatId, msgId,
+    richDoc(richTitle("Jadwal Maintenance"),
+      richP("Kirim jadwal maintenance. Semua waktu WIB."),
+      richList(["Durasi dari sekarang: 2 jam | Perbaikan server", "Jam hari ini/besok: 01:00-03:00 | Perbaikan server",
+        "Tanggal lengkap: 2026-12-26 01:00 - 2026-12-26 03:00 | Perbaikan server"])),
+    `<b>Jadwal Maintenance</b>\nKirim jadwal (WIB). Contoh: <code>2 jam | Perbaikan server</code> atau <code>01:00-03:00 | Perbaikan server</code>`,
+    [[btn("Batal", "adm:settings")]]);
+    pending.set(u.id, { type: "adm_maintsched", msgId: m?.message_id || msgId }); return m; }
+  if (data === "adm:set:maintcancel") {
+    db.settings.maintenanceSchedule = null; save();
+    logAct(u, "admin:maintenance-schedule-cancel", "");
+    syncMaintenanceState();
+    await answer("Jadwal maintenance dibatalkan.");
+    return showAdminSettings(chatId, msgId);
+  }
   if (data === "adm:set:reg") { db.settings.registrationOpen = !db.settings.registrationOpen; save(); await answer(); return showAdminSettings(chatId, msgId); }
   if (data === "adm:set:maintmsg") { await answer(); const m = await editRich(chatId, msgId,
     richDoc(richTitle("Pesan Maintenance"), richP("Kirim pesan maintenance untuk user.")), `Kirim pesan maintenance untuk user.`, [[btn("Batal", "adm:settings")]]);
@@ -3744,6 +4107,8 @@ async function main() {
   setBotUsername(me.username);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
   startAutoBackupScheduler();
+  checkMaintenanceTransition();
+  setInterval(() => checkMaintenanceTransition(), 30000).unref?.();
   // Update manual dari admin: kirim pesan sukses/gagal sekali setelah
   // bot versi baru jalan, lalu penanda dihapus.
   await notifyPendingUpdate().catch((e) => console.error("[auto-update] gagal kirim notifikasi update:", e.message));
@@ -3755,6 +4120,7 @@ async function main() {
     { command: "referral", description: "Link referral dan tukar poin" },
     { command: "leaderboard", description: "Peringkat referral, generate, magic link, poin" },
     { command: "klaim", description: "Klaim bonus limit harian" },
+    { command: "transfer", description: "Transfer limit ke pengguna lain" },
   ] }).catch(() => {});
   await pollingController.start(0);
 }
@@ -3769,7 +4135,11 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, showId, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
+  featureMenuRows, showFeatures, showId, estimateAccountYear, idCardInfo, fetchProfilePhotoFileId,
+  normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
+  maintenanceStatusLabel, parseMaintenanceScheduleInput, checkMaintenanceTransition,
+  bonusBucketsToday, transferableBalance, findTransferRecipient, parseTransferInput,
+  executeTransfer, pendingTransfers, showTransfer, prepareTransfer, mentionLink, maskEmail, sendLogChannelRich, logChannelBg, userEventLog,
   channelLogRow, validLogChannelUrl, generateNowRows, redeemDeepLink, redeemNowRows, setBotUsername, ensureBotUsername,
   normalizeForceJoin, forceJoinList, checkForceJoin, showForceJoin, gateForceJoin, showAdminForceJoin,
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
