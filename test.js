@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.23.0-cek-id-picker");
+    assert.strictEqual(bot.BOT_VERSION, "1.24.0-full-rich-message");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2271,6 +2271,50 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot._setTgForTest(null);
     for (const id of [880001, 880002, 880101, 880102, 880103, 880104, 880105, 880106, 880107, 880201, 880202, 880302])
       delete bot.db.users[String(id)];
+  }
+
+
+  // Full Rich Message (v1.24.0): konverter teks lama -> judul/tabel/list,
+  // escape input, dan audit jalur plain hanya untuk pengecualian Telegram.
+  {
+    const conv = bot.richFromPlainHtml("<b>Status Server</b>\nServer: normal\nUp time: 200ms\n- satu\n- dua");
+    assert.ok(conv.includes("<h2>Status Server</h2>") && conv.includes("<table") &&
+      conv.includes("<td>normal</td>") && conv.includes("<li>satu</li>") && conv.includes("<footer>"),
+      "konverter rich: judul + tabel + list + footer");
+    const escConv = bot.richFromPlainHtml("<b>Judul</b>\nNama: <script>alert(1)</script>");
+    assert.ok(!escConv.includes("<script>"), "konverter rich wajib escape input");
+    const quoteConv = bot.richFromPlainHtml("Akun kamu diblokir admin.");
+    assert.ok(quoteConv.includes("<blockquote>") || quoteConv.includes("<h2>"),
+      "pesan tunggal jadi rich quote/judul");
+    // Audit: sendMessage plain hanya di sendPlain (fallback), picker reply
+    // keyboard, penutup keyboard, dan fallback update. Layar biasa rich.
+    const plainSendLines = src.split("\n").filter((l) => l.includes('tg("sendMessage"'));
+    assert.ok(plainSendLines.length <= 5,
+      `sendMessage plain hanya pengecualian, ditemukan ${plainSendLines.length}`);
+    assert.ok(src.includes("const send = (chatId, text, rows) => sendRich"),
+      "send biasa wajib rich-first");
+    assert.ok(src.includes("editRich(chatId, msgId, richFromPlainHtml(text)"),
+      "edit biasa wajib rich-first");
+    // Layar admin kelola pengguna + export memakai tabel rich.
+    const calls = [];
+    bot._setTgForTest(async (method, body) => {
+      calls.push([method, body]);
+      if (method === "answerCallbackQuery") return true;
+      return { message_id: 991 };
+    });
+    const adminId = bot.cfg.adminIds[0];
+    bot.db.users[String(adminId)] = bot.db.users[String(adminId)] ||
+      { id: adminId, name: "Admin Uji", username: "adminuji", role: "admin", history: [], usedToday: 0, totalUsed: 0, lastSeen: Date.now() };
+    await bot.handleCallback({ id: "cb-rich-1", from: { id: adminId, first_name: "Admin Uji" },
+      message: { message_id: 55, chat: { id: adminId } }, data: "adm:users:0" });
+    await bot.handleCallback({ id: "cb-rich-2", from: { id: adminId, first_name: "Admin Uji" },
+      message: { message_id: 56, chat: { id: adminId } }, data: "adm:export" });
+    const richEdits = calls.filter(([m, b]) => m === "editMessageText" && b.rich_message);
+    assert.ok(richEdits.length >= 2, "kelola pengguna + export wajib edit rich");
+    assert.ok(JSON.stringify(richEdits).includes("<table"), "layar admin wajib tabel rich");
+    assert.ok(!calls.some(([m, b]) => m === "editMessageText" && b.text && !b.rich_message),
+      "tidak ada edit plain untuk layar admin");
+    bot._setTgForTest(null);
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host

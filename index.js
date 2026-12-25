@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.23.0-cek-id-picker";
+const BOT_VERSION = "1.24.0-full-rich-message";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -708,6 +708,41 @@ const richCode = (t) => `<pre><code>${esc(t)}</code></pre>`;
 const richFooter = (t) => `<footer>${esc(t)}</footer>`;
 const richDoc = (...parts) => parts.filter(Boolean).join("");
 const richMessage = (html) => ({ html, skip_entity_detection: true });
+// Konverter teks HTML lama -> Rich Message penuh (v1.24.0): semua layar
+// yang dulu sendMessage/editMessageText plain sekarang rich-first.
+// Baris "Kunci: nilai" jadi tabel, daftar jadi list, sisanya quote/paragraf.
+const richDecodeEntities = (s) => String(s || "")
+  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+  .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+const stripHtml = (s) => richDecodeEntities(String(s || "")
+  .replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""));
+function richFromPlainHtml(text) {
+  const rawLines = String(text || "").split("\n");
+  const lines = rawLines.map((l) => stripHtml(l).trim()).filter(Boolean).slice(0, 60);
+  if (!lines.length) return richDoc(richTitle("FIKMOTION"), richP("-"), richFooter(nowWIB(Date.now())));
+  const firstBold = /^\s*<b>/.test(rawLines.find((l) => l.trim()) || "");
+  let title = "FIKMOTION", body = lines;
+  if (lines.length > 1 && (firstBold || lines[0].length <= 48)) {
+    title = lines[0].replace(/\s*\(\d+.*\)\s*$/, "").slice(0, 64);
+    body = lines.slice(1);
+  } else if (lines.length === 1 && lines[0].length <= 64) {
+    title = lines[0].replace(/[.!]+$/, ""); body = [];
+  }
+  const kv = [], list = [], paras = [];
+  for (const line of body) {
+    const m = line.match(/^([^:]{2,40}):\s+(.+)$/);
+    if (m && !/^https?$/i.test(m[1])) kv.push([m[1], m[2].slice(0, 180)]);
+    else if (/^[-•]\s+/.test(line) || /^\d+[.)]\s+/.test(line)) list.push(line.replace(/^[-•]\s+|^\d+[.)]\s+/, "").slice(0, 220));
+    else paras.push(line.slice(0, 600));
+  }
+  return richDoc(
+    richTitle(title),
+    paras.length === 1 && !kv.length && !list.length ? richQuote(paras[0])
+      : paras.map((p) => richP(p)).join(""),
+    kv.length ? richKv(kv.slice(0, 20)) : "",
+    list.length ? richList(list.slice(0, 20)) : "",
+    richFooter(nowWIB(Date.now())));
+}
 // Nama/username pengguna yang bisa diklik (mention Telegram).
 const mentionLink = (id, name, username) => {
   const label = username ? `${name || "Pengguna"} (@${username})` : (name || "Pengguna");
@@ -1486,7 +1521,8 @@ const btn = (text, data, style) => ({ text: cleanDisplay(text), callback_data: d
 const urlBtn = (text, url, style = "primary") => ({ text: cleanDisplay(text), url, style });
 const copyBtn = (text, copy) => ({ text: cleanDisplay(text), copy_text: { text: String(copy).slice(0, 256) }, style: "success" });
 const kb = (rows) => ({ inline_keyboard: rows });
-async function send(chatId, text, rows) {
+// Jalur plain HANYA fallback bila Rich Message ditolak Telegram.
+async function sendPlain(chatId, text, rows) {
   return tg("sendMessage", { chat_id: chatId, text: cleanDisplay(text), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
 }
 const isNotModified = (e) => /message is not modified/i.test(String(e?.message || e || ""));
@@ -1512,7 +1548,7 @@ async function editUsing(apiFn, sendFn, chatId, msgId, text, rows) {
     return null;
   }
 }
-const edit = (chatId, msgId, text, rows) => editUsing(tg, send, chatId, msgId, text, rows);
+const editPlain = (chatId, msgId, text, rows) => editUsing(tg, sendPlain, chatId, msgId, text, rows);
 // Rich Messages dengan fallback otomatis ke edit HTML pada pesan yang sama.
 // apiFn/fallbackFn bisa di-mock di test.
 async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, rows) {
@@ -1553,9 +1589,15 @@ async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbac
   }
 }
 const sendRich = (chatId, richHtml, fallbackText, rows) =>
-  sendRichUsing(tg, send, chatId, richHtml, fallbackText, rows);
+  sendRichUsing(tg, sendPlain, chatId, richHtml, fallbackText, rows);
 const editRich = (chatId, msgId, richHtml, fallbackText, rows) =>
-  editRichUsing(tg, edit, chatId, msgId, richHtml, fallbackText, rows, send);
+  editRichUsing(tg, editPlain, chatId, msgId, richHtml, fallbackText, rows, sendPlain);
+// Full Rich Message (v1.24.0): send/edit biasa pun rich-first, teks HTML
+// lama dikonversi jadi judul + quote/tabel/list + footer. Plain hanya
+// fallback otomatis bila rich ditolak.
+const send = (chatId, text, rows) => sendRich(chatId, richFromPlainHtml(text), text, rows);
+const edit = (chatId, msgId, text, rows) =>
+  editRich(chatId, msgId, richFromPlainHtml(text), text, rows);
 async function notifyAdmins(text, rows) {
   await Promise.allSettled(cfg.adminIds.map((id) => send(id, text, rows)));
 }
@@ -4163,8 +4205,10 @@ async function handleText(msg) {
   if (p.type === "adm_search") {
     const key = text.toLowerCase();
     const found = Object.values(db.users).filter((x) => String(x.id) === text || (x.username || "").toLowerCase().includes(key) || x.name.toLowerCase().includes(key)).slice(0, 10);
-    if (!found.length) return replyEdit(`Tidak ditemukan.`, [backRow("adm:users")]);
-    return replyEdit(`<b>Hasil Pencarian</b>`, [...found.map((x) => [btn(`${x.name} (${ROLE_LABEL[x.role]})`, `adm:user:${x.id}`)]), backRow("adm:users")]);
+    if (!found.length) return replyEdit(`<b>Hasil Pencarian</b>\nTidak ditemukan.`, [backRow("adm:users")]);
+    return replyRich(richDoc(richTitle("Hasil Pencarian"),
+        richTable(["Nama", "Username", "Role"], found.map((x) => [x.name, x.username ? "@" + x.username : "-", ROLE_LABEL[x.role]]))),
+      `<b>Hasil Pencarian</b>`, [...found.map((x) => [btn(`${x.name} (${ROLE_LABEL[x.role]})`, `adm:user:${x.id}`)]), backRow("adm:users")]);
   }
   if (p.type === "adm_fj_add") {
     const parts = text.split("|").map((x) => x.trim());
@@ -4744,7 +4788,12 @@ async function handleCallbackInner(cb, answer) {
     if ((page + 1) * 8 < all.length) nav.push(btn("Berikutnya", `adm:users:${page + 1}`));
     if (nav.length) rows.push(nav);
     rows.push([btn("Cari Pengguna", "adm:search")], backRow("adm"));
-    return edit(chatId, msgId, `<b>Kelola Pengguna</b> (${all.length} total, halaman ${page + 1})\nTekan nama untuk kontrol lengkap.`, rows);
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Kelola Pengguna"), richP("Tekan nama untuk kontrol lengkap."),
+        richKv([["Total pengguna", String(all.length)], ["Halaman", String(page + 1)]]),
+        slice.length ? richTable(["Nama", "Role", "Generate", "Status"],
+          slice.map((x) => [x.name, ROLE_LABEL[x.role], String(x.totalUsed), x.banned ? "BLOKIR" : "Aktif"]), "Pengguna halaman ini") : richP("Belum ada pengguna.")),
+      `<b>Kelola Pengguna</b> (${all.length} total, halaman ${page + 1})\nTekan nama untuk kontrol lengkap.`, rows);
   }
   if (data === "adm:search") { await answer(); const m = await editRich(chatId, msgId,
     richDoc(richTitle("Cari Pengguna"), richP("Kirim ID Telegram, username, atau nama pengguna yang dicari.")),
@@ -4777,7 +4826,10 @@ async function handleCallbackInner(cb, answer) {
   if (data.startsWith("adm:del:")) {
     await answer();
     const id = data.slice(8);
-    return edit(chatId, msgId, `<b>Hapus pengguna ini?</b>\nID <code>${esc(id)}</code>. Riwayatnya ikut terhapus dari bot.`,
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Hapus Pengguna Ini?"), richQuote("Riwayatnya ikut terhapus dari bot."),
+        richKv([["ID Telegram", String(id)]])),
+      `<b>Hapus pengguna ini?</b>\nID <code>${esc(id)}</code>. Riwayatnya ikut terhapus dari bot.`,
       [[btn("Ya, Hapus", `adm:delok:${id}`), btn("Batal", `adm:user:${id}`)]]);
   }
   if (data.startsWith("adm:delok:")) {
@@ -4788,14 +4840,24 @@ async function handleCallbackInner(cb, answer) {
   if (data === "adm:reqs") {
     await answer();
     const list = db.requests.filter((r) => r.status === "pending");
-    if (!list.length) return edit(chatId, msgId, `<b>Permintaan Naik Role</b>\nTidak ada yang menunggu.`, [backRow("adm")]);
-    return edit(chatId, msgId, `<b>Permintaan Menunggu</b> (${list.length})`,
+    if (!list.length) return editRich(chatId, msgId,
+      richDoc(richTitle("Permintaan Naik Role"), richQuote("Tidak ada yang menunggu.")),
+      `<b>Permintaan Naik Role</b>\nTidak ada yang menunggu.`, [backRow("adm")]);
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Permintaan Menunggu"),
+        richTable(["Nama", "Role tujuan", "Waktu"], list.slice(0, 15).map((r) => [r.name, ROLE_LABEL[r.to], nowWIB(r.ts)]), `${list.length} permintaan`)),
+      `<b>Permintaan Menunggu</b> (${list.length})`,
       [...list.map((r) => [btn(`${r.name} menjadi ${ROLE_LABEL[r.to]}`, `adm:reqview:${r.id}`)]), backRow("adm")]);
   }
   if (data.startsWith("adm:reqview:")) {
     await answer(); const r = db.requests.find((x) => x.id === data.slice(12));
     if (!r) return edit(chatId, msgId, "Tidak ditemukan.", [backRow("adm:reqs")]);
-    return edit(chatId, msgId, `<b>Permintaan Naik Role</b>\n${esc(r.name)}${r.username ? " (@" + esc(r.username) + ")" : ""}\nID: <code>${r.userId}</code>\n${ROLE_LABEL[r.from]} menjadi <b>${ROLE_LABEL[r.to]}</b>\n${nowWIB(r.ts)}`,
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Permintaan Naik Role"),
+        richKv([["Nama", r.name], ["Username", r.username ? "@" + r.username : "-"],
+          ["ID Telegram", String(r.userId)], ["Role sekarang", ROLE_LABEL[r.from]],
+          ["Role tujuan", ROLE_LABEL[r.to]], ["Waktu", nowWIB(r.ts)]])),
+      `<b>Permintaan Naik Role</b>\n${esc(r.name)}${r.username ? " (@" + esc(r.username) + ")" : ""}\nID: <code>${r.userId}</code>\n${ROLE_LABEL[r.from]} menjadi <b>${ROLE_LABEL[r.to]}</b>\n${nowWIB(r.ts)}`,
       [[btn("Setujui", `adm:req:${r.id}:ok`), btn("Tolak", `adm:req:${r.id}:no`)], backRow("adm:reqs")]);
   }
   if (data.startsWith("adm:req:")) {
@@ -5027,7 +5089,10 @@ async function handleCallbackInner(cb, answer) {
     pending.set(u.id, { type: "adm_broadcast", msgId: m?.message_id || msgId }); return m; }
   if (data === "adm:export") {
     await answer();
-    return edit(chatId, msgId, `<b>Export Data</b>`,
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Export Data"),
+        richTable(["Data", "Format"], [["Daftar Pengguna", ".csv"], ["Log Aktivitas", ".csv"]])),
+      `<b>Export Data</b>`,
       [[btn("Daftar Pengguna (.csv)", "adm:export:users")], [btn("Log Aktivitas (.csv)", "adm:export:logs")], backRow("adm")]);
   }
   if (data === "adm:export:users") {
@@ -5200,7 +5265,7 @@ async function main() {
 if (require.main === module) main();
 module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, userMenuRows, cfg,
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
-  richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage,
+  richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage, richFromPlainHtml,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
