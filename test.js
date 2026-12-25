@@ -449,6 +449,78 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(installCalls, 0, "cek saja tidak boleh install");
     assert.strictEqual(fs.readFileSync(pathMod.join(dir, "package.json"), "utf8"), "PACKAGE-TETAP");
   }
+  { // v1.25.3: file sama persis tapi node_modules/telegram hilang =
+    // Cek Update tetap menawarkan Update Sekarang (dependency-only),
+    // apply memasang dependency lalu restart.
+    const dir = mkDir();
+    const pkg = JSON.stringify({ name: "fikmotion-telegram-bot", version: "1.25.3",
+      dependencies: { telegram: "^2.26.22" } }, null, 2);
+    fs.writeFileSync(pathMod.join(dir, "index.js"), newIndex);
+    fs.writeFileSync(pathMod.join(dir, "test.js"), newTest);
+    fs.writeFileSync(pathMod.join(dir, "package.json"), pkg);
+    let installCalls = 0;
+    const check = await bot.checkForUpdateUsing(
+      ghFetch(newIndex, newTest, "abc1234def5678", pkg),
+      { ...quiet, dir, force: true, checkOnly: true,
+        installImpl: async () => { installCalls++; return { ok: true }; } });
+    assert.strictEqual(check.status, "update-available", "telegram hilang = update tersedia");
+    assert.strictEqual(check.dependencyOnly, true);
+    assert.strictEqual(check.telegramMissing, true);
+    assert.strictEqual(check.needsInstall, true);
+    assert.strictEqual(installCalls, 0, "cek saja tidak install");
+    const applied = await bot.checkForUpdateUsing(
+      ghFetch(newIndex, newTest, "abc1234def5678", pkg),
+      { ...quiet, dir, force: true,
+        installImpl: async () => { installCalls++; return { ok: true }; } });
+    assert.strictEqual(applied.status, "updated");
+    assert.strictEqual(applied.restart, true);
+    assert.strictEqual(installCalls, 1, "apply dependency-only install sekali");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "config.js"), "utf8"), "CONFIG-RAHASIA-TETAP");
+    assert.strictEqual(fs.readFileSync(pathMod.join(dir, "data.json"), "utf8"), "DATA-TETAP");
+  }
+  { // v1.25.3: auto-install paket Premium saat start (tanpa console).
+    // Sukses: install sekali + restart sekali. Sudah terpasang: diam.
+    const dir = mkDir();
+    let present = false, installCalls = 0, restarts = 0;
+    const opts = { dir, configPresent: true, log: () => {},
+      packagePresentImpl: () => present,
+      installImpl: async (d, t) => { installCalls++; assert.strictEqual(d, dir);
+        assert.strictEqual(t, 180000, "install timeout 180 detik"); present = true; return { ok: true }; },
+      restartImpl: async () => { restarts++; } };
+    const res = await bot.ensureTelegramPackageInstalled(opts);
+    assert.strictEqual(res.status, "installed");
+    assert.strictEqual(res.restart, true);
+    assert.strictEqual(installCalls, 1, "install hook sekali");
+    assert.strictEqual(restarts, 1, "restart sekali setelah terpasang");
+    assert.ok(!fs.existsSync(pathMod.join(dir, bot.PREMIUM_INSTALL_LOCK_FILE)), "lock dibersihkan");
+    const again = await bot.ensureTelegramPackageInstalled(opts);
+    assert.strictEqual(again.status, "already-installed");
+    assert.strictEqual(installCalls, 1, "sudah terpasang tidak install lagi");
+    assert.strictEqual(restarts, 1, "sudah terpasang tidak restart lagi");
+  }
+  { // v1.25.3: install gagal = bot tetap hidup, cooldown 1 jam anti-loop,
+    // admin force boleh coba lagi.
+    const dir = mkDir();
+    let installCalls = 0, restarts = 0;
+    const t0 = Date.now();
+    const opts = { dir, configPresent: true, log: () => {}, now: t0,
+      packagePresentImpl: () => false,
+      installImpl: async () => { installCalls++; return { ok: false, error: "npm install exit 1: network" }; },
+      restartImpl: async () => { restarts++; } };
+    const res = await bot.ensureTelegramPackageInstalled(opts);
+    assert.strictEqual(res.status, "failed");
+    assert.strictEqual(res.restart, false, "install gagal tidak restart");
+    assert.strictEqual(restarts, 0);
+    const cooled = await bot.ensureTelegramPackageInstalled({ ...opts, now: t0 + 60000 });
+    assert.strictEqual(cooled.status, "cooldown", "percobaan <1 jam dilewati");
+    assert.strictEqual(installCalls, 1, "cooldown tidak install ulang");
+    const forced = await bot.ensureTelegramPackageInstalled({ ...opts, now: t0 + 60000, force: true });
+    assert.strictEqual(forced.status, "failed");
+    assert.strictEqual(installCalls, 2, "force admin bypass cooldown");
+    assert.strictEqual(restarts, 0, "gagal berulang tetap tidak loop restart");
+    const noCfg = await bot.ensureTelegramPackageInstalled({ ...opts, dir: mkDir(), configPresent: false });
+    assert.strictEqual(noCfg.status, "skipped-no-config", "tanpa config MTProto start tidak install");
+  }
   assert.strictEqual(bot.dependenciesChanged('{"dependencies":{}}', '{"dependencies":{"telegram":"^2.26.22"}}'), true);
   assert.strictEqual(bot.dependenciesChanged('{"dependencies":{"telegram":"^2.26.22"}}', '{"dependencies":{"telegram":"^2.26.22"}}'), false);
   assert.strictEqual(bot.dependenciesChanged("bukan json", '{"dependencies":{"telegram":"^2.26.22"}}'), true);
@@ -460,7 +532,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.25.2-optional-dep-guard");
+    assert.strictEqual(bot.BOT_VERSION, "1.25.3-premium-package-auto-install");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1394,6 +1466,42 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(JSON.stringify(calls).includes("Bot Restart"), "pesan Bot Restart tampil");
     assert.strictEqual(restarts, 1, "konfirmasi restart memanggil restart hook");
     bot._setRestartForTest(null); bot._setTgForTest(null);
+  }
+
+  // --- Pasang Paket Premium admin: button hanya saat paket hilang ---
+  {
+    const missingErr = () => { const e = new Error("Cannot find module 'telegram'");
+      e.code = "MODULE_NOT_FOUND"; throw e; };
+    bot._setTelegramRequireForTest(missingErr);
+    let rowsJson = JSON.stringify(bot.adminMenuRows());
+    assert.ok(rowsJson.includes("Pasang Paket Premium") && rowsJson.includes("adm:premiumpkg"),
+      "paket hilang: menu admin ada Pasang Paket Premium");
+    const calls = [];
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 911 }; });
+    let installCalls = 0, restarts = 0;
+    bot._setPremiumInstallForTest(async () => { installCalls++;
+      bot._setTelegramRequireForTest(() => ({ TelegramClient: function () {}, Api: {},
+        StringSession: function () {} }));
+      return { ok: true }; });
+    bot._setRestartForTest(() => { restarts++; });
+    const click = (data, id, name) => bot.handleCallback({ id: "cbp-" + data + "-" + id,
+      from: { id, first_name: name }, message: { chat: { id }, message_id: 911 }, data });
+    await click("adm:premiumpkg:yes", 222, "User");
+    assert.strictEqual(installCalls, 0, "non-admin tidak bisa pasang paket");
+    await click("adm:premiumpkg", 111, "Admin");
+    assert.ok(JSON.stringify(calls).includes("Ya, Pasang Sekarang"), "konfirmasi pasang tampil");
+    assert.strictEqual(installCalls, 0, "buka konfirmasi belum install");
+    await click("adm:premiumpkg:no", 111, "Admin");
+    assert.strictEqual(installCalls, 0, "batal tidak install");
+    await click("adm:premiumpkg:yes", 111, "Admin");
+    assert.strictEqual(installCalls, 1, "konfirmasi install sekali");
+    assert.strictEqual(restarts, 1, "terpasang lalu restart sekali");
+    rowsJson = JSON.stringify(bot.adminMenuRows());
+    assert.ok(!rowsJson.includes("Pasang Paket Premium"),
+      "paket terpasang: button Pasang Paket Premium hilang");
+    bot._setPremiumInstallForTest(null); bot._setRestartForTest(null);
+    bot._setTelegramRequireForTest(null); bot._setTgForTest(null);
+    try { fs.unlinkSync(pathMod.join(__dirname, bot.PREMIUM_INSTALL_MARKER_FILE)); } catch {}
   }
 
   // --- Kode redeem, klaim harian, leaderboard ---

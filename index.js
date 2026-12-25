@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.25.2-optional-dep-guard";
+const BOT_VERSION = "1.25.3-premium-package-auto-install";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -240,14 +240,16 @@ function dependenciesChanged(localText, remoteText) {
 }
 // npm install dependency sebelum restart update. Selalu resolve
 // (tidak pernah throw): gagal install tidak boleh membunuh bot.
-function runNpmInstall(dir, timeoutMs = 180000, spawnImpl) {
+function runNpmInstall(dir, timeoutMs = 180000, spawnImpl, extraArgs) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (r) => { if (!done) { done = true; resolve(r); } };
     try {
       const spawn = spawnImpl || require("child_process").spawn;
       const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-      const child = spawn(npmCmd, ["install", "--omit=dev", "--no-audit", "--no-fund"],
+      const args = ["install", ...(Array.isArray(extraArgs) ? extraArgs : []),
+        "--omit=dev", "--no-audit", "--no-fund"];
+      const child = spawn(npmCmd, args,
         { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
       let tail = "";
       const onData = (d) => { tail = (tail + String(d)).slice(-2000); };
@@ -266,6 +268,122 @@ function runNpmInstall(dir, timeoutMs = 180000, spawnImpl) {
       });
     } catch (e) { finish({ ok: false, error: String(e?.message || e).slice(0, 200) }); }
   });
+}
+// ---------- paket Premium (telegram/GramJS) auto-install ----------
+// Console panel bisa rusak (websocket gagal) sehingga admin tidak bisa
+// npm install manual. Bot memasang paketnya sendiri: saat start bila
+// konfigurasi MTProto terisi tapi paket telegram belum ada, bot
+// menjalankan npm install telegram@^2.26.22 sekali lalu restart sekali
+// supaya paket ter-load. Marker cooldown 1 jam + lock file mencegah
+// loop restart/install; install gagal = bot tetap jalan normal dan
+// catatan admin tetap tampil. Admin juga bisa memicu manual dari
+// Menu Admin > Pasang Paket Premium (bypass cooldown, tetap lock).
+const TELEGRAM_PACKAGE_SPEC = "telegram@^2.26.22";
+const PREMIUM_INSTALL_MARKER_FILE = ".premium-package-install.json";
+const PREMIUM_INSTALL_LOCK_FILE = ".premium-package-install.lock";
+const PREMIUM_INSTALL_COOLDOWN_MS = 3600e3;
+let premiumInstallInProgress = null;
+let premiumInstallImplForTest = null;
+const _setPremiumInstallForTest = (fn) => { premiumInstallImplForTest = fn || null; };
+function premiumInstallMarker(dir) {
+  return readJsonSafe(path.join(dir || __dirname, PREMIUM_INSTALL_MARKER_FILE)) || {};
+}
+function writePremiumInstallMarker(dir, data) {
+  try {
+    writeFileAtomic(path.join(dir || __dirname, PREMIUM_INSTALL_MARKER_FILE),
+      JSON.stringify({ ...premiumInstallMarker(dir), ...data }, null, 1));
+  } catch {}
+}
+function telegramPackagePresentIn(dir) {
+  // Untuk folder update/test: cek node_modules folder itu. Untuk folder
+  // bot sendiri pakai telegramPackagePresent() (hormati hook test).
+  if (!dir || path.resolve(dir) === path.resolve(__dirname)) {
+    try { return telegramPackagePresent(); } catch { return false; }
+  }
+  return fs.existsSync(path.join(dir, "node_modules", "telegram", "package.json"));
+}
+async function ensureTelegramPackageInstalled(opts = {}) {
+  const dir = opts.dir || __dirname;
+  const now = Number(opts.now || Date.now());
+  const log = opts.log || ((m) => console.log(m));
+  const packagePresent = opts.packagePresentImpl || (() => telegramPackagePresentIn(dir));
+  if (packagePresent()) return { status: "already-installed", installed: true, restart: false };
+  const configPresent = opts.configPresent !== undefined
+    ? !!opts.configPresent : !!(cfg.telegramApiId && cfg.telegramApiHash);
+  if (!configPresent && !opts.force)
+    return { status: "skipped-no-config", installed: false, restart: false };
+  const marker = premiumInstallMarker(dir);
+  const lastAttemptAt = Number(marker.lastAttemptAt || 0);
+  if (!opts.force && lastAttemptAt && now - lastAttemptAt < PREMIUM_INSTALL_COOLDOWN_MS) {
+    log("[premium-package] Paket telegram belum ada, percobaan install terakhir " +
+      "belum 1 jam lalu; dilewati supaya tidak loop. Bot tetap jalan.");
+    return { status: "cooldown", installed: false, restart: false,
+      retryAt: lastAttemptAt + PREMIUM_INSTALL_COOLDOWN_MS };
+  }
+  if (premiumInstallInProgress && !opts.allowConcurrent)
+    return { status: "locked", installed: false, restart: false };
+  const lockFile = path.join(dir, PREMIUM_INSTALL_LOCK_FILE);
+  let lockFd = null;
+  const acquireLock = () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        lockFd = fs.openSync(lockFile, "wx");
+        fs.writeFileSync(lockFd, JSON.stringify({ pid: process.pid, ts: now }));
+        return true;
+      } catch (e) {
+        if (!e || e.code !== "EEXIST") return false;
+        const existing = readJsonSafe(lockFile) || {};
+        const stale = !existing.ts || now - Number(existing.ts) > 10 * 60e3 ||
+          (existing.pid && existing.pid !== process.pid && !isPidAlive(existing.pid));
+        if (!stale) return false;
+        try { fs.unlinkSync(lockFile); } catch { return false; }
+      }
+    }
+    return false;
+  };
+  if (!acquireLock()) {
+    log("[premium-package] Install paket telegram sedang berjalan di proses lain; dilewati.");
+    return { status: "locked", installed: false, restart: false };
+  }
+  const run = (async () => {
+    // Marker ditulis SEBELUM install: crash/timeout di tengah install
+    // tetap kena cooldown, tidak jadi loop install+restart.
+    writePremiumInstallMarker(dir, { lastAttemptAt: now, status: "installing",
+      spec: TELEGRAM_PACKAGE_SPEC, source: opts.source || "startup" });
+    log(`[premium-package] Paket telegram belum terpasang, menjalankan npm install ${TELEGRAM_PACKAGE_SPEC} otomatis...`);
+    let install;
+    try {
+      const installImpl = opts.installImpl || premiumInstallImplForTest ||
+        ((d, t) => runNpmInstall(d, t, opts.spawnImpl, [TELEGRAM_PACKAGE_SPEC]));
+      install = await installImpl(dir, Number(opts.installTimeoutMs || 180000));
+    } catch (e) {
+      install = { ok: false, error: String(e?.message || e).slice(0, 200) };
+    }
+    const presentNow = packagePresent();
+    if (install && install.ok && presentNow) {
+      writePremiumInstallMarker(dir, { lastAttemptAt: now, status: "installed",
+        installedAt: Date.now(), error: "" });
+      log("[premium-package] Paket telegram terpasang, bot restart sekali supaya paket ter-load.");
+      const restartImpl = opts.restartImpl || restartImplForTest ||
+        (() => restartSelf({ reason: "Paket Premium telegram terpasang" }));
+      await restartImpl();
+      return { status: "installed", installed: true, restart: true, install };
+    }
+    const error = install && install.ok && !presentNow
+      ? "npm install selesai tapi paket telegram tidak ditemukan"
+      : String(install?.error || "npm install gagal").slice(0, 200);
+    writePremiumInstallMarker(dir, { lastAttemptAt: now, status: "failed", error });
+    log("[premium-package] Install paket telegram gagal (" + error +
+      "), bot tetap jalan normal. Coba lagi otomatis setelah cooldown 1 jam atau Menu Admin > Pasang Paket Premium.");
+    return { status: "failed", installed: false, restart: false, install, error };
+  })();
+  premiumInstallInProgress = run;
+  try { return await run; }
+  finally {
+    if (premiumInstallInProgress === run) premiumInstallInProgress = null;
+    try { if (lockFd !== null) fs.closeSync(lockFd); } catch {}
+    try { fs.unlinkSync(lockFile); } catch {}
+  }
 }
 async function checkForUpdateUsing(fetchImpl, opts = {}) {
   const dir = opts.dir || __dirname;
@@ -327,12 +445,37 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
     const remoteDeps = remotePackage != null ? parsePackageJson(remotePackage).dependencies : {};
     const missingRequiredPackage = Object.keys(remoteDeps).some((name) =>
       !fs.existsSync(path.join(dir, "node_modules", name, "package.json")));
-    const needsInstall = depsChanged || missingRequiredPackage;
-    if (localHash("index.js") === hashContent(files["index.js"]) && localHash("test.js") === hashContent(files["test.js"]) && !packageChanged) {
+    // Paket telegram hilang = install wajib, walau index/test/package
+    // sudah sama persis dengan GitHub (kasus update terpasang tapi
+    // npm install di panel tidak pernah jalan).
+    const localDeps = parsePackageJson(localPackageText)?.dependencies || {};
+    const telegramDeclared = Boolean(remoteDeps.telegram || localDeps.telegram);
+    const telegramMissing = telegramDeclared && !telegramPackagePresentIn(dir);
+    const needsInstall = depsChanged || missingRequiredPackage || telegramMissing;
+    const filesSame = localHash("index.js") === hashContent(files["index.js"]) &&
+      localHash("test.js") === hashContent(files["test.js"]) && !packageChanged;
+    if (filesSame && !needsInstall) {
       versionInfo = { ...(readJsonSafe(versionFile) || {}), commit, checkedAt: Date.now(), status: "terbaru" };
       writeFileAtomic(versionFile, JSON.stringify(versionInfo, null, 1));
       log(`[auto-update] Sudah versi terbaru (commit ${commit.slice(0, 7)}).`);
-      return { status: "no-update", commit };
+      return { status: "no-update", commit, needsInstall: false, telegramMissing: false };
+    }
+    if (filesSame && needsInstall && opts.checkOnly) {
+      log("[auto-update] Sudah versi terbaru, tapi paket telegram belum terpasang; " +
+        "Update Sekarang akan memasang dependency lalu restart.");
+      return { status: "update-available", commit, packageChanged, depsChanged,
+        needsInstall: true, telegramMissing, dependencyOnly: true };
+    }
+    if (filesSame && needsInstall && !opts.force) {
+      // Jalur start otomatis: hormati cooldown install 1 jam supaya
+      // install yang terus gagal tidak jadi loop install+restart.
+      // ensureTelegramPackageInstalled saat start yang menangani.
+      const marker = premiumInstallMarker(dir);
+      if (marker.lastAttemptAt && Date.now() - Number(marker.lastAttemptAt) < PREMIUM_INSTALL_COOLDOWN_MS) {
+        log("[auto-update] Paket telegram belum ada tapi install baru dicoba <1 jam lalu; dilewati (cooldown).");
+        return { status: "no-update", commit, needsInstall: true, telegramMissing,
+          dependencyOnly: true, cooldown: true };
+      }
     }
     for (const name of ["index.js", "test.js"]) {
       const problem = validateBotFile(name, files[name]);
@@ -345,7 +488,7 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
       // Cek manual admin: hanya lapor ada update, TIDAK memasang file.
       // Pemasangan baru jalan setelah admin klik button Update Sekarang.
       log(`[auto-update] Ada update tersedia (commit ${commit.slice(0, 7)}), menunggu konfirmasi admin.`);
-      return { status: "update-available", commit, packageChanged, depsChanged, needsInstall };
+      return { status: "update-available", commit, packageChanged, depsChanged, needsInstall, telegramMissing };
     }
     const updateNames = remotePackage != null ? ["index.js", "test.js", "package.json"] : ["index.js", "test.js"];
     const backups = {};
@@ -369,13 +512,18 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
     // restart dan jalan tanpa dependency opsional itu.
     let install = null;
     if (needsInstall) {
-      log("[auto-update] Dependency berubah, menjalankan npm install --omit=dev sebelum restart...");
+      if (telegramMissing) writePremiumInstallMarker(dir,
+        { lastAttemptAt: Date.now(), status: "installing", spec: TELEGRAM_PACKAGE_SPEC, source: "auto-update" });
+      log("[auto-update] Dependency berubah/belum terpasang, menjalankan npm install --omit=dev sebelum restart...");
       const installImpl = opts.installImpl || ((d, t) => runNpmInstall(d, t, opts.spawnImpl));
       try {
         install = await installImpl(dir, Number(opts.installTimeoutMs || 180000));
       } catch (e) {
         install = { ok: false, error: safeMsg(e) };
       }
+      if (telegramMissing) writePremiumInstallMarker(dir, install && install.ok
+        ? { status: "installed", installedAt: Date.now(), error: "" }
+        : { status: "failed", error: String(install?.error || "npm install gagal").slice(0, 200) });
       if (install && install.ok) log("[auto-update] npm install berhasil.");
       else log("[auto-update] npm install gagal (" + String(install?.error || "tidak diketahui").slice(0, 200) +
         "), bot tetap restart dan jalan tanpa dependency opsional.");
@@ -388,7 +536,7 @@ async function checkForUpdateUsing(fetchImpl, opts = {}) {
     writeFileAtomic(markerFile, JSON.stringify({ commit, ts: Date.now(),
       installOk: versionInfo.installOk, installError: versionInfo.installError }, null, 1));
     log(`[auto-update] Update terpasang dari commit ${commit.slice(0, 7)}, backup file lama tersimpan sebagai .bak, bot restart sekali.`);
-    return { status: "updated", commit, restart: true, packageChanged, depsChanged, needsInstall, install };
+    return { status: "updated", commit, restart: true, packageChanged, depsChanged, needsInstall, telegramMissing, install };
   } catch (e) {
     log("[auto-update] Cek update gagal (" + safeMsg(e) + "), bot tetap jalan versi sekarang.");
     return { status: "failed", reason: safeMsg(e) };
@@ -3734,7 +3882,7 @@ function mtprotoAdminHint() {
   const st = mtprotoStatus();
   if (st.ready) return "";
   if (!st.packagePresent)
-    return "Catatan admin: paket telegram belum terpasang di panel, jadi Premium user lain tampil Tidak diketahui. Bot tetap jalan normal. Jalankan npm install telegram@^2.26.22 di console panel lalu restart bot, atau update bot supaya dependency terpasang otomatis.";
+    return "Catatan admin: paket telegram belum terpasang, jadi Premium user lain tampil Tidak diketahui. Bot tetap jalan normal dan memasang npm install telegram@^2.26.22 otomatis saat start/update; bila belum terpasang juga, tekan Menu Admin > Pasang Paket Premium (tanpa console panel).";
   return "Catatan admin: konfigurasi MTProto belum lengkap di config.js panel, jadi Premium user lain tampil Tidak diketahui. Bot tetap jalan normal.";
 }
 // Self-check startup: hanya status ada/tidak, tidak pernah nilai secret.
@@ -4037,6 +4185,8 @@ async function prepareTransfer(chatId, msgId, u, key, amount) {
 }
 function adminMenuRows() {
   const s = stats();
+  const premiumPkgRow = telegramPackagePresent()
+    ? [] : [[btn("Pasang Paket Premium", "adm:premiumpkg", "success")]];
   return [
     [btn("Monitoring Lengkap", "adm:monitor", "success")],
     [btn("Kelola Pengguna", "adm:users"), btn(`Permintaan Naik Role (${s.pendingReq})`, "adm:reqs")],
@@ -4046,6 +4196,7 @@ function adminMenuRows() {
     [btn("Kode Redeem", "adm:redeem", "success"), btn("Pengaturan API & Token", "adm:api", "success")],
     [btn("Backup", "adm:backup", "success"), btn("Cek Update GitHub", "adm:update", "success")],
     [btn("Export Data", "adm:export"), btn("Restart Bot", "adm:restart", "danger")],
+    ...premiumPkgRow,
     [btn("Menu User", "menu", "danger")],
   ];
 }
@@ -5090,16 +5241,54 @@ async function handleCallbackInner(cb, answer) {
     }, restartImplForTest ? 0 : 1200);
     return out;
   }
+  if (data === "adm:premiumpkg") {
+    await answer();
+    if (telegramPackagePresent())
+      return editRich(chatId, msgId,
+        richDoc(richTitle("Paket Premium"), richQuote("Paket telegram sudah terpasang. Deteksi Premium MTProto siap dipakai."),
+          richKv([["Paket", TELEGRAM_PACKAGE_SPEC], ["Status", "Terpasang"]]), richFooter(nowWIB(Date.now()))),
+        `<b>Paket Premium</b>\nPaket telegram sudah terpasang.`, [backRow("adm")]);
+    const rows = [[btn("Ya, Pasang Sekarang", "adm:premiumpkg:yes", "success")], [btn("Batal", "adm:premiumpkg:no")]];
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Pasang Paket Premium"),
+        richQuote("Bot akan memasang paket telegram sendiri (npm install telegram@^2.26.22) tanpa console panel, lalu restart sekali. Selama install bot bisa tidak merespons sampai sekitar 3 menit."),
+        richKv([["Paket", TELEGRAM_PACKAGE_SPEC],
+          ["Konfigurasi MTProto", mtprotoStatus().configPresent ? "Terisi" : "Belum diisi di config.js"],
+          ["Status", "Menunggu konfirmasi"]]), richFooter(nowWIB(Date.now()))),
+      `<b>Pasang Paket Premium</b>\nBot memasang paket telegram sendiri lalu restart sekali. Yakin pasang sekarang?`, rows);
+  }
+  if (data === "adm:premiumpkg:no") { await answer("Pemasangan dibatalkan."); return showAdmin(chatId, msgId, u); }
+  if (data === "adm:premiumpkg:yes") {
+    await answer("Memasang paket Premium...");
+    logAct(u, "admin:premium-package-install", TELEGRAM_PACKAGE_SPEC);
+    await editRich(chatId, msgId,
+      richDoc(richTitle("Memasang Paket Premium"),
+        richQuote("Sedang memasang paket telegram. Bot restart sendiri setelah terpasang; tunggu lalu tekan /start."),
+        richKv([["Paket", TELEGRAM_PACKAGE_SPEC], ["Status", "Memasang"]]), richFooter(nowWIB(Date.now()))),
+      `<b>Memasang Paket Premium...</b>\nBot restart sendiri setelah terpasang.`, [backRow("adm")]);
+    const res = await ensureTelegramPackageInstalled({ force: true, source: "admin-menu" })
+      .catch((e) => ({ status: "failed", error: String(e?.message || e).slice(0, 200) }));
+    if (res.status === "installed" || res.status === "already-installed") return res;
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Pasang Paket Premium Gagal"),
+        richQuote("Paket telegram belum terpasang. Bot tetap jalan normal; Premium user lain tampil Tidak diketahui. Coba lagi dari Menu Admin > Pasang Paket Premium."),
+        richKv([["Paket", TELEGRAM_PACKAGE_SPEC], ["Status", res.status],
+          ["Penyebab", String(res.error || res.status).slice(0, 160)]]), richFooter(nowWIB(Date.now()))),
+      `<b>Pasang Paket Premium Gagal</b>\nBot tetap jalan normal. Coba lagi dari Menu Admin.`,
+      [[btn("Coba Lagi", "adm:premiumpkg", "success")], backRow("adm")]);
+  }
   if (data === "adm:update") {
     // Cek saja, TIDAK langsung update. Update baru dipasang setelah admin
     // klik button Update Sekarang.
     await answer("Memeriksa update...");
     const res = await checkForUpdate({ force: true, checkOnly: true });
-    const label = { "update-available": "Ada update tersedia. Klik Update Sekarang untuk memasangnya.",
+    const label = res.dependencyOnly
+      ? "Sudah versi terbaru, tapi paket telegram belum terpasang. Klik Update Sekarang untuk memasang dependency lalu restart."
+      : ({ "update-available": "Ada update tersedia. Klik Update Sekarang untuk memasangnya.",
       "no-update": "Sudah versi terbaru.",
       "skipped": "Repo GitHub belum diisi di config.js atau auto-update mati.",
       "invalid": "File dari GitHub tidak valid, update tidak bisa dipasang dan versi lama tetap jalan.",
-      "failed": "Cek update gagal, bot tetap jalan versi sekarang." }[res.status] || res.status;
+      "failed": "Cek update gagal, bot tetap jalan versi sekarang." }[res.status] || res.status);
     const rows = [];
     if (res.status === "update-available")
       rows.push([btn("Update Sekarang", "adm:update:apply", "success")]);
@@ -5653,6 +5842,12 @@ async function main() {
     process.exit(1);
     return;
   }
+  // Paket Premium auto-install: konfigurasi MTProto terisi tapi paket
+  // telegram belum ada (console panel rusak) -> install sekali lalu
+  // restart sekali. Gagal/cooldown = lanjut jalan normal di bawah.
+  const premiumPkg = await ensureTelegramPackageInstalled({ source: "startup" })
+    .catch((e) => { console.error("[premium-package] " + String(e?.message || e)); return { status: "failed" }; });
+  if (premiumPkg.status === "installed") return; // restartSelf sudah jalan
   if (!cfg.adminIds.length) console.error("Peringatan: ADMIN_IDS kosong, tidak ada admin.");
   if (!serviceConfigured()) console.error("Peringatan: kunci layanan kosong, generate/aktivasi tidak jalan.");
   const me = await tg("getMe");
@@ -5684,6 +5879,8 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   parsePackageJson, dependenciesChanged, runNpmInstall, telegramPackagePresent, loadTelegramGramjs, mtprotoStatus, mtprotoAdminHint, startupSelfCheckLines, logStartupSelfCheck, _setTelegramRequireForTest,
+  TELEGRAM_PACKAGE_SPEC, PREMIUM_INSTALL_MARKER_FILE, PREMIUM_INSTALL_LOCK_FILE, PREMIUM_INSTALL_COOLDOWN_MS,
+  premiumInstallMarker, writePremiumInstallMarker, telegramPackagePresentIn, ensureTelegramPackageInstalled, _setPremiumInstallForTest,
   INSTANCE_LOCK_FILE, isPidAlive, acquireInstanceLock, releaseInstanceLock, waitForParentExit,
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
