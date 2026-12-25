@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.24.0-full-rich-message");
+    assert.strictEqual(bot.BOT_VERSION, "1.24.1-idcard-nama-premium");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2054,6 +2054,35 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.parseIdLookupInput("@ab"), null);
     assert.strictEqual(bot.idCardInfo({ id: 8647070655, name: "UjangKejam", username: "archivefikk" },
       { premiumKnown: false }).premium, "Tidak diketahui", "premium user lain tidak diketahui, bukan Tidak");
+    // v1.24.1: nama fancy tidak jadi deretan "?" di banner bitmap.
+    assert.strictEqual(bot.bannerDisplayName("|Dayydream✳", "Christ1706"), "|Dayydream");
+    assert.strictEqual(bot.bannerDisplayName("𝓓𝓪𝔂𝔂𝓭𝓻𝓮𝓪𝓶✳", "Christ1706"), "Dayydream");
+    assert.strictEqual(bot.bannerDisplayName("ᴅᴀʏʏᴅʀᴇᴀᴍ", "Christ1706"), "DAYYDREAM");
+    assert.strictEqual(bot.bannerDisplayName("✳🌸✳", "Christ1706"), "@Christ1706", "nama emoji saja fallback username");
+    assert.ok(!bot.bannerDisplayName("大 | NEZUKO 🌸", "nezuko").includes("?"), "CJK campuran tidak jadi ?");
+    assert.strictEqual(bot.bannerDisplayName("大大", "dada"), "@dada", "nama CJK saja fallback username");
+    assert.ok(!bot.bannerTextClean("Nama ✳ 大").includes("?"), "teks banner tanpa ? pengganti glyph");
+    const fancyInfo = bot.idCardInfo({ id: 7020065191, name: "|Dayydream✳", username: "Christ1706", isPremium: false },
+      { premiumKnown: false, chat: { accent_color_id: 6, emoji_status_custom_emoji_id: "123" } });
+    assert.strictEqual(fancyInfo.name, "|Dayydream✳", "nama asli tetap untuk caption/rich");
+    assert.strictEqual(fancyInfo.bannerName, "|Dayydream");
+    assert.strictEqual(fancyInfo.premium, "Ya", "emoji status custom = indikator Premium");
+    // Rantai sinyal Premium: indikator getChat dan eksplisit menang atas
+    // data lama false; tanpa sinyal tetap Tidak diketahui.
+    assert.strictEqual(bot.premiumSignalFrom({ isPremium: false }, { profile_accent_color_id: 6 }), true);
+    assert.strictEqual(bot.premiumSignalFrom({ background_custom_emoji_id: "9" }), true);
+    assert.strictEqual(bot.premiumSignalFrom({ active_usernames: ["a", "b"] }), true);
+    assert.strictEqual(bot.premiumSignalFrom({ accent_color_id: 6 }), null, "accent biasa bukan indikator Premium");
+    assert.strictEqual(bot.premiumSignalFrom({ is_premium: false }), false);
+    assert.strictEqual(bot.idCardInfo({ id: 7020065191, name: "Dayydream", username: "Christ1706" },
+      { premiumKnown: false, chat: { accent_color_id: 6 } }).premium, "Tidak diketahui",
+      "tanpa sinyal Premium tidak diklaim Tidak");
+    bot._setMtprotoResolverForTest(async () => ({ id: 7020065191, username: "Christ1706",
+      firstName: "Dayydream", premium: true }));
+    assert.strictEqual(await bot.fetchPremiumSignal(
+      { id: 7020065191, username: "Christ1706" }, { accent_color_id: 6 }, { premiumKnown: false }),
+      true, "flag Premium MTProto opsional dipakai");
+    bot._setMtprotoResolverForTest(null);
     delete bot.db.knownUsers.archivefikk; // isolasi cache dari run sebelumnya
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);

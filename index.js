@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.24.0-full-rich-message";
+const BOT_VERSION = "1.24.1-idcard-nama-premium";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -849,9 +849,10 @@ function normalizeKnownUser(raw, source = "") {
   const username = String(raw.username || "").trim().replace(/^@/, "");
   const name = [raw.first_name || raw.firstName, raw.last_name || raw.lastName].filter(Boolean).join(" ") ||
     raw.name || "";
+  const premiumSignal = premiumSignalFrom(raw);
   return { id, name, username, isBot: !!(raw.is_bot ?? raw.isBot),
-    isPremium: !!(raw.is_premium ?? raw.isPremium),
-    premiumKnown: raw.is_premium != null || raw.isPremium != null || raw.premiumKnown === true,
+    isPremium: premiumSignal === true,
+    premiumKnown: premiumSignal != null || raw.premiumKnown === true,
     dcId: Number(raw.dcId || raw.photo?.dcId || raw.photo?.dc_id) || null,
     status: raw.status || "", source: source || raw.source || "", lastSeen: Date.now() };
 }
@@ -2685,6 +2686,83 @@ function accountStatusLabel(...sources) {
     if (src && typeof src === "object" && (src.is_bot || src.isBot)) return "Bot";
   return "User Normal";
 }
+// Deteksi Premium user lain (v1.24.1): SharedUser picker dan getChat
+// user pribadi sering TIDAK membawa is_premium. Rantai sinyalnya:
+// 1) field eksplisit is_premium/isPremium/premium dari update user,
+//    data terdaftar, MTProto opsional, atau getChatMember;
+// 2) indikator fitur Premium yang dikembalikan getChat: emoji status
+//    custom, background custom emoji, warna profil khusus
+//    (profile_accent_color_id terisi), dan username aktif lebih dari
+//    satu. Indikator ini hanya dipakai untuk menyatakan "Ya";
+//    ketiadaannya TIDAK membuktikan bukan Premium, jadi tanpa sinyal
+//    eksplisit hasilnya tetap "Tidak diketahui", bukan "Tidak".
+function premiumSignalFrom(...sources) {
+  // "Ya" eksplisit dan indikator fitur Premium menang atas "Tidak"
+  // lama dari data bot, karena status Premium bisa baru dibeli.
+  for (const src of sources) {
+    if (!src || typeof src !== "object") continue;
+    for (const key of ["is_premium", "isPremium", "premium"])
+      if (src[key] === true) return true;
+  }
+  for (const src of sources) {
+    if (!src || typeof src !== "object") continue;
+    if (src.emoji_status_custom_emoji_id || src.background_custom_emoji_id ||
+        src.profile_background_custom_emoji_id) return true;
+    if (src.profile_accent_color_id != null && Number(src.profile_accent_color_id) >= 0) return true;
+    if (Array.isArray(src.active_usernames) && src.active_usernames.length > 1) return true;
+  }
+  for (const src of sources) {
+    if (!src || typeof src !== "object") continue;
+    for (const key of ["is_premium", "isPremium", "premium"])
+      if (src[key] === false) return false;
+  }
+  return null;
+}
+async function fetchPremiumSignal(u, chat, opts = {}) {
+  const direct = premiumSignalFrom(opts.user, u, chat,
+    db.users?.[String(u.id)]?.isPremium === true ? { is_premium: true } : null);
+  if (direct === true) return true;
+  if (opts.premiumKnown === true && direct === false) return false;
+  // getChatMember di chat yang bot kenal (satpam join + channel log):
+  // objek user di dalamnya membawa is_premium bila target member sana.
+  const knownChats = [...forceJoinList().map((x) => x.id),
+    ...(cfg.logChannelId ? [cfg.logChannelId] : [])]
+    .filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 5);
+  if (knownChats.length) {
+    const members = await Promise.all(knownChats.map((chatId) =>
+      tg("getChatMember", { chat_id: chatId, user_id: u.id }).catch(() => null)));
+    for (const m of members) {
+      const sig = premiumSignalFrom(m?.user);
+      if (sig != null) return sig;
+    }
+  }
+  // MTProto opsional (bila dikonfigurasi): flag premium user asli.
+  const username = chat?.username || u.username || "";
+  if (username && (mtprotoResolverForTest || (cfg.telegramApiId && cfg.telegramApiHash))) {
+    const via = await resolveUsernameViaMtproto(username).catch(() => null);
+    if (via && via.premiumKnown) return !!via.isPremium;
+  }
+  return direct;
+}
+// Nama untuk banner bitmap (v1.24.1): font banner hanya ASCII, jadi
+// nama fancy dibersihkan dulu: NFKD mengubah huruf matematis/fullwidth
+// jadi ASCII, small-caps dipetakan manual, emoji/simbol/custom-emoji
+// dibuang (bukan jadi "?"), CJK dibuang karena font tidak punya
+// glyph-nya. Bila tidak ada huruf/angka Latin tersisa, fallback
+// @username. Nama asli tetap utuh di caption/rich text.
+const SMALL_CAPS_MAP = { "ᴀ":"A","ʙ":"B","ᴄ":"C","ᴅ":"D","ᴇ":"E","ꜰ":"F","ɢ":"G","ʜ":"H","ɪ":"I","ᴊ":"J","ᴋ":"K","ʟ":"L","ᴍ":"M","ɴ":"N","ᴏ":"O","ᴘ":"P","ꞯ":"Q","ʀ":"R","ꜱ":"S","ᴛ":"T","ᴜ":"U","ᴠ":"V","ᴡ":"W","x":"X","ʏ":"Y","ᴢ":"Z" };
+function bannerDisplayName(name, username) {
+  let t = String(name ?? "").normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .split("").map((ch) => SMALL_CAPS_MAP[ch] || ch).join("");
+  t = t.replace(/[^A-Za-z0-9 @.,:\-\/()+_!?#%&'=\[\]{}*~^$;<>|\\]/g, " ")
+    .replace(/\s+/g, " ").trim()
+    .replace(/^[@.,:\-\/()+_!?#%&'=\[\]{}*~^$;<>\\ ]+(?=[A-Za-z0-9|])/, "")
+    .replace(/[@.,:\-\/()+_!?#%&'=\[\]{}*~^$;<>\\ ]+$/, "").trim();
+  if (/[A-Za-z0-9]/.test(t)) return t;
+  const un = String(username || "").trim().replace(/^@/, "");
+  return un ? "@" + un : "-";
+}
 function idCardInfo(u, extra = {}) {
   const chat = extra.chat || {};
   const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.title || u.name || "-";
@@ -2694,10 +2772,14 @@ function idCardInfo(u, extra = {}) {
     ? chat.profile_accent_color_id : chat.accent_color_id;
   const color = profileColorFor(accentRaw, u.id);
   const status = extra.status || accountStatusLabel(chat, extra.user, u);
-  const premiumTrue = !!(u.isPremium || chat.is_premium || extra.user?.is_premium);
-  const premiumKnown = premiumTrue || extra.premiumKnown !== false;
+  const signal = extra.premiumSignal !== undefined ? extra.premiumSignal
+    : premiumSignalFrom(extra.user, u, chat,
+      db.users?.[String(u.id)]?.isPremium === true ? { is_premium: true } : null);
+  const premiumTrue = signal === true;
+  const premiumKnown = signal != null || extra.premiumKnown === true;
   return {
-    name, username: username ? "@" + username : "-", id: String(u.id),
+    name, bannerName: bannerDisplayName(name, username),
+    username: username ? "@" + username : "-", id: String(u.id),
     dcId, dc: dcId ? `DC - ${dcId}` : "DC tidak terdeteksi",
     color, colorName: color.name, accentColorId: color.id,
     premium: premiumTrue ? "Ya" : premiumKnown ? "Tidak" : "Tidak diketahui", isPremium: premiumTrue, premiumKnown,
@@ -2712,7 +2794,10 @@ async function fetchIdCardData(u, opts = {}) {
     tg("getUserProfilePhotos", { user_id: u.id, limit: 1 }).catch(() => null),
   ]);
   const chat = chatById || opts.chat || null;
-  if (chat?.username) rememberKnownUser({ ...chat, premiumKnown: opts.premiumKnown }, "getChat");
+  const premiumSignal = await fetchPremiumSignal(u, chat, opts).catch(() => null);
+  if (chat?.username) rememberKnownUser({ ...chat,
+    is_premium: premiumSignal != null ? premiumSignal : chat.is_premium,
+    premiumKnown: premiumSignal != null || opts.premiumKnown }, "getChat");
   const sizes = Array.isArray(photos?.photos?.[0]) ? photos.photos[0] : [];
   const profileFileIds = sizes.map((x) => x.file_id).filter(Boolean);
   const chatFileIds = [chat?.photo?.big_file_id, chat?.photo?.small_file_id].filter(Boolean);
@@ -2721,7 +2806,8 @@ async function fetchIdCardData(u, opts = {}) {
   const picked = sizes.find((x) => (x.width || 0) >= 320) || sizes[sizes.length - 1];
   const fileId = picked?.file_id || chatFileIds[0] || opts.fileId || null;
   return { chat, photos, fileId, fileIds: allFileIds, dcId,
-    info: idCardInfo(u, { chat, dcId, fileId, premiumKnown: opts.premiumKnown, status: opts.status }) };
+    info: idCardInfo(u, { chat, dcId, fileId, premiumKnown: opts.premiumKnown,
+      premiumSignal, status: opts.status }) };
 }
 async function fetchProfilePhotoFileId(u) {
   try {
@@ -3005,9 +3091,18 @@ const BANNER_FONT = {
   "?":["01110","10001","00001","00110","00100","00000","00100"],"'":["00100","00100","01000","00000","00000","00000","00000"],
   "#":["01010","01010","11111","01010","11111","01010","01010"],"%":["11001","11010","00010","00100","01000","01011","10011"],
   "&":["01100","10010","10100","01000","10101","10010","01101"],"=":["00000","00000","11111","00000","11111","00000","00000"],
+  "|":["00100","00100","00100","00100","00100","00100","00100"],"[":["00111","00010","00010","00010","00010","00010","00111"],
+  "]":["11100","01000","01000","01000","01000","01000","11100"],"{":["00011","00010","00010","01100","00010","00010","00011"],
+  "}":["11000","01000","01000","00110","01000","01000","11000"],"*":["00000","10101","01110","11111","01110","10101","00000"],
+  "~":["00000","00000","01001","10110","00000","00000","00000"],"^":["00100","01010","10001","00000","00000","00000","00000"],
+  "$":["00100","01111","10100","01110","00101","11110","00100"],";":["00000","01100","01100","00000","01100","00100","01000"],
+  "<":["00010","00100","01000","10000","01000","00100","00010"],">":["01000","00100","00010","00001","00010","00100","01000"],
+  "\\":["10000","01000","01000","00100","00010","00010","00001"],
 };
-const bannerTextClean = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-  .toUpperCase().replace(/[^A-Z0-9 @.,:\-\/()+_!?#%&'=]/g, "?").trim();
+const bannerTextClean = (v) => String(v ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+  .split("").map((ch) => SMALL_CAPS_MAP[ch] || ch).join("")
+  .replace(/[^A-Za-z0-9 @.,:\-\/()+_!?#%&'=\[\]{}*~^$;<>|\\]/g, " ")
+  .replace(/\s+/g, " ").trim();
 function drawIdBanner(info, photo) {
   const W = ID_BANNER_W, H = ID_BANNER_H;
   const px = new Uint8ClampedArray(W * H * 4);
@@ -3057,8 +3152,7 @@ function drawIdBanner(info, photo) {
         if (d <= radius + width && d > radius) setPx(x, y, rgb[0], rgb[1], rgb[2]);
       }
   };
-  const clean = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^A-Za-z0-9 @.,:\-\/()+_!?#%&'=]/g, "?").trim();
+  const clean = bannerTextClean;
   const charScale = (ch, scale) => /[a-z]/.test(ch) ? Math.max(1, Math.round(scale * 0.78)) : scale;
   const textWidth = (text, scale) => [...clean(text)].reduce((sum, ch) => sum + 6 * charScale(ch, scale), 0);
   const drawText = (text, x, y, scale, rgb) => {
@@ -3100,8 +3194,9 @@ function drawIdBanner(info, photo) {
       }
     }
   if (!photo?.width) {
-    const initials = clean(info.name).split(/\s+/).filter(Boolean).slice(0, 2)
-      .map((w) => w[0].toUpperCase()).join("") || "?";
+    const initials = clean(info.bannerName || bannerDisplayName(info.name, info.username))
+      .replace(/^@/, "").split(/\s+/).filter(Boolean).slice(0, 2)
+      .map((w) => w.replace(/^[^A-Za-z0-9]+/, "")[0] || "").join("").toUpperCase() || "-";
     drawText(initials, pcx - textWidth(initials, 13) / 2, pcy - 46, 13, [255, 255, 255]);
   }
   // Judul + garis aksen.
@@ -3109,7 +3204,8 @@ function drawIdBanner(info, photo) {
   rect(452, 112, 150, 4, accent[0], accent[1], accent[2]);
   rect(602, 112, 560, 2, 90, 96, 125, 170);
   const status = info.status || "User Normal";
-  const displayName = status === "User Normal" ? info.name : `${info.name} [${status.toUpperCase()}]`;
+  const bannerName = info.bannerName || bannerDisplayName(info.name, info.username);
+  const displayName = status === "User Normal" ? bannerName : `${bannerName} [${status.toUpperCase()}]`;
   const rows = info.rows || [
     ["NAMA LENGKAP", displayName, [245, 247, 255]],
     ["USER ID", info.id, accent],
@@ -3264,11 +3360,12 @@ function chatIdCardInfo(shared, chat, members, dcId, fallbackKind) {
   const nameLabel = type === "Channel" ? "NAMA CHANNEL" : "NAMA GROUP";
   return {
     title: type === "Channel" ? "TELEGRAM CHANNEL ID" : "TELEGRAM GROUP ID",
-    name: title, username: username ? "@" + username : "-", id: String(id),
+    name: title, bannerName: bannerDisplayName(title, username),
+    username: username ? "@" + username : "-", id: String(id),
     dcId, dc, color, colorName: color.name, accentColorId: color.id,
     type, members: memberLabel, estimate, year: estimate, status: type,
     rows: [
-      [nameLabel, title, [245, 247, 255]],
+      [nameLabel, bannerDisplayName(title, username), [245, 247, 255]],
       ["CHAT ID", String(id), color.rgb],
       ["USERNAME", username ? "@" + username : "-", [245, 247, 255]],
       ["DATA CENTER", dc, color.rgb],
@@ -5276,7 +5373,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
-  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,
