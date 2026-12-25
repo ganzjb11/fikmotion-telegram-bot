@@ -10,7 +10,7 @@ const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
-const BOT_VERSION = "1.24.2-premium-false-negative";
+const BOT_VERSION = "1.25.0-mtproto-premium";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -851,9 +851,14 @@ function normalizeKnownUser(raw, source = "") {
   const name = [raw.first_name || raw.firstName, raw.last_name || raw.lastName].filter(Boolean).join(" ") ||
     raw.name || "";
   const premiumSignal = premiumSignalFrom(raw);
-  return { id, name, username, isBot: !!(raw.is_bot ?? raw.isBot),
+  return { id, name, username, isBot: !!(raw.is_bot ?? raw.isBot ?? raw.bot),
     isPremium: premiumSignal === true, premiumSignal,
     premiumKnown: premiumSignal != null,
+    premiumCheckedAt: Number(raw.premiumCheckedAt) || (source === "mtproto" && premiumSignal != null ? Date.now() : 0),
+    accentColorId: raw.accentColorId ?? raw.accent_color_id ?? null,
+    profileAccentColorId: raw.profileAccentColorId ?? raw.profile_accent_color_id ?? null,
+    verified: !!(raw.verified || raw.is_verified),
+    emojiStatus: !!(raw.emojiStatus || raw.emoji_status || raw.emoji_status_custom_emoji_id),
     dcId: Number(raw.dcId || raw.photo?.dcId || raw.photo?.dc_id) || null,
     status: raw.status || "", source: source || raw.source || "", lastSeen: Date.now() };
 }
@@ -866,13 +871,19 @@ function rememberKnownUser(raw, source = "") {
   for (const [k, v] of Object.entries(db.knownUsers))
     if (k !== key && Number(v?.id) === known.id) delete db.knownUsers[k];
   const prev = db.knownUsers[key];
-  const premiumSignal = known.premiumSignal === true || prev?.premiumSignal === true ? true
+  // Hasil MTProto eksplisit (true/false) menang atas cache lama,
+  // termasuk true lama yang sudah kedaluwarsa Premium-nya.
+  const premiumSignal = source === "mtproto" && known.premiumSignal != null ? known.premiumSignal
+    : known.premiumSignal === true || prev?.premiumSignal === true ? true
     : known.premiumSignal != null ? known.premiumSignal
     : prev?.premiumSignal != null ? prev.premiumSignal
     : prev?.premiumKnown ? !!prev.isPremium : null;
   db.knownUsers[key] = { ...prev, ...known,
     name: known.name || prev?.name || "", dcId: known.dcId || prev?.dcId || null,
     status: known.status || prev?.status || "",
+    accentColorId: known.accentColorId ?? prev?.accentColorId ?? null,
+    profileAccentColorId: known.profileAccentColorId ?? prev?.profileAccentColorId ?? null,
+    premiumCheckedAt: known.premiumCheckedAt || prev?.premiumCheckedAt || 0,
     isPremium: premiumSignal === true, premiumSignal, premiumKnown: premiumSignal != null };
   const keys = Object.keys(db.knownUsers);
   if (keys.length > 5000) {
@@ -2722,8 +2733,7 @@ function premiumSignalFrom(...sources) {
     const active = src.active_usernames || src.activeUsernames;
     if (Array.isArray(active) && active.length > 1) return true;
     if (Array.isArray(src.usernames) && src.usernames.filter((x) => x?.active !== false).length > 1) return true;
-    if (src.is_verified === true || src.verified === true || src.verification_status ||
-        src.verificationStatus) return true;
+    // verified BUKAN indikator Premium (centang biru beda fitur).
   }
   // "Tidak" hanya dari field eksplisit Telegram/MTProto (is_premium /
   // premium), atau isPremium internal yang ditandai premiumKnown
@@ -2744,6 +2754,11 @@ async function fetchPremiumSignal(u, chat, opts = {}) {
     registered ? { isPremium: !!registered.isPremium, premiumKnown: true } : null);
   if (direct === true) return true;
   let explicitFalse = direct === false;
+  // Cache hasil MTProto sebelumnya (picker by ID tanpa username):
+  const cachedKnown = Object.values(db.knownUsers || {}).find((x) =>
+    Number(x?.id) === Number(u.id) && x?.premiumSignal != null);
+  if (cachedKnown && Date.now() - (cachedKnown.premiumCheckedAt || 0) < 86400000)
+    return !!cachedKnown.premiumSignal;
   // getChatMember di chat yang bot kenal (satpam join + channel log):
   // objek user di dalamnya membawa is_premium bila target member sana.
   // Sinyal "Ya" di sini menang atas false lama/default; false hanya
@@ -3585,41 +3600,71 @@ function normalizeMtprotoUser(raw, username) {
   const usernames = Array.isArray(raw.usernames) ? raw.usernames.map((x) => x?.username).filter(Boolean) : [];
   const foundUsername = raw.username || usernames[0] || username || "";
   const status = raw.scam ? "Scam" : raw.fake ? "Fake" : raw.restricted ? "Restricted" : raw.bot ? "Bot" : "";
+  // Objek User MTProto: flag premium hanya terisi bila Premium, jadi
+  // ketiadaannya adalah false eksplisit, bukan tidak diketahui.
   return normalizeKnownUser({ id, first_name: raw.firstName || raw.first_name,
     last_name: raw.lastName || raw.last_name, username: foundUsername,
-    is_bot: !!raw.bot, is_premium: raw.premium != null ? !!raw.premium : undefined,
-    premiumKnown: raw.premium != null, dcId: raw.photo?.dcId || raw.photo?.dc_id || null,
+    is_bot: !!raw.bot, is_premium: !!raw.premium, premiumKnown: true,
+    premiumCheckedAt: Date.now(),
+    emojiStatus: !!raw.emojiStatus, verified: !!raw.verified,
+    accentColorId: raw.color?.color ?? raw.accentColorId ?? null,
+    profileAccentColorId: raw.profileColor?.color ?? raw.profileAccentColorId ?? null,
+    dcId: raw.photo?.dcId || raw.photo?.dc_id || null,
     status }, "mtproto");
 }
-async function resolveUsernameViaMtproto(username) {
-  if (mtprotoResolverForTest) {
-    const raw = await mtprotoResolverForTest(username);
-    return raw ? (raw.id && raw.username !== undefined && raw.name !== undefined
-      ? normalizeKnownUser(raw, "mtproto") : normalizeMtprotoUser(raw, username)) : null;
+const MTPROTO_TIMEOUT_MS = 15000;
+function withTimeout(promise, ms, label) {
+  return Promise.race([promise, new Promise((_, reject) =>
+    setTimeout(() => reject(new Error(label + " timeout")), ms).unref?.())]);
+}
+async function getMtprotoClient() {
+  if (!mtprotoClientPromise) {
+    mtprotoClientPromise = (async () => {
+      const { TelegramClient, Api: TgApi } = require("telegram");
+      const { StringSession } = require("telegram/sessions");
+      // Session BOT (botAuthToken), bukan userbot/akun pribadi.
+      const client = new TelegramClient(new StringSession(cfg.telegramSession || ""),
+        Number(cfg.telegramApiId), cfg.telegramApiHash,
+        { connectionRetries: 2, timeout: 10, autoReconnect: true });
+      client.setLogLevel?.("none");
+      await withTimeout(client.start({ botAuthToken: cfg.token }), MTPROTO_TIMEOUT_MS, "MTProto login");
+      return { client, TgApi };
+    })().catch((e) => { mtprotoClientPromise = null; throw e; });
   }
-  if (!cfg.telegramApiId || !cfg.telegramApiHash || !cfg.token) return null;
+  return mtprotoClientPromise;
+}
+async function disconnectMtproto() {
+  if (!mtprotoClientPromise) return;
+  const pendingClient = mtprotoClientPromise;
+  mtprotoClientPromise = null;
+  try { const { client } = await pendingClient; await client.disconnect(); } catch {}
+}
+async function resolveUsernameViaMtproto(username) {
+  username = String(username || "").trim().replace(/^@/, "");
+  if (!username) return null;
   try {
-    if (!mtprotoClientPromise) {
-      mtprotoClientPromise = (async () => {
-        const { TelegramClient, TgApi } = require("telegram");
-        const { StringSession } = require("telegram/sessions");
-        const client = new TelegramClient(new StringSession(cfg.telegramSession || ""),
-          cfg.telegramApiId, cfg.telegramApiHash, { connectionRetries: 2 });
-        await client.connect();
-        if (!(await client.checkAuthorization().catch(() => false)))
-          await client.start({ botAuthToken: cfg.token });
-        return { client, TgApi };
-      })().catch((e) => { mtprotoClientPromise = null; throw e; });
+    if (mtprotoResolverForTest) {
+      const raw = await mtprotoResolverForTest(username);
+      if (!raw) return null;
+      const known = raw.id && raw.username !== undefined && raw.name !== undefined
+        ? normalizeKnownUser({ ...raw, premiumCheckedAt: Date.now() }, "mtproto")
+        : normalizeMtprotoUser(raw, username);
+      if (known) rememberKnownUser(known, "mtproto");
+      return known;
     }
-    const { client, TgApi } = await mtprotoClientPromise;
-    const result = await client.invoke(new TgApi.contacts.ResolveUsername({ username }));
+    if (!cfg.telegramApiId || !cfg.telegramApiHash || !cfg.token) return null;
+    const { client, TgApi } = await withTimeout(getMtprotoClient(), MTPROTO_TIMEOUT_MS, "MTProto connect");
+    const result = await withTimeout(
+      client.invoke(new TgApi.contacts.ResolveUsername({ username })),
+      MTPROTO_TIMEOUT_MS, "MTProto resolve");
     const users = Array.isArray(result?.users) ? result.users : [];
     const raw = users.find((x) => String(x?.username || "").toLowerCase() === username.toLowerCase()) || users[0];
     const known = normalizeMtprotoUser(raw, username);
     if (known) rememberKnownUser(known, "mtproto");
     return known;
   } catch (e) {
-    console.error("[cek-id] jalur MTProto opsional gagal:", String(e?.message || e).slice(0, 160));
+    // Jangan pernah log api_hash/session/token; pesan error saja.
+    console.error("[cek-id] jalur MTProto gagal:", String(e?.message || e).slice(0, 160));
     return null;
   }
 }
@@ -5348,6 +5393,7 @@ function installShutdownHandlers() {
       ]);
       stopAutoBackupScheduler();
       try { await stopPollingCleanly({ inflightTimeoutMs: 10000 }); } catch {}
+      try { await disconnectMtproto(); } catch {}
       try { flushSaveSync(); } catch {}
       releaseInstanceLock();
       process.exit(code);
@@ -5451,7 +5497,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, PROVIDERS, ROLE_QUOTA, u
   featureMenuRows, showFeatures, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
-  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
+  setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
   decodeProfileImage, encodePngImage, drawIdBanner, fetchProfilePhotoPixels, sendIdBannerPhoto, idCardRichHtml, sendIdCardRich, deliverIdCard,
   ID_BANNER_W, ID_BANNER_H,
   normalizeMaintenanceSchedule, maintenanceSchedule, isMaintenanceActive, maintenanceMessage,

@@ -389,7 +389,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.24.2-premium-false-negative");
+    assert.strictEqual(bot.BOT_VERSION, "1.25.0-mtproto-premium");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -2111,6 +2111,32 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       { id: 7020065191, username: "Christ1706" }, { accent_color_id: 6 }, { premiumKnown: false }),
       true, "flag Premium MTProto opsional dipakai");
     bot._setMtprotoResolverForTest(null);
+    // MTProto bot-session (v1.25.0): Fengsu premium true -> Ya,
+    // premium flag absen/false -> Tidak, tanpa config -> Tidak diketahui.
+    delete bot.db.knownUsers.fengsugroup;
+    bot._setMtprotoResolverForTest(async (username) => username === "FengsuGroup"
+      ? { id: 7996522732, firstName: "CEO Fengsu Group", username: "FengsuGroup",
+          premium: true, verified: true, emojiStatus: { documentId: "777" },
+          color: { color: 2 }, photo: { dcId: 5 } } : null);
+    assert.strictEqual(await bot.fetchPremiumSignal(
+      { id: 7996522732, username: "FengsuGroup" }, { accent_color_id: 2 }, { premiumKnown: false }),
+      true, "MTProto Fengsu premium true = Ya");
+    assert.strictEqual(bot.db.knownUsers.fengsugroup.premiumSignal, true, "cache premium Fengsu tersimpan");
+    assert.ok(bot.db.knownUsers.fengsugroup.premiumCheckedAt > 0, "cache premium ada timestamp");
+    // Picker by ID tanpa username memakai cache MTProto.
+    assert.strictEqual(await bot.fetchPremiumSignal(
+      { id: 7996522732 }, { accent_color_id: 2 }, { premiumKnown: false }),
+      true, "cache MTProto dipakai picker by ID");
+    bot._setMtprotoResolverForTest(async () => ({ id: 880307, firstName: "Biasa",
+      username: "biasauji", verified: true }));
+    assert.strictEqual(await bot.fetchPremiumSignal(
+      { id: 880307, username: "biasauji" }, { accent_color_id: 1 }, { premiumKnown: false }),
+      false, "MTProto tanpa flag premium = Tidak (verified bukan Premium)");
+    bot._setMtprotoResolverForTest(null);
+    delete bot.db.knownUsers.tanpaconfiguji;
+    assert.strictEqual(await bot.fetchPremiumSignal(
+      { id: 880308, username: "tanpaconfiguji" }, { accent_color_id: 1 }, { premiumKnown: false }),
+      null, "tanpa config MTProto = Tidak diketahui");
     delete bot.db.knownUsers.archivefikk; // isolasi cache dari run sebelumnya
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
