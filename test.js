@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.28.5-no-menu-command");
+    assert.strictEqual(bot.BOT_VERSION, "1.29.0-mini-games");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3052,6 +3052,108 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.db.settings.maintenance = savedMaint2;
     bot.db.settings.maintenanceSchedule = savedSched2;
     bot._setTgForTest(null);
+  }
+
+
+  // --- v1.29.0: mini game gratis, hadiah sekali, cooldown/cap, tanpa potongan ---
+  {
+    const now = Date.now();
+    const mkGameUser = (id, role = "user") => ({ id, name: "Game Uji " + id, username: "", role, banned: false,
+      bonus: 0, usedToday: 3, quotaDate: "", totalUsed: 0, history: [], createdAt: now, lastSeen: now,
+      refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
+      generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "",
+      redeemBonus: 0, redeemBonusDate: "", gameBonus: 0, gameBonusDate: "", miniGame: null, miniGameSession: null, lang: "id" });
+    const gu = mkGameUser(990201);
+    bot.db.users[String(gu.id)] = gu;
+    assert.strictEqual(bot.MINI_GAME_REWARD, 2, "hadiah mini game tepat +2");
+    assert.strictEqual(bot.MINI_GAME_DAILY_WIN_CAP, 3, "cap hadiah 3x/hari");
+    assert.strictEqual(bot.MINI_GAME_COOLDOWN_MS, 30 * 60 * 1000, "cooldown hadiah 30 menit");
+    const featGame = bot.featureMenuRows(gu).flat();
+    assert.ok(featGame.some((b) => b.text === "Mini Game Gratis" && b.callback_data === "games"),
+      "Mini Game Gratis ada di Fitur");
+
+    // Menang dadu: +2 tepat sekali, double-tap token sama tidak replay.
+    let session = bot.startMiniGameSession(gu, "dice", now, () => 0); // roll 1
+    let result = bot.resolveMiniGame(gu, session.token, "small", now);
+    assert.strictEqual(result.outcome, "win"); assert.strictEqual(result.reward, 2);
+    assert.strictEqual(gu.gameBonus, 2); assert.strictEqual(gu.usedToday, 3, "menang tidak mengubah usedToday");
+    assert.strictEqual(bot.quotaOf(gu).daily, 12, "bonus game masuk quota hari ini");
+    result = bot.resolveMiniGame(gu, session.token, "small", now);
+    assert.strictEqual(result.ok, false, "token sekali pakai");
+    assert.strictEqual(gu.gameBonus, 2, "double-tap tidak menggandakan hadiah");
+
+    // Menang lagi saat cooldown: tetap menang, hadiah 0, limit tidak berkurang.
+    session = bot.startMiniGameSession(gu, "mahjong", now + 1000, () => 0); // tile 0
+    result = bot.resolveMiniGame(gu, session.token, "0", now + 1000);
+    assert.strictEqual(result.outcome, "win"); assert.strictEqual(result.reward, 0);
+    assert.strictEqual(result.rewardReason, "cooldown"); assert.strictEqual(gu.gameBonus, 2);
+    assert.strictEqual(gu.usedToday, 3, "cooldown tidak memotong limit");
+
+    // Kalah dan seri: tidak ada potongan apa pun.
+    session = bot.startMiniGameSession(gu, "number", now + 2000, () => 0); // target 1
+    result = bot.resolveMiniGame(gu, session.token, "10", now + 2000);
+    assert.strictEqual(result.outcome, "lose"); assert.strictEqual(result.reward, 0);
+    assert.strictEqual(gu.gameBonus, 2); assert.strictEqual(gu.usedToday, 3, "kalah tidak memotong limit");
+    session = bot.startMiniGameSession(gu, "rps", now + 3000, () => 0); // bot batu
+    result = bot.resolveMiniGame(gu, session.token, "batu", now + 3000);
+    assert.strictEqual(result.outcome, "draw"); assert.strictEqual(gu.gameBonus, 2);
+    assert.strictEqual(gu.usedToday, 3, "seri tidak memotong limit");
+
+    // Setelah cooldown lewat hadiah jalan lagi; cap 3 menghentikan hadiah berikutnya.
+    const afterCooldown = now + bot.MINI_GAME_COOLDOWN_MS + 1000;
+    gu.miniGame.winsToday = 2; gu.miniGame.lastRewardAt = now;
+    session = bot.startMiniGameSession(gu, "quiz", afterCooldown, () => 0); // 7+8, jawaban index 1
+    result = bot.resolveMiniGame(gu, session.token, "1", afterCooldown);
+    assert.strictEqual(result.outcome, "win"); assert.strictEqual(result.reward, 2);
+    assert.strictEqual(gu.miniGame.winsToday, 3); assert.strictEqual(gu.gameBonus, 4);
+    const afterSecondCooldown = afterCooldown + bot.MINI_GAME_COOLDOWN_MS + 1000;
+    session = bot.startMiniGameSession(gu, "dice", afterSecondCooldown, () => 0.99); // roll 6
+    result = bot.resolveMiniGame(gu, session.token, "big", afterSecondCooldown);
+    assert.strictEqual(result.outcome, "win"); assert.strictEqual(result.reward, 0);
+    assert.strictEqual(result.rewardReason, "cap"); assert.strictEqual(gu.gameBonus, 4);
+    assert.strictEqual(bot.miniGameStatus(gu, afterSecondCooldown).remainingWins, 0);
+
+    // Admin unlimited tetap bisa main/test; hadiah bucket tidak merusak unlimited.
+    const adminGame = mkGameUser(990202, "admin");
+    bot.db.users[String(adminGame.id)] = adminGame;
+    session = bot.startMiniGameSession(adminGame, "dice", now, () => 0);
+    result = bot.resolveMiniGame(adminGame, session.token, "small", now);
+    assert.strictEqual(result.reward, 2);
+    assert.strictEqual(bot.quotaOf(adminGame).unlimited, true, "admin tetap unlimited");
+
+    // Navigasi callback: Fitur -> Mini Game -> Dadu -> hasil, edit satu pesan rich.
+    const calls = [];
+    const savedLogChannelId = bot.cfg.logChannelId;
+    bot.cfg.logChannelId = ""; // log channel diuji di blok lain; di sini fokus navigasi satu pesan
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 990201 }; });
+    const from = { id: 990203, first_name: "Navigasi Game" };
+    const click = (data) => bot.handleCallback({ id: "cbg-" + data, from,
+      message: { chat: { id: from.id }, message_id: 990201 }, data });
+    await click("features");
+    await new Promise((r) => setTimeout(r, 250)); // notifikasi user baru ke admin selesai
+    calls.length = 0;
+    await click("features");
+    await click("games");
+    await click("game:start:dice");
+    const navUser = bot.db.users[String(from.id)];
+    const token = navUser.miniGameSession.token;
+    const roll = navUser.miniGameSession.roll;
+    await click(`game:pick:${token}:${roll <= 3 ? "small" : "big"}`);
+    await click(`game:pick:${token}:${roll <= 3 ? "small" : "big"}`); // double-tap callback lama
+    const methods = calls.map(([m]) => m);
+    assert.ok(!methods.includes("sendMessage") && !methods.includes("sendRichMessage"),
+      "mini game navigasi edit satu pesan");
+    assert.ok(methods.every((m) => m === "editMessageText" || m === "answerCallbackQuery"),
+      "mini game hanya edit + answer");
+    const html = JSON.stringify(calls);
+    for (const label of ["Mini Game Gratis", "Dadu Kecil/Besar", "Mahjong Tile", "Tebak Angka",
+      "Batu Gunting Kertas", "Kuis Kilat", "Kamu menang", "Main Lagi"])
+      assert.ok(html.includes(label), `layar mini game wajib ada ${label}`);
+    assert.ok(!html.includes("blockquote"), "mini game tanpa blockquote");
+    assert.strictEqual(navUser.gameBonus, 2, "callback double-tap hadiah tetap sekali");
+    bot._setTgForTest(null);
+    bot.cfg.logChannelId = savedLogChannelId;
+    delete bot.db.users["990201"]; delete bot.db.users["990202"]; delete bot.db.users["990203"];
   }
 
   // --- v1.28.3: banner media binding + cache file_id ---

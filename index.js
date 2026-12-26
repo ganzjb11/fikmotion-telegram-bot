@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.28.5-no-menu-command";
+const BOT_VERSION = "1.29.0-mini-games";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1402,6 +1402,76 @@ const I18N_PHRASES = {
   "zh": "在下方选择功能。",
   "ar": "اختر ميزة أدناه."
  },
+
+ "Mini Game Gratis": {"en":"Free Mini Games","zh":"免费小游戏","ar":"ألعاب مصغرة مجانية"},
+ "Mini Game": {"en":"Mini Games","zh":"小游戏","ar":"ألعاب مصغرة"},
+ "Main gratis, menang dapat bonus limit": {"en":"Play free and win bonus limit","zh":"免费游玩，获胜得奖励限额","ar":"العب مجانًا واربح حدًا إضافيًا"},
+ "Main gratis tanpa taruhan. Menang dapat +2 bonus limit hari ini, kalah tidak mengurangi limit kamu.": {"en":"Play free with no stake. A win gives +2 bonus limit today, and losing never reduces your limit.","zh":"免费游玩，无需下注。获胜可得今日 +2 奖励限额，失败不会扣减限额。","ar":"العب مجانًا دون رهان. الفوز يمنحك +2 حد إضافي اليوم، والخسارة لا تنقص حدك أبدًا."},
+ "Hadiah menang": {"en":"Win reward","zh":"获胜奖励","ar":"مكافأة الفوز"},
+ "Menang berhadiah hari ini": {"en":"Rewarded wins today","zh":"今日有奖获胜","ar":"مرات الفوز بمكافأة اليوم"},
+ "Sisa hadiah hari ini": {"en":"Rewards left today","zh":"今日剩余奖励","ar":"المكافآت المتبقية اليوم"},
+ "Hadiah berikutnya": {"en":"Next reward","zh":"下一次奖励","ar":"المكافأة التالية"},
+ "Sekarang": {"en":"Now","zh":"现在","ar":"الآن"},
+ "Besok setelah 00.00 WIB": {"en":"Tomorrow after 00:00 WIB","zh":"明天 00:00 WIB 后","ar":"غدًا بعد 00:00 WIB"},
+ "Total main": {"en":"Total plays","zh":"总游玩次数","ar":"إجمالي اللعب"},
+ "Total menang": {"en":"Total wins","zh":"总获胜次数","ar":"إجمالي الفوز"},
+ "Dadu Kecil/Besar": {"en":"Dice Small/Big","zh":"骰子大小","ar":"النرد صغير/كبير"},
+ "Mahjong Tile": {"en":"Mahjong Tile","zh":"麻将牌","ar":"بلاطة الماهجونغ"},
+ "Tebak Angka": {"en":"Guess the Number","zh":"猜数字","ar":"خمّن الرقم"},
+ "Batu Gunting Kertas": {"en":"Rock Paper Scissors","zh":"石头剪刀布","ar":"حجر ورقة مقص"},
+ "Kuis Kilat": {"en":"Quick Quiz","zh":"快速问答","ar":"اختبار سريع"},
+ "Pilih Kecil untuk hasil dadu 1-3 atau Besar untuk hasil 4-6.": {"en":"Choose Small for a dice result of 1-3 or Big for 4-6.","zh":"选择小代表骰子结果 1-3，选择大代表 4-6。","ar":"اختر صغير لنتيجة نرد 1-3 أو كبير لنتيجة 4-6."},
+ "Kecil 1-3": {"en":"Small 1-3","zh":"小 1-3","ar":"صغير 1-3"},
+ "Besar 4-6": {"en":"Big 4-6","zh":"大 4-6","ar":"كبير 4-6"},
+ "Satu tile mahjong disembunyikan bot. Pilih tile yang menurut kamu disembunyikan.": {"en":"The bot has hidden one mahjong tile. Pick the tile you think is hidden.","zh":"机器人藏起了一张麻将牌。选择你认为被藏起的那张。","ar":"أخفى البوت بلاطة ماهجونغ واحدة. اختر البلاطة التي تظن أنها المخفية."},
+ "Bot sudah memilih satu angka dari 1 sampai 10. Tebak angkanya.": {"en":"The bot has picked a number from 1 to 10. Guess it.","zh":"机器人已从 1 到 10 中选了一个数字。猜猜看。","ar":"اختار البوت رقمًا من 1 إلى 10. خمّنه."},
+ "Pilih Batu, Gunting, atau Kertas. Batu mengalahkan Gunting, Gunting mengalahkan Kertas, Kertas mengalahkan Batu.": {"en":"Choose Rock, Scissors, or Paper. Rock beats Scissors, Scissors beats Paper, and Paper beats Rock.","zh":"选择石头、剪刀或布。石头胜剪刀，剪刀胜布，布胜石头。","ar":"اختر حجرًا أو مقصًا أو ورقة. الحجر يهزم المقص، والمقص يهزم الورقة، والورقة تهزم الحجر."},
+ "Batu": {"en":"Rock","zh":"石头","ar":"حجر"},
+ "Gunting": {"en":"Scissors","zh":"剪刀","ar":"مقص"},
+ "Kertas": {"en":"Paper","zh":"布","ar":"ورقة"},
+ "Pilih jawaban yang benar.": {"en":"Choose the correct answer.","zh":"选择正确答案。","ar":"اختر الإجابة الصحيحة."},
+ "Pertanyaan": {"en":"Question","zh":"问题","ar":"السؤال"},
+ "Kamu menang": {"en":"You win","zh":"你赢了","ar":"لقد فزت"},
+ "Kamu kalah": {"en":"You lose","zh":"你输了","ar":"لقد خسرت"},
+ "Hasil seri": {"en":"Draw","zh":"平局","ar":"تعادل"},
+ "Pilihan kamu": {"en":"Your choice","zh":"你的选择","ar":"اختيارك"},
+ "Hasil": {"en":"Result","zh":"结果","ar":"النتيجة"},
+ "Hadiah diterima": {"en":"Reward received","zh":"已收到奖励","ar":"تم استلام المكافأة"},
+ "Limit kamu tidak berkurang.": {"en":"Your limit was not reduced.","zh":"你的限额没有减少。","ar":"لم ينقص حدك."},
+ "Hadiah hari ini sudah habis, jadi kemenangan ini tanpa bonus limit. Limit kamu tetap tidak berkurang.": {"en":"Today's rewards are used up, so this win has no bonus limit. Your limit is still not reduced.","zh":"今日奖励已用完，因此本次获胜没有奖励限额。你的限额仍不会减少。","ar":"انتهت مكافآت اليوم، لذا لا يوجد حد إضافي لهذا الفوز. حدك لا ينقص."},
+ "Hadiah berikutnya masih jeda, jadi kemenangan ini tanpa bonus limit. Limit kamu tetap tidak berkurang.": {"en":"The next reward is still cooling down, so this win has no bonus limit. Your limit is still not reduced.","zh":"下一次奖励仍在冷却中，因此本次获胜没有奖励限额。你的限额仍不会减少。","ar":"المكافأة التالية ما زالت في فترة انتظار، لذا لا يوجد حد إضافي لهذا الفوز. حدك لا ينقص."},
+ "Main Lagi": {"en":"Play Again","zh":"再玩一次","ar":"العب مجددًا"},
+ "Menu Mini Game": {"en":"Mini Games Menu","zh":"小游戏菜单","ar":"قائمة الألعاب المصغرة"},
+ "Sesi game sudah selesai atau kedaluwarsa. Mulai lagi dari menu Mini Game.": {"en":"This game session has ended or expired. Start again from the Mini Games menu.","zh":"此游戏会话已结束或过期。请从小游戏菜单重新开始。","ar":"انتهت جلسة اللعبة أو انتهت صلاحيتها. ابدأ مجددًا من قائمة الألعاب المصغرة."},
+ "Bambu": {"en":"Bamboo","zh":"条","ar":"خيزران"},
+ "Lingkaran": {"en":"Circles","zh":"筒","ar":"دوائر"},
+ "Karakter": {"en":"Characters","zh":"万","ar":"رموز"},
+ "Angin Timur": {"en":"East Wind","zh":"东风","ar":"رياح شرقية"},
+ "Naga Merah": {"en":"Red Dragon","zh":"红中","ar":"تنين أحمر"},
+ "Bunga": {"en":"Flower","zh":"花","ar":"زهرة"},
+ "Berapa hasil 7 + 8?": {"en":"What is 7 + 8?","zh":"7 + 8 等于多少？","ar":"كم يساوي 7 + 8؟"},
+ "Planet apa yang paling dekat dengan Matahari?": {"en":"Which planet is closest to the Sun?","zh":"哪颗行星离太阳最近？","ar":"ما الكوكب الأقرب إلى الشمس؟"},
+ "Merkurius": {"en":"Mercury","zh":"水星","ar":"عطارد"},
+ "Venus": {"en":"Venus","zh":"金星","ar":"الزهرة"},
+ "Mars": {"en":"Mars","zh":"火星","ar":"المريخ"},
+ "Ibu kota Indonesia apa?": {"en":"What is the capital of Indonesia?","zh":"印度尼西亚的首都是什么？","ar":"ما عاصمة إندونيسيا؟"},
+ "Jakarta": {"en":"Jakarta","zh":"雅加达","ar":"جاكرتا"},
+ "Bandung": {"en":"Bandung","zh":"万隆","ar":"باندونغ"},
+ "Surabaya": {"en":"Surabaya","zh":"泗水","ar":"سورابايا"},
+ "Berapa sisi segitiga?": {"en":"How many sides does a triangle have?","zh":"三角形有几条边？","ar":"كم عدد أضلاع المثلث؟"},
+ "Air membeku pada suhu berapa derajat Celsius?": {"en":"At what temperature in Celsius does water freeze?","zh":"水在摄氏多少度结冰？","ar":"عند أي درجة مئوية يتجمد الماء؟"},
+ "Bahasa pemrograman apa yang berjalan langsung di browser?": {"en":"Which programming language runs directly in the browser?","zh":"哪种编程语言可直接在浏览器中运行？","ar":"ما لغة البرمجة التي تعمل مباشرة في المتصفح؟"},
+
+ "Daftar mini game": {"en":"Mini game list","zh":"小游戏列表","ar":"قائمة الألعاب المصغرة"},
+ "Tebak hasil dadu 1-3 atau 4-6": {"en":"Guess the dice result 1-3 or 4-6","zh":"猜骰子结果 1-3 或 4-6","ar":"خمّن نتيجة النرد 1-3 أو 4-6"},
+ "Tebak satu tile yang disembunyikan": {"en":"Guess the hidden tile","zh":"猜被藏起的牌","ar":"خمّن البلاطة المخفية"},
+ "Tebak angka 1 sampai 10": {"en":"Guess a number from 1 to 10","zh":"猜 1 到 10 的数字","ar":"خمّن رقمًا من 1 إلى 10"},
+ "Lawan pilihan bot": {"en":"Play against the bot's choice","zh":"与机器人的选择对决","ar":"العب ضد اختيار البوت"},
+ "Dadu": {"en":"Dice","zh":"骰子","ar":"النرد"},
+ "Angka": {"en":"Number","zh":"数字","ar":"الرقم"},
+ "menit lagi": {"en":"minutes left","zh":"分钟后","ar":"دقيقة متبقية"},
+ "Hadiah diterima: +2 bonus limit hari ini.": {"en":"Reward received: +2 bonus limit today.","zh":"已收到奖励：今日 +2 奖励限额。","ar":"تم استلام المكافأة: +2 حد إضافي اليوم."},
+ "Sesi game sudah selesai": {"en":"Game session ended","zh":"游戏会话已结束","ar":"انتهت جلسة اللعبة"},
  "Januari": {
   "en": "January",
   "zh": "一月",
@@ -3349,7 +3419,7 @@ function flushSaveSync() {
   fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
   fs.renameSync(tmp, DB_FILE);
 }
-const todayWIB = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+const todayWIB = (ts = Date.now()) => new Date(ts + 7 * 3600e3).toISOString().slice(0, 10);
 const nowWIB = (ts) => new Date(ts + 7 * 3600e3).toISOString().replace("T", " ").slice(0, 19) + " WIB";
 // Tampilan bot tidak pernah menyebut nama layanan upstream atau istilah
 // teknisnya, termasuk bila teks lama tersimpan di log/pengumuman. Alamat
@@ -4428,7 +4498,7 @@ function getUser(from) {
       username: from.username || "", isPremium: !!from.is_premium, role: isAdmin(from.id) ? "admin" : "user",
       banned: false, bonus: 0, usedToday: 0, quotaDate: todayWIB(), totalUsed: 0,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
-      generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "",
+      generateCount: 0, magicCount: 0, dailyClaimDate: "", dailyStreak: 0, dailyBonus: 0, dailyBonusDate: "", redeemBonus: 0, redeemBonusDate: "", gameBonus: 0, gameBonusDate: "", miniGame: null, miniGameSession: null,
       lastGenerateAt: 0, history: [], lang: LANGS.includes(db.langPrefs?.[id]) ? db.langPrefs[id] : "id", createdAt: Date.now(), lastSeen: Date.now(),
     };
     save();
@@ -4445,6 +4515,7 @@ function getUser(from) {
   u.dailyClaimDate = u.dailyClaimDate || ""; u.dailyStreak = u.dailyStreak || 0;
   u.dailyBonus = u.dailyBonus || 0; u.dailyBonusDate = u.dailyBonusDate || "";
   u.redeemBonus = u.redeemBonus || 0; u.redeemBonusDate = u.redeemBonusDate || "";
+  u.gameBonus = u.gameBonus || 0; u.gameBonusDate = u.gameBonusDate || "";
   u.referredBy = u.referredBy ?? null; u.refBonus = u.refBonus || 0; u.refBonusDate = u.refBonusDate || "";
   u.lang = LANGS.includes(u.lang) ? u.lang : "id";
   u.name = [from.first_name, from.last_name].filter(Boolean).join(" ") || u.name;
@@ -4456,6 +4527,7 @@ function getUser(from) {
   if (u.refBonusDate && u.refBonusDate !== todayWIB()) { u.refBonus = 0; u.refBonusDate = ""; }
   if (u.dailyBonusDate && u.dailyBonusDate !== todayWIB()) { u.dailyBonus = 0; u.dailyBonusDate = ""; }
   if (u.redeemBonusDate && u.redeemBonusDate !== todayWIB()) { u.redeemBonus = 0; u.redeemBonusDate = ""; }
+  if (u.gameBonusDate && u.gameBonusDate !== todayWIB()) { u.gameBonus = 0; u.gameBonusDate = ""; }
   return u;
 }
 function quotaOf(u) {
@@ -4463,7 +4535,8 @@ function quotaOf(u) {
   if (base < 0) return { unlimited: true, daily: -1, used: u.usedToday, remaining: -1 };
   const bonusToday = (amount, date) => (!date || date === todayWIB()) ? (amount || 0) : 0;
   const daily = base + (u.bonus || 0) + bonusToday(u.refBonus, u.refBonusDate) +
-    bonusToday(u.dailyBonus, u.dailyBonusDate) + bonusToday(u.redeemBonus, u.redeemBonusDate);
+    bonusToday(u.dailyBonus, u.dailyBonusDate) + bonusToday(u.redeemBonus, u.redeemBonusDate) +
+    bonusToday(u.gameBonus, u.gameBonusDate);
   return { unlimited: false, daily, used: u.usedToday, remaining: Math.max(0, daily - u.usedToday) };
 }
 
@@ -4558,7 +4631,7 @@ function checkMaintenanceTransition(now = Date.now()) {
 function bonusBucketsToday(u) {
   const t = todayWIB();
   return [
-    ["redeemBonus", "redeemBonusDate"], ["dailyBonus", "dailyBonusDate"], ["refBonus", "refBonusDate"],
+    ["redeemBonus", "redeemBonusDate"], ["dailyBonus", "dailyBonusDate"], ["refBonus", "refBonusDate"], ["gameBonus", "gameBonusDate"],
   ].map(([amt, date]) => ({ amt, date, value: (!u[date] || u[date] === t) ? (u[amt] || 0) : 0 }));
 }
 const isUnlimitedTransfer = (u) => !!u && (u.role === "owner" || u.role === "admin" || isAdmin(u.id));
@@ -6039,11 +6112,244 @@ async function claimDaily(chatId, msgId, u) {
   logChannelBg(userEventLog("Klaim Bonus Harian", u, [["Streak", `${u.dailyStreak} hari`], ["Bonus", `${amount} limit`]]));
   return showDailyClaim(chatId, msgId, u, amount);
 }
+
+// ---------- mini game gratis (v1.29.0) ----------
+// Tanpa taruhan dan tanpa potongan limit dalam keadaan apa pun.
+// Menang berhadiah +2 bonus limit hari ini, maksimal 3 kemenangan
+// berhadiah per hari WIB, jeda 30 menit antar hadiah. User tetap boleh
+// main saat jeda/cap habis, tetapi kemenangan saat itu tanpa bonus.
+// Satu sesi aktif per user dengan token sekali pakai: callback dobel,
+// tombol lama, atau sesi kedaluwarsa tidak bisa memberi hadiah dua kali.
+const MINI_GAME_REWARD = 2;
+const MINI_GAME_DAILY_WIN_CAP = 3;
+const MINI_GAME_COOLDOWN_MS = 30 * 60 * 1000;
+const MINI_GAME_SESSION_TTL_MS = 10 * 60 * 1000;
+const MINI_GAME_LABELS = {
+  dice: "Dadu Kecil/Besar",
+  mahjong: "Mahjong Tile",
+  number: "Tebak Angka",
+  rps: "Batu Gunting Kertas",
+  quiz: "Kuis Kilat",
+};
+const MAHJONG_TILES = ["Bambu 3", "Lingkaran 5", "Karakter 7", "Angin Timur", "Naga Merah", "Bunga"];
+const MINI_QUIZ = [
+  { q: "Berapa hasil 7 + 8?", choices: ["13", "15", "17"], answer: "15" },
+  { q: "Planet apa yang paling dekat dengan Matahari?", choices: ["Venus", "Mars", "Merkurius"], answer: "Merkurius" },
+  { q: "Ibu kota Indonesia apa?", choices: ["Bandung", "Jakarta", "Surabaya"], answer: "Jakarta" },
+  { q: "Berapa sisi segitiga?", choices: ["3", "4", "5"], answer: "3" },
+  { q: "Air membeku pada suhu berapa derajat Celsius?", choices: ["0", "10", "100"], answer: "0" },
+  { q: "Bahasa pemrograman apa yang berjalan langsung di browser?", choices: ["JavaScript", "Python", "PHP"], answer: "JavaScript" },
+];
+function normalizeMiniGame(u, now = Date.now()) {
+  const today = todayWIB(now);
+  if (!u.miniGame || typeof u.miniGame !== "object") u.miniGame = {};
+  const g = u.miniGame;
+  g.totalPlays = Number(g.totalPlays) || 0;
+  g.totalWins = Number(g.totalWins) || 0;
+  g.lastRewardAt = Number(g.lastRewardAt) || 0;
+  if (g.date !== today) { g.date = today; g.winsToday = 0; g.playsToday = 0; }
+  g.winsToday = Math.max(0, Number(g.winsToday) || 0);
+  g.playsToday = Math.max(0, Number(g.playsToday) || 0);
+  u.gameBonus = Number(u.gameBonus) || 0;
+  if (u.gameBonusDate && u.gameBonusDate !== today) { u.gameBonus = 0; u.gameBonusDate = ""; }
+  return g;
+}
+function miniGameStatus(u, now = Date.now()) {
+  const g = normalizeMiniGame(u, now);
+  const cooldownUntil = g.lastRewardAt ? g.lastRewardAt + MINI_GAME_COOLDOWN_MS : 0;
+  const cooldownMs = Math.max(0, cooldownUntil - now);
+  const remainingWins = Math.max(0, MINI_GAME_DAILY_WIN_CAP - g.winsToday);
+  return { game: g, winsToday: g.winsToday, remainingWins, cooldownUntil, cooldownMs,
+    canReward: remainingWins > 0 && cooldownMs <= 0 };
+}
+function miniGameCooldownLabel(ms) {
+  if (ms <= 0) return "Sekarang";
+  const minutes = Math.ceil(ms / 60000);
+  return minutes <= 1 ? "1 menit lagi" : `${minutes} menit lagi`;
+}
+function miniGameNextRewardLabel(u, now = Date.now()) {
+  const st = miniGameStatus(u, now);
+  if (st.remainingWins <= 0) return "Besok setelah 00.00 WIB";
+  return miniGameCooldownLabel(st.cooldownMs);
+}
+const miniRandInt = (rng, min, max) => min + Math.floor(Math.max(0, Math.min(0.999999999, Number(rng()) || 0)) * (max - min + 1));
+function startMiniGameSession(u, game, now = Date.now(), rng = Math.random) {
+  if (!MINI_GAME_LABELS[game]) return null;
+  normalizeMiniGame(u, now);
+  const token = crypto.randomBytes(6).toString("hex");
+  const session = { token, game, createdAt: now, expiresAt: now + MINI_GAME_SESSION_TTL_MS };
+  if (game === "dice") session.roll = miniRandInt(rng, 1, 6);
+  else if (game === "number") session.target = miniRandInt(rng, 1, 10);
+  else if (game === "rps") session.botChoice = ["batu", "gunting", "kertas"][miniRandInt(rng, 0, 2)];
+  else if (game === "mahjong") session.targetIndex = miniRandInt(rng, 0, MAHJONG_TILES.length - 1);
+  else if (game === "quiz") session.quizIndex = miniRandInt(rng, 0, MINI_QUIZ.length - 1);
+  u.miniGameSession = session;
+  save();
+  return session;
+}
+function resolveMiniGame(u, token, choice, now = Date.now()) {
+  const session = u.miniGameSession;
+  if (!session || session.token !== token || !MINI_GAME_LABELS[session.game] || session.expiresAt < now) {
+    if (session && session.expiresAt < now) { u.miniGameSession = null; save(); }
+    return { ok: false, expired: true };
+  }
+  // Token dibakar sebelum hasil dihitung: klik dobel tidak bisa replay.
+  u.miniGameSession = null;
+  const game = session.game;
+  const pick = String(choice || "");
+  let outcome = "lose", choiceLabel = pick, resultLabel = "-";
+  if (game === "dice") {
+    const pickedSmall = pick === "small";
+    choiceLabel = pickedSmall ? "Kecil 1-3" : "Besar 4-6";
+    resultLabel = `Dadu ${session.roll} (${session.roll <= 3 ? "Kecil 1-3" : "Besar 4-6"})`;
+    outcome = (session.roll <= 3) === pickedSmall && (pick === "small" || pick === "big") ? "win" : "lose";
+  } else if (game === "number") {
+    choiceLabel = pick;
+    resultLabel = `Angka ${session.target}`;
+    outcome = Number(pick) === session.target ? "win" : "lose";
+  } else if (game === "rps") {
+    const labels = { batu: "Batu", gunting: "Gunting", kertas: "Kertas" };
+    choiceLabel = labels[pick] || pick;
+    resultLabel = labels[session.botChoice] || session.botChoice;
+    if (pick === session.botChoice) outcome = "draw";
+    else if ((pick === "batu" && session.botChoice === "gunting") ||
+      (pick === "gunting" && session.botChoice === "kertas") ||
+      (pick === "kertas" && session.botChoice === "batu")) outcome = "win";
+  } else if (game === "mahjong") {
+    const idx = Number(pick);
+    choiceLabel = MAHJONG_TILES[idx] || pick;
+    resultLabel = MAHJONG_TILES[session.targetIndex] || "-";
+    outcome = idx === session.targetIndex ? "win" : "lose";
+  } else if (game === "quiz") {
+    const item = MINI_QUIZ[session.quizIndex] || MINI_QUIZ[0];
+    choiceLabel = item.choices[Number(pick)] || pick;
+    resultLabel = item.answer;
+    outcome = choiceLabel === item.answer ? "win" : "lose";
+  }
+  const before = miniGameStatus(u, now);
+  const g = before.game;
+  g.totalPlays++; g.playsToday++;
+  let reward = 0, rewardReason = "";
+  if (outcome === "win") {
+    g.totalWins++;
+    if (before.remainingWins <= 0) rewardReason = "cap";
+    else if (before.cooldownMs > 0) rewardReason = "cooldown";
+    else {
+      reward = MINI_GAME_REWARD;
+      const today = todayWIB(now);
+      if (u.gameBonusDate !== today) { u.gameBonus = 0; u.gameBonusDate = today; }
+      u.gameBonus = (Number(u.gameBonus) || 0) + reward;
+      g.winsToday++;
+      g.lastRewardAt = now;
+    }
+  }
+  save();
+  logAct(u, "mini-game", `${game} ${outcome} hadiah ${reward}`, outcome !== "lose");
+  return { ok: true, game, outcome, choiceLabel, resultLabel, reward, rewardReason,
+    status: miniGameStatus(u, now) };
+}
+function miniGameStatusRows(u, now = Date.now()) {
+  const st = miniGameStatus(u, now);
+  return [
+    ["Hadiah menang", `+${MINI_GAME_REWARD} bonus limit`],
+    ["Menang berhadiah hari ini", `${st.winsToday}/${MINI_GAME_DAILY_WIN_CAP}`],
+    ["Sisa hadiah hari ini", `${st.remainingWins} kali`],
+    ["Hadiah berikutnya", miniGameNextRewardLabel(u, now)],
+    ["Total main", String(st.game.totalPlays)],
+    ["Total menang", String(st.game.totalWins)],
+  ];
+}
+async function showMiniGames(chatId, msgId, u) {
+  const rich = richDoc(richTitle("Mini Game Gratis"),
+    richP("Main gratis tanpa taruhan. Menang dapat +2 bonus limit hari ini, kalah tidak mengurangi limit kamu."),
+    richKv(miniGameStatusRows(u)),
+    richTable(["Game", "Keterangan"], [
+      ["Dadu Kecil/Besar", "Tebak hasil dadu 1-3 atau 4-6"],
+      ["Mahjong Tile", "Tebak satu tile yang disembunyikan"],
+      ["Tebak Angka", "Tebak angka 1 sampai 10"],
+      ["Batu Gunting Kertas", "Lawan pilihan bot"],
+      ["Kuis Kilat", "Pilih jawaban yang benar"],
+    ], "Daftar mini game"),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Mini Game Gratis</b>\nMain gratis tanpa taruhan. Menang dapat <b>+2 bonus limit hari ini</b>, kalah tidak mengurangi limit kamu.`;
+  const rows = [
+    [btn("Dadu Kecil/Besar", "game:start:dice", "success"), btn("Mahjong Tile", "game:start:mahjong", "success")],
+    [btn("Tebak Angka", "game:start:number"), btn("Batu Gunting Kertas", "game:start:rps")],
+    [btn("Kuis Kilat", "game:start:quiz", "success")],
+    backRow("features"),
+  ];
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function showMiniGamePlay(chatId, msgId, u, game) {
+  const session = startMiniGameSession(u, game);
+  if (!session) return showMiniGames(chatId, msgId, u);
+  const token = session.token;
+  let prompt = "", rows = [], extra = "";
+  if (game === "dice") {
+    prompt = "Pilih Kecil untuk hasil dadu 1-3 atau Besar untuk hasil 4-6.";
+    rows = [[btn("Kecil 1-3", `game:pick:${token}:small`, "success"), btn("Besar 4-6", `game:pick:${token}:big`, "primary")]];
+  } else if (game === "mahjong") {
+    prompt = "Satu tile mahjong disembunyikan bot. Pilih tile yang menurut kamu disembunyikan.";
+    for (let i = 0; i < MAHJONG_TILES.length; i += 2)
+      rows.push(MAHJONG_TILES.slice(i, i + 2).map((tile, j) => btn(tile, `game:pick:${token}:${i + j}`, "success")));
+  } else if (game === "number") {
+    prompt = "Bot sudah memilih satu angka dari 1 sampai 10. Tebak angkanya.";
+    for (let i = 1; i <= 10; i += 5)
+      rows.push([0,1,2,3,4].map((j) => btn(String(i + j), `game:pick:${token}:${i + j}`, "primary")));
+  } else if (game === "rps") {
+    prompt = "Pilih Batu, Gunting, atau Kertas. Batu mengalahkan Gunting, Gunting mengalahkan Kertas, Kertas mengalahkan Batu.";
+    rows = [[btn("Batu", `game:pick:${token}:batu`, "success"), btn("Gunting", `game:pick:${token}:gunting`), btn("Kertas", `game:pick:${token}:kertas`, "primary")]];
+  } else if (game === "quiz") {
+    const item = MINI_QUIZ[session.quizIndex] || MINI_QUIZ[0];
+    prompt = "Pilih jawaban yang benar.";
+    extra = item.q;
+    rows = item.choices.map((choice, i) => [btn(choice, `game:pick:${token}:${i}`, "success")]);
+  }
+  rows.push([btn("Menu Mini Game", "games"), btn("Fitur", "features")]);
+  const rich = richDoc(richTitle(MINI_GAME_LABELS[game]), richP(prompt),
+    ...(extra ? [richKv([["Pertanyaan", extra]])] : []),
+    richKv(miniGameStatusRows(u)), richFooter(nowWIB(Date.now())));
+  const text = `<b>${esc(MINI_GAME_LABELS[game])}</b>\n${esc(prompt)}` + (extra ? `\n<b>${esc(extra)}</b>` : "");
+  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
+}
+async function showMiniGameResult(chatId, msgId, u, result) {
+  if (!result.ok) {
+    const rich = richDoc(richTitle("Mini Game Gratis"),
+      richP("Sesi game sudah selesai atau kedaluwarsa. Mulai lagi dari menu Mini Game."),
+      richKv(miniGameStatusRows(u)), richFooter(nowWIB(Date.now())));
+    return editRich(chatId, msgId, rich,
+      `<b>Mini Game Gratis</b>\nSesi game sudah selesai atau kedaluwarsa. Mulai lagi dari menu Mini Game.`,
+      [[btn("Menu Mini Game", "games", "success")], backRow("features")]);
+  }
+  const title = result.outcome === "win" ? "Kamu menang" : result.outcome === "draw" ? "Hasil seri" : "Kamu kalah";
+  const note = result.reward > 0
+    ? `Hadiah diterima: +${result.reward} bonus limit hari ini.`
+    : result.rewardReason === "cap"
+      ? "Hadiah hari ini sudah habis, jadi kemenangan ini tanpa bonus limit. Limit kamu tetap tidak berkurang."
+      : result.rewardReason === "cooldown"
+        ? "Hadiah berikutnya masih jeda, jadi kemenangan ini tanpa bonus limit. Limit kamu tetap tidak berkurang."
+        : "Limit kamu tidak berkurang.";
+  if (result.reward > 0) logChannelBg(userEventLog("Mini Game Menang", u,
+    [["Game", MINI_GAME_LABELS[result.game]], ["Hadiah", `+${result.reward} bonus limit`],
+     ["Sisa hadiah hari ini", `${result.status.remainingWins} kali`]]));
+  const rich = richDoc(richTitle(title), richP(note),
+    richKv([["Mini Game", MINI_GAME_LABELS[result.game]], ["Pilihan kamu", result.choiceLabel],
+      ["Hasil", result.resultLabel], ["Hadiah diterima", result.reward ? `+${result.reward} bonus limit` : "0"],
+      ...miniGameStatusRows(u).slice(1, 4)]),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>${esc(title)}</b>\n${esc(note)}\nPilihan kamu: <b>${esc(result.choiceLabel)}</b>\nHasil: <b>${esc(result.resultLabel)}</b>`;
+  const rows = [
+    [btn("Main Lagi", `game:start:${result.game}`, "success"), btn("Menu Mini Game", "games")],
+    backRow("features"),
+  ];
+  return editRich(chatId, msgId, rich, text, rows);
+}
 const LB_CATEGORIES = {
   ref: { label: "Referral", value: (x) => x.refCount || 0, unit: "diundang" },
   gen: { label: "Generate", value: (x) => x.generateCount || 0, unit: "akun" },
   magic: { label: "Aktivasi Email Sendiri", value: (x) => x.magicCount || 0, unit: "aktivasi" },
   points: { label: "Poin", value: (x) => x.refPoints || 0, unit: "poin" },
+  game: { label: "Mini Game", value: (x) => x.miniGame?.totalWins || 0, unit: "menang" },
 };
 const LB_PAGE_SIZE = 10;
 function leaderboardData(cat, viewer) {
@@ -6073,6 +6379,7 @@ async function showLeaderboard(chatId, msgId, u, cat = "ref", page = 0) {
   const rows = [
     [catBtn("ref"), catBtn("gen")],
     [catBtn("magic"), catBtn("points")],
+    [catBtn("game")],
     [btn("Back", `lb:${cat}:${Math.max(0, page - 1)}`),
      btn(`Halaman ${page + 1}/${pages}`, "lb:noop"),
      btn("Next", `lb:${cat}:${Math.min(pages - 1, page + 1)}`)],
@@ -6123,9 +6430,10 @@ function featureMenuRows(u) {
     [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
     [btn("Status Server", "status"), btn("Cek ID", "idmenu")],
     [btn("Transfer Limit", "transfer", "success")],
-    [btn("Referral", "referral", "success"), btn("Leaderboard", "lb:ref:0")],
-    [btn("Klaim Bonus Harian", "daily", "success"), btn("Kode Redeem", "redeem", "success")],
-    [btn("Panduan", "guide"), btn("FAQ", "faq")],
+    [btn("Referral", "referral", "success"), btn("Mini Game Gratis", "games", "success")],
+    [btn("Leaderboard", "lb:ref:0"), btn("Klaim Bonus Harian", "daily", "success")],
+    [btn("Kode Redeem", "redeem", "success"), btn("Panduan", "guide")],
+    [btn("FAQ", "faq")],
     [btn("Naik Role", "upgrade", "success")],
     [urlBtn("Web FIKMOTION", cfg.webUrl)],
     [btn("Menu Utama", "menu")],
@@ -6143,6 +6451,7 @@ async function showFeatures(chatId, msgId, u) {
       ["Cek ID", "Kartu ID saya atau user lain via username: foto, DC, warna profil, estimasi buat"],
       ["Transfer Limit", "Kirim limit ke user lain, bebas tanpa batas"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
+      ["Mini Game Gratis", "Main gratis, menang dapat bonus limit"],
       ["Leaderboard", "Peringkat referral, generate, aktivasi email sendiri, poin"],
       ["Klaim Bonus Harian", "Bonus limit tiap hari + streak"],
       ["Kode Redeem", "Tukar kode dari admin jadi poin/limit"],
@@ -7811,7 +8120,10 @@ Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
 <b>4. Bonus Harian, Redeem, Leaderboard</b>
 Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Kode Redeem untuk menukar kode dari admin jadi poin atau bonus limit (kode baru diumumkan otomatis ke semua user dengan button Redeem Sekarang satu tap), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next.
 
-<b>5. Transfer Limit dan Cek ID</b>
+<b>5. Mini Game Gratis</b>
+Di menu Fitur ada Mini Game Gratis: Dadu Kecil/Besar, Mahjong Tile, Tebak Angka, Batu Gunting Kertas, dan Kuis Kilat. Mainnya gratis tanpa taruhan, kalah tidak mengurangi limit. Menang dapat +2 bonus limit hari ini, maksimal 3 kemenangan berhadiah per hari dengan jeda 30 menit antar hadiah.
+
+<b>6. Transfer Limit dan Cek ID</b>
 Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim username atau ID Telegram penerima, lalu kirim jumlahnya, periksa preview, lalu tekan Submit. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.
 
 <b>Limit</b>
@@ -7832,6 +8144,9 @@ Tidak. Limit hanya berkurang untuk akun yang berhasil dibuat.
 
 <b>Magic link tidak masuk?</b>
 Periksa folder spam atau promosi, tunggu 1 sampai 2 menit, lalu kirim ulang dari menu Aktivasi.
+
+<b>Mini game mengurangi limit?</b>
+Tidak. Mini game gratis tanpa taruhan. Kalah atau seri tidak mengurangi limit, menang berhadiah dapat +2 bonus limit hari ini sesuai batas harian dan jeda hadiah.
 
 <b>Mau limit lebih besar?</b>
 Tekan Minta Naik Role. Admin memeriksa dan memutuskan.
@@ -8724,6 +9039,14 @@ async function handleCallbackInner(cb, answer) {
   }
   if (data === "referral") { await answer(); return showReferral(chatId, msgId, u); }
   if (data.startsWith("ref:buy:")) { await answer(); return buyReferralPackage(chatId, msgId, u, parseInt(data.slice(8)) || 0); }
+  if (data === "games") { await answer(); return showMiniGames(chatId, msgId, u); }
+  if (data.startsWith("game:start:")) { await answer(); return showMiniGamePlay(chatId, msgId, u, data.slice(11)); }
+  if (data.startsWith("game:pick:")) {
+    const parts = data.split(":");
+    const result = resolveMiniGame(u, parts[2] || "", parts.slice(3).join(":"));
+    await answer(result.ok ? (result.outcome === "win" ? "Kamu menang" : result.outcome === "draw" ? "Hasil seri" : "Kamu kalah") : "Sesi game sudah selesai");
+    return showMiniGameResult(chatId, msgId, u, result);
+  }
   if (data === "daily") { await answer(); return showDailyClaim(chatId, msgId, u); }
   if (data === "daily:claim") { await answer("Mengklaim bonus..."); return claimDaily(chatId, msgId, u); }
   if (data.startsWith("redeem:use:")) { await answer("Menukar kode..."); return redeemCodeForUser(chatId, msgId, u, data.slice(11)); }
@@ -9637,7 +9960,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   REF_PACKAGES, referralLink, processReferral, showReferral, buyReferralPackage,
   normalizeRedeemCode, parseRedeemCreate, redeemStatus, showAdminRedeem, redeemCodeForUser,
   broadcastMediaKind, broadcastFileId, broadcastSendOne, runBroadcast, broadcastDrafts, captureBroadcastContent, showBroadcastPreview, redeemExpiryLabel, redeemBroadcastMessage, broadcastRedeemCode, broadcastRedeemBg,
-  dailyClaimAmount, showDailyClaim, claimDaily, LB_CATEGORIES, LB_PAGE_SIZE, leaderboardData, showLeaderboard,
+  dailyClaimAmount, showDailyClaim, claimDaily, MINI_GAME_REWARD, MINI_GAME_DAILY_WIN_CAP, MINI_GAME_COOLDOWN_MS, MINI_GAME_LABELS, MAHJONG_TILES, MINI_QUIZ, normalizeMiniGame, miniGameStatus, miniGameCooldownLabel, miniGameNextRewardLabel, startMiniGameSession, resolveMiniGame, showMiniGames, showMiniGamePlay, showMiniGameResult, LB_CATEGORIES, LB_PAGE_SIZE, leaderboardData, showLeaderboard,
   writeUpdateNotify, readUpdateNotify, clearUpdateNotify, notifyPendingUpdateUsing, notifyPendingUpdate,
   _setUpdateDirForTest, _setRestartForTest,
   CONSOLE_COLORS, cleanConsoleText, formatConsoleLog, logGenerateConsole, logMagicConsole, _setConsoleLogForTest,
