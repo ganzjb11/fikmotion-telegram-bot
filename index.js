@@ -13,7 +13,7 @@ const zlib = require("zlib");
 const os = require("os");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.30.0-render-preset";
+const BOT_VERSION = "1.31.0-ui-rich-button";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1406,26 +1406,15 @@ const I18N_PHRASES = {
  },
 
  "Mini Game Gratis": {"en":"Free Mini Games","zh":"免费小游戏","ar":"ألعاب مصغرة مجانية"},
- "Render Preset AM": {"en":"Render AM Preset","zh":"渲染 AM 预设","ar":"تصيير قالب AM"},
- "Render preset Alight Motion langsung di bot, ganti foto/video/audio": {"en":"Render Alight Motion presets in the bot, replace photo/video/audio","zh":"在机器人中渲染 Alight Motion 预设，替换照片/视频/音频","ar":"صيّر قوالب Alight Motion في البوت واستبدل الصورة/الفيديو/الصوت"},
- "Kirim Preset XML": {"en":"Send Preset XML","zh":"发送预设 XML","ar":"أرسل XML القالب"},
- "Preset Baru": {"en":"New Preset","zh":"新预设","ar":"قالب جديد"},
- "Hapus Preset": {"en":"Delete Preset","zh":"删除预设","ar":"حذف القالب"},
- "Render Sekarang": {"en":"Render Now","zh":"立即渲染","ar":"صيّر الآن"},
- "Render Lagi": {"en":"Render Again","zh":"再次渲染","ar":"صيّر مجددًا"},
- "Batalkan Render": {"en":"Cancel Render","zh":"取消渲染","ar":"إلغاء التصيير"},
- "Kembali ke Slot": {"en":"Back to Slots","zh":"返回槽位","ar":"العودة إلى الخانات"},
- "Render Selesai": {"en":"Render Done","zh":"渲染完成","ar":"اكتمل التصيير"},
- "Render Gagal": {"en":"Render Failed","zh":"渲染失败","ar":"فشل التصيير"},
- "Render Dibatalkan": {"en":"Render Cancelled","zh":"渲染已取消","ar":"أُلغي التصيير"},
- "Sudah diganti": {"en":"Replaced","zh":"已替换","ar":"تم الاستبدال"},
- "Belum diganti (placeholder)": {"en":"Not replaced (placeholder)","zh":"未替换（占位）","ar":"لم يُستبدل (عنصر نائب)"},
- "Slot media preset": {"en":"Preset media slots","zh":"预设媒体槽位","ar":"خانات وسائط القالب"},
- "Kualitas render": {"en":"Render quality","zh":"渲染质量","ar":"جودة التصيير"},
- "Sisa render hari ini": {"en":"Renders left today","zh":"今日剩余渲染","ar":"التصييرات المتبقية اليوم"},
- "Durasi maksimal": {"en":"Maximum duration","zh":"最大时长","ar":"المدة القصوى"},
- "Tap slot untuk mengganti foto, video, atau audio. Slot yang tidak diganti tampil sebagai placeholder karena aset asli preset tidak ikut di file XML.": {"en":"Tap a slot to replace its photo, video, or audio. Slots you do not replace show as placeholders because the original preset assets are not inside the XML file.","zh":"点按槽位可替换照片、视频或音频。未替换的槽位会显示为占位，因为原始预设素材不在 XML 文件中。","ar":"اضغط خانة لاستبدال الصورة أو الفيديو أو الصوت. الخانات غير المستبدلة تظهر كعناصر نائبة لأن أصول القالب الأصلية ليست داخل ملف XML."},
- "Render preset Alight Motion langsung di bot. Kirim file XML preset hasil export dari aplikasi Alight Motion, ganti foto, video, atau audionya lewat tombol slot, lalu bot render jadi video.": {"en":"Render Alight Motion presets right in the bot. Send the preset XML file exported from the Alight Motion app, replace its photo, video, or audio with the slot buttons, then the bot renders it into a video.","zh":"直接在机器人中渲染 Alight Motion 预设。发送从 Alight Motion 应用导出的预设 XML 文件，用槽位按钮替换照片、视频或音频，机器人会渲染成视频。","ar":"صيّر قوالب Alight Motion مباشرة في البوت. أرسل ملف XML القالب المصدّر من تطبيق Alight Motion، واستبدل الصورة أو الفيديو أو الصوت بأزرار الخانات، ثم يصيّره البوت إلى فيديو."},
+ "Info / Data": {"en":"Info / Data","zh":"信息 / 数据","ar":"المعلومات / البيانات"},
+ "Akun": {"en":"Account","zh":"账户","ar":"الحساب"},
+ "Paket / Limit": {"en":"Plan / Limit","zh":"套餐 / 限额","ar":"الخطة / الحد"},
+ "Total Fitur": {"en":"Total Features","zh":"功能总数","ar":"إجمالي الميزات"},
+ "Panduan singkat": {"en":"Quick guide","zh":"快速指南","ar":"دليل سريع"},
+ "Pilih kategori di bawah untuk mulai.": {"en":"Choose a category below to start.","zh":"选择下方类别开始。","ar":"اختر فئة أدناه للبدء."},
+ "Tekan Generate untuk membuat akun Premium, atau Aktivasi Email Sendiri untuk email kamu.": {"en":"Tap Generate to create a Premium account, or Activate Own Email for your email.","zh":"点按 Generate 创建 Premium 账户，或用激活自己的邮箱处理你的邮箱。","ar":"اضغط Generate لإنشاء حساب Premium، أو تفعيل بريدك الإلكتروني لبريدك."},
+ "Semua fitur lain ada di tombol Fitur. Mini game gratis tanpa taruhan.": {"en":"All other features are in the Features button. Mini games are free with no stake.","zh":"其他功能都在功能按钮中。小游戏免费且无下注。","ar":"كل الميزات الأخرى في زر الميزات. الألعاب المصغرة مجانية دون رهان."},
+ "Kategori Fitur": {"en":"Feature Categories","zh":"功能类别","ar":"فئات الميزات"},
  "Mini Game": {"en":"Mini Games","zh":"小游戏","ar":"ألعاب مصغرة"},
  "Main gratis, menang dapat bonus limit": {"en":"Play free and win bonus limit","zh":"免费游玩，获胜得奖励限额","ar":"العب مجانًا واربح حدًا إضافيًا"},
  "Main gratis tanpa taruhan. Menang dapat +2 bonus limit hari ini, kalah tidak mengurangi limit kamu.": {"en":"Play free with no stake. A win gives +2 bonus limit today, and losing never reduces your limit.","zh":"免费游玩，无需下注。获胜可得今日 +2 奖励限额，失败不会扣减限额。","ar":"العب مجانًا دون رهان. الفوز يمنحك +2 حد إضافي اليوم، والخسارة لا تنقص حدك أبدًا."},
@@ -6419,788 +6408,6 @@ async function showLeaderboard(chatId, msgId, u, cat = "ref", page = 0) {
   return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
 }
 
-// ---------- Render Preset AM (v1.30) ----------
-// Render preset Alight Motion (file XML hasil export dari aplikasi AM)
-// langsung di server bot memakai ffmpeg. Link share AM dicoba diambil,
-// tetapi paket project dari link share terkunci untuk aplikasi AM saja
-// (sudah diverifikasi 2026-12-16), jadi jalur utama yang jujur adalah
-// user upload file XML preset. Slot foto/video/audio dideteksi dari
-// layer media; slot kosong dirender sebagai placeholder karena aset
-// asli preset tidak ikut di dalam XML. Efek khas AM yang tidak bisa
-// ditiru ffmpeg dicatat dan ditampilkan ke user, tidak diam-diam hilang.
-const AM_RENDER_QUALITIES = [360, 720, 1080];
-const AM_MAX_DURATION_MS = 60000;
-const AM_MAX_LAYERS = 80;
-const AM_MAX_SLOTS = 12;
-const AM_MAX_XML_BYTES = 5 * 1024 * 1024;
-const AM_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
-const AM_RENDER_DAILY = { user: 5, reseller: 20, partner: 50, admin: -1, owner: -1 };
-const AM_RENDER_COOLDOWN_MS = 30000;
-const AM_SESSION_TTL_MS = 30 * 60 * 1000;
-const amSessions = new Map(); // userId -> sesi preset + slot pengganti
-const amRenderQueue = [];
-let amRenderRunning = null;
-let amFfmpegPathCache;
-function amFfmpegPath() {
-  if (amFfmpegPathCache !== undefined) return amFfmpegPathCache;
-  const candidates = [];
-  try { candidates.push(require("@ffmpeg-installer/ffmpeg").path); } catch {}
-  candidates.push("ffmpeg");
-  amFfmpegPathCache = null;
-  for (const c of candidates) {
-    try {
-      const r = spawnSync(c, ["-version"], { encoding: "utf8", timeout: 8000 });
-      if (r.status === 0) { amFfmpegPathCache = c; break; }
-    } catch {}
-  }
-  return amFfmpegPathCache;
-}
-const amDecodeEntities = (s) => String(s || "")
-  .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-  .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
-  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-// Parser XML kecil tanpa dependency: cukup untuk struktur scene AM.
-function parseXmlTree(xml) {
-  const root = { tag: "#root", attrs: {}, children: [], text: "" };
-  const stack = [root];
-  const re = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([A-Za-z0-9_.-]+)((?:\s+[\w.-]+="[^"]*")*)\s*(\/?)>|([^<]+)/g;
-  let m;
-  while ((m = re.exec(String(xml || "")))) {
-    if (m[1] !== undefined) { stack[stack.length - 1].text += m[1]; continue; }
-    if (m[6] !== undefined) { stack[stack.length - 1].text += amDecodeEntities(m[6]); continue; }
-    if (!m[3]) continue;
-    const tag = m[3];
-    if (m[2] === "/") {
-      for (let i = stack.length - 1; i > 0; i--)
-        if (stack[i].tag === tag) { stack.length = i; break; }
-      continue;
-    }
-    const attrs = {};
-    const attrRe = /([\w.-]+)="([^"]*)"/g;
-    let a;
-    while ((a = attrRe.exec(m[4] || ""))) attrs[a[1]] = amDecodeEntities(a[2]);
-    const node = { tag, attrs, children: [], text: "" };
-    stack[stack.length - 1].children.push(node);
-    if (m[5] !== "/") stack.push(node);
-  }
-  return root;
-}
-const amChild = (node, tag) => (node?.children || []).find((c) => c.tag === tag) || null;
-const amNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
-const amVec = (v) => String(v || "").split(",").map((x) => amNum(x.trim(), 0));
-function amParseTrack(node) {
-  if (!node) return null;
-  if (node.attrs.value !== undefined) return { value: amVec(node.attrs.value), kfs: [] };
-  const kfs = node.children.filter((c) => c.tag === "kf")
-    .map((c) => ({ t: amNum(c.attrs.t, 0), v: amVec(c.attrs.v) }))
-    .sort((a, b) => a.t - b.t);
-  return kfs.length ? { value: null, kfs } : null;
-}
-function amParseTransform(layerNode) {
-  const tr = amChild(layerNode, "transform");
-  if (!tr) return {};
-  return {
-    location: amParseTrack(amChild(tr, "location")),
-    scale: amParseTrack(amChild(tr, "scale")),
-    rotation: amParseTrack(amChild(tr, "rotation")),
-    opacity: amParseTrack(amChild(tr, "opacity")),
-  };
-}
-const AM_IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
-const AM_VIDEO_EXT = /\.(mp4|mov|mkv|webm|avi)$/i;
-const AM_AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i;
-function amSlotKindOf(tag, label, uri, hasFillImage) {
-  const name = `${label || ""} ${uri || ""}`;
-  if (tag === "audio" || AM_AUDIO_EXT.test(name.trim())) return "audio";
-  if (tag === "video" || AM_VIDEO_EXT.test(name.trim())) return "video";
-  if (hasFillImage || AM_IMAGE_EXT.test(name.trim()) || tag === "image") return "photo";
-  if (tag === "media") return "photo";
-  return null;
-}
-function parseAmPreset(xml) {
-  const tree = parseXmlTree(xml);
-  let scene = null;
-  const findScene = (node) => {
-    if (scene) return;
-    if (node.tag === "scene") { scene = node; return; }
-    for (const c of node.children) findScene(c);
-  };
-  findScene(tree);
-  if (!scene) throw new Error("File ini bukan preset Alight Motion (elemen scene tidak ditemukan).");
-  const width = Math.max(16, Math.round(amNum(scene.attrs.width, 1080)));
-  const height = Math.max(16, Math.round(amNum(scene.attrs.height, 1920)));
-  const durationMs = Math.round(amNum(scene.attrs.totalTime, 0));
-  if (!durationMs) throw new Error("Durasi preset tidak terbaca dari XML.");
-  if (durationMs > AM_MAX_DURATION_MS)
-    throw new Error(`Preset terlalu panjang (${Math.round(durationMs / 1000)} detik). Maksimal ${AM_MAX_DURATION_MS / 1000} detik untuk render di bot.`);
-  const fps = Math.min(60, Math.max(1, Math.round(amNum(scene.attrs.fps, 30))));
-  const layers = [];
-  const unsupported = new Set();
-  const walk = (node, timeOffsetMs) => {
-    for (const child of node.children) {
-      if (child.tag === "bookmark") continue;
-      if (child.tag === "embedScene" || child.tag === "group") {
-        const inner = amChild(child, "scene") || child;
-        walk(inner, timeOffsetMs + amNum(child.attrs.startTime, 0));
-        continue;
-      }
-      if (!["shape", "text", "audio", "media", "video", "image", "color", "drawing", "camera", "null"].includes(child.tag)) continue;
-      const startMs = timeOffsetMs + amNum(child.attrs.startTime, 0);
-      const endMs = timeOffsetMs + (child.attrs.endTime !== undefined ? amNum(child.attrs.endTime, durationMs) : durationMs);
-      const props = {};
-      for (const p of child.children)
-        if (p.tag === "property" && p.attrs.name) props[p.attrs.name] = p.attrs.value ?? "";
-      const fillImage = amChild(child, "fillImage");
-      const mediaNode = amChild(child, "media");
-      const uri = fillImage?.attrs.uri || mediaNode?.attrs.uri || child.attrs.uri || "";
-      const label = child.attrs.label || "";
-      const effects = child.children.filter((c) => c.tag === "effect")
-        .map((c) => String(c.attrs.id || "").split(".").pop()).filter(Boolean);
-      for (const e of effects) unsupported.add(e);
-      const size = props.size ? amVec(props.size) : null;
-      layers.push({
-        tag: child.tag, label, startMs: Math.max(0, startMs),
-        endMs: Math.min(durationMs, Math.max(startMs + 1, endMs)),
-        transform: amParseTransform(child),
-        fillColor: amChild(child, "fillColor")?.attrs.value || props.fillColor || "",
-        content: (amChild(child, "content")?.text || child.text || "").trim(),
-        fontSize: amNum(child.attrs.size, 0),
-        size: size && size[0] > 0 && size[1] > 0 ? size : null,
-        shapeType: child.attrs.s || "",
-        uri, effects,
-        slotKind: amSlotKindOf(child.tag, label, uri, !!fillImage),
-      });
-    }
-  };
-  walk(scene, 0);
-  if (!layers.length) throw new Error("Tidak ada layer yang terbaca di preset ini.");
-  if (layers.length > AM_MAX_LAYERS)
-    throw new Error(`Preset punya ${layers.length} layer. Maksimal ${AM_MAX_LAYERS} layer untuk render di bot.`);
-  const counters = { photo: 0, video: 0, audio: 0 };
-  const kindLabel = { photo: "Foto", video: "Video", audio: "Audio" };
-  const slots = [];
-  for (const layer of layers) {
-    if (!layer.slotKind) continue;
-    counters[layer.slotKind] += 1;
-    layer.slot = {
-      index: slots.length, kind: layer.slotKind,
-      name: `${kindLabel[layer.slotKind]} ${counters[layer.slotKind]}`,
-      label: layer.label || kindLabel[layer.slotKind],
-    };
-    slots.push(layer.slot);
-  }
-  if (slots.length > AM_MAX_SLOTS)
-    throw new Error(`Preset punya ${slots.length} slot media. Maksimal ${AM_MAX_SLOTS} slot untuk render di bot.`);
-  return {
-    title: scene.attrs.title || "Preset AM", width, height, durationMs, fps,
-    bgcolor: scene.attrs.bgcolor || "#ff000000", layers, slots,
-    unsupportedEffects: [...unsupported],
-  };
-}
-// Ekspresi ffmpeg untuk satu komponen track (piecewise linear antar kf).
-const amFmt = (n) => {
-  const v = Math.round(Number(n) * 1e6) / 1e6;
-  return Object.is(v, -0) ? "0" : String(v);
-};
-function amTrackExpr(track, comp, layer, fallback, factor = 1) {
-  if (!track) return amFmt(fallback * factor);
-  if (track.value) return amFmt((track.value[comp] ?? fallback) * factor);
-  const dur = Math.max(0.001, (layer.endMs - layer.startMs) / 1000);
-  const pts = track.kfs.map((k) => ({
-    t: layer.startMs / 1000 + k.t * dur,
-    v: (k.v[comp] ?? fallback) * factor,
-  }));
-  if (!pts.length) return amFmt(fallback * factor);
-  let expr = amFmt(pts[pts.length - 1].v);
-  for (let i = pts.length - 2; i >= 0; i--) {
-    const a = pts[i], b = pts[i + 1];
-    const span = Math.max(0.0001, b.t - a.t);
-    const lerp = `${amFmt(a.v)}+(${amFmt(b.v - a.v)})*(t-${amFmt(a.t)})/${amFmt(span)}`;
-    expr = `if(lt(t,${amFmt(b.t)}),${lerp},${expr})`;
-  }
-  return `if(lt(t,${amFmt(pts[0].t)}),${amFmt(pts[0].v)},${expr})`;
-}
-function amTrackStatic(track, comp, fallback) {
-  if (!track) return fallback;
-  if (track.value) return track.value[comp] ?? fallback;
-  return track.kfs[0]?.v[comp] ?? fallback;
-}
-const amColorHex = (value, fallback = "000000") => {
-  const m = /^#?([0-9a-fA-F]{8}|[0-9a-fA-F]{6})$/.exec(String(value || "").trim());
-  if (!m) return fallback;
-  return m[1].length === 8 ? m[1].slice(2) : m[1];
-};
-const amColorAlpha = (value) => {
-  const m = /^#([0-9a-fA-F]{8})$/.exec(String(value || "").trim());
-  return m ? parseInt(m[1].slice(0, 2), 16) / 255 : 1;
-};
-const amEscapeDrawtext = (s) => String(s || "")
-  .replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'")
-  .replace(/%/g, "\\%").replace(/\[/g, "\\[").replace(/\]/g, "\\]")
-  .replace(/\n/g, " ").slice(0, 120);
-// Bangun argumen ffmpeg dari preset + file pengganti slot.
-// replacements: Map slotIndex -> path file lokal.
-function buildAmRenderArgs(preset, replacements, quality, outPath) {
-  const scaleF = Math.min(1.5, quality / preset.height);
-  const outW = Math.max(16, Math.round(preset.width * scaleF / 2) * 2);
-  const outH = Math.max(16, Math.round(preset.height * scaleF / 2) * 2);
-  const durSec = preset.durationMs / 1000;
-  const fps = Math.min(30, preset.fps);
-  const args = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1"];
-  const filters = [];
-  const audioLabels = [];
-  let inputIdx = 0;
-  let cur = "[base]";
-  filters.push(`color=c=0x${amColorHex(preset.bgcolor)}:s=${outW}x${outH}:r=${fps}:d=${amFmt(durSec)},format=yuv420p[base]`);
-  const addInput = (inputArgs) => { args.push(...inputArgs); return inputIdx++; };
-  for (const layer of preset.layers) {
-    const start = layer.startMs / 1000, end = layer.endMs / 1000;
-    const enable = `enable='between(t,${amFmt(start)},${amFmt(end)})'`;
-    const locX = amTrackExpr(layer.transform.location, 0, layer, preset.width / 2, scaleF);
-    const locY = amTrackExpr(layer.transform.location, 1, layer, preset.height / 2, scaleF);
-    const opacity = amTrackStatic(layer.transform.opacity, 0, 1);
-    if (layer.slotKind === "audio") {
-      const file = replacements.get(layer.slot.index);
-      if (!file) continue;
-      const idx = addInput(["-i", file]);
-      const label = `[aud${idx}]`;
-      filters.push(`[${idx}:a]atrim=0:${amFmt(end - start)},asetpts=PTS-STARTPTS,adelay=${Math.round(layer.startMs)}|${Math.round(layer.startMs)},volume=${amFmt(Math.max(0, Math.min(1, opacity)))}${label}`);
-      audioLabels.push(label);
-      continue;
-    }
-    if (layer.tag === "camera" || layer.tag === "null" || layer.tag === "drawing") continue;
-    const boxW = Math.max(8, Math.round((layer.size?.[0] || preset.width) * scaleF));
-    const boxH = Math.max(8, Math.round((layer.size?.[1] || preset.height) * scaleF));
-    const scaleX = amTrackExpr(layer.transform.scale, 0, layer, 1);
-    const scaleY = amTrackExpr(layer.transform.scale, 1, layer, 1);
-    const rotation = amTrackExpr(layer.transform.rotation, 0, layer, 0);
-    const hasRotation = layer.transform.rotation &&
-      (layer.transform.rotation.kfs.length > 0 || Math.abs(amTrackStatic(layer.transform.rotation, 0, 0)) > 0.01);
-    let srcLabel;
-    if (layer.tag === "text" && layer.content) {
-      const fontPx = Math.max(10, Math.round((layer.fontSize || 64) * scaleF *
-        Math.abs(amTrackStatic(layer.transform.scale, 0, 1))));
-      const idx = addInput(["-f", "lavfi", "-i",
-        `color=c=black@0:s=${outW}x${outH}:r=${fps}:d=${amFmt(durSec)}`]);
-      srcLabel = `[txt${idx}]`;
-      filters.push(`[${idx}:v]format=rgba,drawtext=text='${amEscapeDrawtext(layer.content)}':fontsize=${fontPx}:fontcolor=0x${amColorHex(layer.fillColor, "ffffff")}@${amFmt(Math.max(0, Math.min(1, opacity)))}:x=(w-text_w)/2:y=(h-text_h)/2${srcLabel}`);
-      const next = `[v${inputIdx}x]`;
-      filters.push(`${cur}${srcLabel}overlay=x='(${locX})-overlay_w/2':y='(${locY})-overlay_h/2':${enable}${next}`);
-      cur = next;
-      continue;
-    }
-    const file = layer.slot ? replacements.get(layer.slot.index) : null;
-    if (file && layer.slotKind === "photo") {
-      const idx = addInput(["-loop", "1", "-framerate", String(fps), "-t", amFmt(durSec), "-i", file]);
-      srcLabel = `[src${idx}]`;
-      filters.push(`[${idx}:v]scale=${boxW}:${boxH}:force_original_aspect_ratio=increase,crop=${boxW}:${boxH},setsar=1${srcLabel}`);
-    } else if (file && layer.slotKind === "video") {
-      const idx = addInput(["-stream_loop", "-1", "-i", file]);
-      srcLabel = `[src${idx}]`;
-      filters.push(`[${idx}:v]scale=${boxW}:${boxH}:force_original_aspect_ratio=increase,crop=${boxW}:${boxH},fps=${fps},setpts=PTS+${amFmt(start)}/TB,setsar=1${srcLabel}`);
-    } else if (layer.slot) {
-      // Slot kosong: aset asli tidak ada di XML, placeholder jujur.
-      const idx = addInput(["-f", "lavfi", "-i",
-        `color=c=0x1a1a2e:s=${boxW}x${boxH}:r=${fps}:d=${amFmt(durSec)}`]);
-      srcLabel = `[src${idx}]`;
-      filters.push(`[${idx}:v]format=rgba,drawtext=text='${amEscapeDrawtext(layer.slot.name)}':fontsize=${Math.max(12, Math.round(42 * scaleF))}:fontcolor=white@0.85:x=(w-text_w)/2:y=(h-text_h)/2${srcLabel}`);
-    } else {
-      const alpha = Math.max(0, Math.min(1, opacity * amColorAlpha(layer.fillColor)));
-      const idx = addInput(["-f", "lavfi", "-i",
-        `color=c=0x${amColorHex(layer.fillColor)}@${amFmt(alpha)}:s=${boxW}x${boxH}:r=${fps}:d=${amFmt(durSec)}`]);
-      srcLabel = `[src${idx}]`;
-      filters.push(`[${idx}:v]format=rgba${srcLabel}`);
-    }
-    // Rotasi sebelum skala animasi: rotate tidak menerima ukuran frame
-    // yang berubah-ubah dari scale eval=frame.
-    let layerLabel = srcLabel;
-    let rotPad = 1;
-    if (hasRotation) {
-      rotPad = 1.42;
-      const rot = `[rot${inputIdx}]`;
-      filters.push(`${layerLabel}format=rgba,rotate=a='(${rotation})*PI/180':ow='trunc(iw*1.42/2)*2':oh='trunc(ih*1.42/2)*2':c=none${rot}`);
-      layerLabel = rot;
-    }
-    const scaled = `[sc${inputIdx}]`;
-    filters.push(`${layerLabel}scale=w='max(2,trunc(${boxW}*${rotPad}*abs(${scaleX})/2)*2)':h='max(2,trunc(${boxH}*${rotPad}*abs(${scaleY})/2)*2)':eval=frame,format=rgba${scaled}`);
-    layerLabel = scaled;
-    const next = `[v${inputIdx}x]`;
-    filters.push(`${cur}${layerLabel}overlay=x='(${locX})-overlay_w/2':y='(${locY})-overlay_h/2':${enable}${next}`);
-    cur = next;
-  }
-  filters.push(`${cur}format=yuv420p[vout]`);
-  if (audioLabels.length) {
-    filters.push(`${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:normalize=0,atrim=0:${amFmt(durSec)}[aout]`);
-  } else {
-    const idx = addInput(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]);
-    filters.push(`[${idx}:a]atrim=0:${amFmt(durSec)}[aout]`);
-  }
-  args.push("-filter_complex", filters.join(";"),
-    "-map", "[vout]", "-map", "[aout]",
-    "-t", amFmt(durSec), "-r", String(fps),
-    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-    "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outPath);
-  return { args, outW, outH, fps, durationSec: durSec };
-}
-function amSessionDir(userId) {
-  const dir = path.join(os.tmpdir(), "fikmotion-am", `${userId}-${Date.now()}`);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-function amCleanupSession(session) {
-  if (!session) return;
-  try { fs.rmSync(session.dir, { recursive: true, force: true }); } catch {}
-}
-function amGetSession(userId) {
-  const s = amSessions.get(Number(userId));
-  if (s && Date.now() - s.updatedAt > AM_SESSION_TTL_MS) {
-    amCleanupSession(s); amSessions.delete(Number(userId)); return null;
-  }
-  return s || null;
-}
-function amRenderQuota(u) {
-  const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-  if (!u.amRender || u.amRender.date !== today)
-    u.amRender = { date: today, count: 0, lastAt: u.amRender?.lastAt || 0 };
-  const cap = AM_RENDER_DAILY[u.role] ?? AM_RENDER_DAILY.user;
-  return { cap, used: u.amRender.count, remaining: cap < 0 ? -1 : Math.max(0, cap - u.amRender.count) };
-}
-function amSlotRows(session) {
-  const rows = [];
-  const slots = session.preset.slots;
-  for (let i = 0; i < slots.length; i += 2) {
-    rows.push(slots.slice(i, i + 2).map((s) => btn(
-      `${s.name}${session.replacements.has(s.index) ? " (terisi)" : ""}`,
-      `am:slot:${s.index}`, session.replacements.has(s.index) ? "success" : "primary")));
-  }
-  rows.push(AM_RENDER_QUALITIES.map((q) => btn(
-    q === session.quality ? `${q}p dipilih` : `${q}p`, `am:q:${q}`,
-    q === session.quality ? "success" : "primary")));
-  rows.push([btn("Render Sekarang", "am:go", "success")]);
-  rows.push([btn("Preset Baru", "am:new"), btn("Hapus Preset", "am:clear", "danger")]);
-  rows.push(backRow("features"));
-  return rows;
-}
-async function showAmSlots(chatId, msgId, u) {
-  const session = amGetSession(u.id);
-  if (!session) return showAmRender(chatId, msgId, u);
-  const p = session.preset;
-  const slotRows = p.slots.length
-    ? p.slots.map((s) => [s.name, session.replacements.has(s.index) ? "Sudah diganti" : "Belum diganti (placeholder)"])
-    : [["Slot media", "Tidak ada, preset langsung bisa dirender"]];
-  const rich = richDoc(richTitle("Render Preset AM"),
-    richP("Tap slot untuk mengganti foto, video, atau audio. Slot yang tidak diganti tampil sebagai placeholder karena aset asli preset tidak ikut di file XML."),
-    richKv([["Preset", p.title], ["Ukuran", `${p.width}x${p.height}`],
-      ["Durasi", `${Math.round(p.durationMs / 100) / 10} detik`],
-      ["Kualitas render", `${session.quality}p`]]),
-    richTable(["Slot", "Status"], slotRows, "Slot media preset"),
-    p.unsupportedEffects.length
-      ? richP(`Efek preset yang belum bisa ditiru render bot dan akan dilewati: ${p.unsupportedEffects.slice(0, 12).join(", ")}.`)
-      : "",
-    richFooter(nowWIB(Date.now())));
-  const text = `<b>Render Preset AM</b>\nPreset: <b>${esc(p.title)}</b>\nTap slot untuk mengganti media, lalu tekan Render Sekarang.`;
-  return msgId ? editRich(chatId, msgId, rich, text, amSlotRows(session))
-    : sendRich(chatId, rich, text, amSlotRows(session));
-}
-async function showAmRender(chatId, msgId, u) {
-  const session = amGetSession(u.id);
-  if (session) return showAmSlots(chatId, msgId, u);
-  const q = amRenderQuota(u);
-  const rich = richDoc(richTitle("Render Preset AM"),
-    richP("Render preset Alight Motion langsung di bot. Kirim file XML preset hasil export dari aplikasi Alight Motion, ganti foto, video, atau audionya lewat tombol slot, lalu bot render jadi video."),
-    richList([
-      "Export preset dari aplikasi Alight Motion sebagai file XML.",
-      "Kirim file XML itu ke chat ini.",
-      "Tap slot media untuk mengganti isinya.",
-      "Pilih kualitas 360p, 720p, atau 1080p, lalu Render Sekarang.",
-    ], true),
-    richP("Link share Alight Motion tidak bisa diambil file project-nya dari luar aplikasi, jadi kirim file XML-nya ya. Efek khas Alight Motion tertentu belum bisa ditiru render bot dan akan diberitahu sebelum render."),
-    richKv([["Sisa render hari ini", q.remaining < 0 ? "Tanpa batas" : String(q.remaining)],
-      ["Durasi maksimal", `${AM_MAX_DURATION_MS / 1000} detik`]]),
-    richFooter(nowWIB(Date.now())));
-  const text = `<b>Render Preset AM</b>\nKirim file XML preset Alight Motion ke chat ini untuk mulai.`;
-  const rows = [[btn("Kirim Preset XML", "am:new", "success")], backRow("features")];
-  return msgId ? editRich(chatId, msgId, rich, text, rows) : sendRich(chatId, rich, text, rows);
-}
-async function amPromptPreset(chatId, msgId, u) {
-  const m = await (msgId ? editRich : sendRich)(chatId, ...(msgId ? [msgId] : []),
-    richDoc(richTitle("Render Preset AM"),
-      richP("Kirim file XML preset Alight Motion ke chat ini. Link share boleh dicoba, tetapi biasanya file project-nya terkunci dan bot akan minta file XML."),
-      richFooter(nowWIB(Date.now()))),
-    `<b>Render Preset AM</b>\nKirim file XML preset Alight Motion ke chat ini.`,
-    [[btn("Batal", "am:menu", "danger")]]);
-  pending.set(u.id, { type: "am_preset_input", msgId: m?.message_id || msgId || null });
-  return m;
-}
-async function amDownloadTelegramFile(fileId, destPath, maxBytes = AM_MAX_MEDIA_BYTES) {
-  const info = await tg("getFile", { file_id: fileId });
-  if (!info?.file_path) throw new Error("File tidak ditemukan di Telegram.");
-  if (info.file_size && info.file_size > maxBytes)
-    throw new Error(`File terlalu besar (maksimal ${Math.round(maxBytes / 1024 / 1024)} MB).`);
-  const r = await fetch(`https://api.telegram.org/file/bot${cfg.token}/${info.file_path}`);
-  if (!r.ok) throw new Error("Gagal mengunduh file dari Telegram.");
-  const buf = Buffer.from(await r.arrayBuffer());
-  if (buf.length > maxBytes)
-    throw new Error(`File terlalu besar (maksimal ${Math.round(maxBytes / 1024 / 1024)} MB).`);
-  fs.writeFileSync(destPath, buf);
-  return buf.length;
-}
-const amIsPrivateHost = (host) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1|0\.)/i.test(host || "");
-async function amFetchPresetFromLink(link) {
-  let url;
-  try { url = new URL(link); } catch { throw new Error("Link tidak valid."); }
-  if (url.protocol !== "https:" || amIsPrivateHost(url.hostname))
-    throw new Error("Link harus https publik.");
-  const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20000) });
-  if (!r.ok) throw new Error(`Link tidak bisa dibuka (HTTP ${r.status}).`);
-  const body = await r.text();
-  if (body.length > AM_MAX_XML_BYTES) throw new Error("File preset terlalu besar.");
-  if (/<scene[\s>]/.test(body)) return body;
-  const xmlUrl = (body.match(/https:\/\/[^"'\\\s]+\.xml[^"'\\\s]*/i) || [])[0];
-  if (xmlUrl && !amIsPrivateHost(new URL(xmlUrl).hostname)) {
-    const r2 = await fetch(xmlUrl, { signal: AbortSignal.timeout(20000) });
-    const xml = await r2.text();
-    if (/<scene[\s>]/.test(xml)) return xml;
-  }
-  throw new Error("File project dari link itu terkunci untuk aplikasi Alight Motion. Export preset-nya sebagai file XML dari aplikasi, lalu kirim file XML itu ke sini.");
-}
-async function amAcceptPresetXml(chatId, msgId, u, xml) {
-  const preset = parseAmPreset(xml);
-  const old = amSessions.get(Number(u.id));
-  if (old) amCleanupSession(old);
-  const dir = amSessionDir(u.id);
-  fs.writeFileSync(path.join(dir, "preset.xml"), xml);
-  amSessions.set(Number(u.id), {
-    userId: Number(u.id), preset, dir, replacements: new Map(),
-    quality: 720, updatedAt: Date.now(),
-  });
-  logAct(u, "am-render/preset", preset.title.slice(0, 80), true);
-  return showAmSlots(chatId, msgId, u);
-}
-async function amHandlePresetText(chatId, msgId, u, text) {
-  const link = (String(text).match(/https:\/\/\S+/) || [])[0];
-  if (!link) {
-    pending.set(u.id, { type: "am_preset_input", msgId });
-    return editRich(chatId, msgId,
-      richDoc(richTitle("Render Preset AM"),
-        richP("Kirim file XML preset sebagai dokumen, atau tempel link preset-nya di sini."),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nKirim file XML preset sebagai dokumen, atau tempel link-nya.`,
-      [[btn("Batal", "am:menu", "danger")]]);
-  }
-  const takingMsg = await editRich(chatId, msgId,
-    richDoc(richTitle("Render Preset AM"), richP("Mengambil preset dari link..."),
-      richFooter(nowWIB(Date.now()))),
-    `<b>Render Preset AM</b>\nMengambil preset dari link...`, []);
-  try {
-    const xml = await amFetchPresetFromLink(link);
-    return amAcceptPresetXml(chatId, takingMsg?.message_id || msgId, u, xml);
-  } catch (e) {
-    pending.set(u.id, { type: "am_preset_input", msgId: takingMsg?.message_id || msgId });
-    return editRich(chatId, takingMsg?.message_id || msgId,
-      richDoc(richTitle("Preset Tidak Bisa Diambil"), richP(e.message),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Preset Tidak Bisa Diambil</b>\n${esc(e.message)}`,
-      [[btn("Batal", "am:menu", "danger")]]);
-  }
-}
-function amMediaFromMessage(msg) {
-  if (msg.photo?.length) {
-    const ph = msg.photo[msg.photo.length - 1];
-    return { kind: "photo", fileId: ph.file_id, ext: ".jpg", size: ph.file_size || 0 };
-  }
-  if (msg.video) return { kind: "video", fileId: msg.video.file_id, ext: ".mp4", size: msg.video.file_size || 0 };
-  if (msg.animation) return { kind: "video", fileId: msg.animation.file_id, ext: ".mp4", size: msg.animation.file_size || 0 };
-  if (msg.audio) return { kind: "audio", fileId: msg.audio.file_id, ext: ".mp3", size: msg.audio.file_size || 0 };
-  if (msg.voice) return { kind: "audio", fileId: msg.voice.file_id, ext: ".ogg", size: msg.voice.file_size || 0 };
-  if (msg.document) {
-    const name = msg.document.file_name || "";
-    const mime = msg.document.mime_type || "";
-    if (/\.xml$/i.test(name) || mime.includes("xml"))
-      return { kind: "xml", fileId: msg.document.file_id, ext: ".xml", size: msg.document.file_size || 0, name };
-    if (mime.startsWith("image/") || AM_IMAGE_EXT.test(name))
-      return { kind: "photo", fileId: msg.document.file_id, ext: path.extname(name) || ".jpg", size: msg.document.file_size || 0 };
-    if (mime.startsWith("video/") || AM_VIDEO_EXT.test(name))
-      return { kind: "video", fileId: msg.document.file_id, ext: path.extname(name) || ".mp4", size: msg.document.file_size || 0 };
-    if (mime.startsWith("audio/") || AM_AUDIO_EXT.test(name))
-      return { kind: "audio", fileId: msg.document.file_id, ext: path.extname(name) || ".mp3", size: msg.document.file_size || 0 };
-  }
-  return null;
-}
-async function amHandleMediaMessage(msg, u) {
-  const p = pending.get(u.id);
-  if (!p || (p.type !== "am_preset_input" && p.type !== "am_slot_input")) return false;
-  const chatId = msg.chat.id;
-  const media = amMediaFromMessage(msg);
-  if (!media) return false;
-  if (!isAdmin(u.id) && !(await gateForceJoin(chatId, null, u))) return true;
-  if (p.type === "am_preset_input") {
-    if (media.kind !== "xml") {
-      await sendRich(chatId,
-        richDoc(richTitle("Render Preset AM"),
-          richP("Yang dikirim harus file XML preset Alight Motion. Export preset dari aplikasi sebagai XML, lalu kirim file-nya ke sini."),
-          richFooter(nowWIB(Date.now()))),
-        `<b>Render Preset AM</b>\nKirim file XML preset Alight Motion ya.`,
-        [[btn("Batal", "am:menu", "danger")]]);
-      return true;
-    }
-    pending.delete(u.id);
-    const m = await sendRich(chatId,
-      richDoc(richTitle("Render Preset AM"), richP("Membaca preset..."),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nMembaca preset...`, []);
-    try {
-      const tmp = path.join(os.tmpdir(), `fikmotion-preset-${u.id}-${Date.now()}.xml`);
-      await amDownloadTelegramFile(media.fileId, tmp, AM_MAX_XML_BYTES);
-      const xml = fs.readFileSync(tmp, "utf8");
-      try { fs.unlinkSync(tmp); } catch {}
-      await amAcceptPresetXml(chatId, m?.message_id || null, u, xml);
-    } catch (e) {
-      pending.set(u.id, { type: "am_preset_input", msgId: m?.message_id || null });
-      await editRich(chatId, m?.message_id || null,
-        richDoc(richTitle("Preset Tidak Terbaca"), richP(e.message),
-          richFooter(nowWIB(Date.now()))),
-        `<b>Preset Tidak Terbaca</b>\n${esc(e.message)}`,
-        [[btn("Batal", "am:menu", "danger")]]);
-    }
-    return true;
-  }
-  const session = amGetSession(u.id);
-  if (!session) { pending.delete(u.id); await showAmRender(chatId, null, u); return true; }
-  const slot = session.preset.slots[p.slotIndex];
-  if (!slot) { pending.delete(u.id); await showAmSlots(chatId, null, u); return true; }
-  if (media.kind !== slot.kind) {
-    await sendRich(chatId,
-      richDoc(richTitle("Render Preset AM"),
-        richP(`Slot ${slot.name} butuh ${slot.kind === "photo" ? "foto" : slot.kind}. Kirim media yang sesuai ya.`),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nSlot ${esc(slot.name)} butuh media yang sesuai.`,
-      [[btn("Batal", "am:slots", "danger")]]);
-    return true;
-  }
-  pending.delete(u.id);
-  try {
-    const dest = path.join(session.dir, `slot-${slot.index}${media.ext}`);
-    await amDownloadTelegramFile(media.fileId, dest);
-    session.replacements.set(slot.index, dest);
-    session.updatedAt = Date.now();
-    await showAmSlots(chatId, p.msgId || null, u);
-  } catch (e) {
-    pending.set(u.id, p);
-    await sendRich(chatId,
-      richDoc(richTitle("Media Gagal Diambil"), richP(e.message),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Media Gagal Diambil</b>\n${esc(e.message)}`,
-      [[btn("Batal", "am:slots", "danger")]]);
-  }
-  return true;
-}
-async function amSendVideoFile(chatId, filePath, caption, rows, meta = {}) {
-  const form = new FormData();
-  form.append("chat_id", String(chatId));
-  form.append("caption", caption);
-  form.append("parse_mode", "HTML");
-  form.append("supports_streaming", "true");
-  if (meta.width) form.append("width", String(meta.width));
-  if (meta.height) form.append("height", String(meta.height));
-  if (meta.duration) form.append("duration", String(Math.round(meta.duration)));
-  if (rows) form.append("reply_markup", JSON.stringify(kb(rows)));
-  form.append("video", new Blob([fs.readFileSync(filePath)], { type: "video/mp4" }),
-    path.basename(filePath));
-  const r = await fetch(`https://api.telegram.org/bot${cfg.token}/sendVideo`,
-    { method: "POST", body: form });
-  const j = await r.json().catch(() => ({}));
-  if (!j.ok) throw new Error("sendVideo: " + (j.description || r.status));
-  return j.result;
-}
-function amProgressRich(job, pct, frame, etaSec) {
-  const bar = "#".repeat(Math.round(pct / 5)).padEnd(20, "-");
-  return richDoc(richTitle("Render Preset AM"),
-    richP(`Sedang render preset ${job.session.preset.title} kualitas ${job.quality}p.`),
-    richKv([["Progress", `${Math.floor(pct)}%`], ["Frame", String(frame || 0)],
-      ["Perkiraan selesai", etaSec == null ? "Menghitung..." : `${Math.max(0, Math.round(etaSec))} detik lagi`],
-      ["Antrean", job.position > 0 ? `Posisi ${job.position}` : "Sedang diproses"]]),
-    richCode(bar), richFooter(nowWIB(Date.now())));
-}
-async function amEditProgress(job, pct, frame, etaSec) {
-  const now = Date.now();
-  if (now - (job.lastEditAt || 0) < 3000 && pct < 100) return;
-  job.lastEditAt = now;
-  await langAls.run({ lang: job.lang }, () => editRich(job.chatId, job.msgId,
-    amProgressRich(job, pct, frame, etaSec),
-    `<b>Render Preset AM</b>\nProgress ${Math.floor(pct)}% | Frame ${frame || 0}`,
-    [[btn("Batalkan Render", "am:canceljob", "danger")]])).catch(() => {});
-}
-async function amRunRenderJob(job) {
-  const { session, u } = job;
-  const outPath = path.join(session.dir, `render-${job.quality}p-${Date.now()}.mp4`);
-  const built = buildAmRenderArgs(session.preset, session.replacements, job.quality, outPath);
-  const ffmpeg = amFfmpegPath();
-  const startedAt = Date.now();
-  await amEditProgress(job, 0, 0, null);
-  const result = await new Promise((resolve) => {
-    const proc = spawn(ffmpeg, built.args, { stdio: ["ignore", "pipe", "pipe"] });
-    job.proc = proc;
-    let stderr = "", buffer = "", frame = 0, outMs = 0;
-    const timer = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, 15 * 60 * 1000);
-    proc.stdout.on("data", (chunk) => {
-      buffer += chunk.toString();
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-      for (const line of lines) {
-        const [k, v] = line.split("=");
-        if (k === "frame") frame = Number(v) || frame;
-        if (k === "out_time_ms") outMs = Number(v) / 1000 || outMs;
-        if (k === "progress") {
-          const pct = Math.min(99, outMs / session.preset.durationMs * 100);
-          const elapsed = (Date.now() - startedAt) / 1000;
-          const eta = pct > 2 ? elapsed / (pct / 100) - elapsed : null;
-          amEditProgress(job, pct, frame, eta);
-        }
-      }
-    });
-    proc.stderr.on("data", (c) => { stderr = (stderr + c.toString()).slice(-4000); });
-    proc.on("error", (e) => { clearTimeout(timer); resolve({ ok: false, error: e.message }); });
-    proc.on("close", (code) => {
-      clearTimeout(timer);
-      if (job.cancelled) return resolve({ ok: false, cancelled: true });
-      if (code !== 0) return resolve({ ok: false, error: stderr.split("\n").filter(Boolean).slice(-3).join(" ") || `ffmpeg keluar dengan kode ${code}` });
-      resolve({ ok: true });
-    });
-  });
-  job.proc = null;
-  await langAls.run({ lang: job.lang }, async () => {
-    if (result.cancelled) {
-      await editRich(job.chatId, job.msgId,
-        richDoc(richTitle("Render Dibatalkan"), richP("Render preset dibatalkan."),
-          richFooter(nowWIB(Date.now()))),
-        `<b>Render Dibatalkan</b>`, [[btn("Kembali ke Slot", "am:slots")], backRow("features")]);
-      return;
-    }
-    if (!result.ok) {
-      logAct(u, "am-render/render", session.preset.title.slice(0, 80), false);
-      await editRich(job.chatId, job.msgId,
-        richDoc(richTitle("Render Gagal"),
-          richP("Render gagal di server. Coba kualitas 360p atau preset yang lebih ringan."),
-          richDetails("Detail teknis", richCode(String(result.error || "-").slice(0, 500))),
-          richFooter(nowWIB(Date.now()))),
-        `<b>Render Gagal</b>\nCoba kualitas 360p atau preset yang lebih ringan.`,
-        [[btn("Kembali ke Slot", "am:slots")], backRow("features")]);
-      return;
-    }
-    const size = fs.existsSync(outPath) ? fs.statSync(outPath).size : 0;
-    if (!size || size > 49 * 1024 * 1024) {
-      await editRich(job.chatId, job.msgId,
-        richDoc(richTitle("Render Gagal"),
-          richP(size ? "Hasil render lebih dari 49 MB sehingga tidak bisa dikirim bot. Turunkan kualitas ke 360p." : "Hasil render kosong."),
-          richFooter(nowWIB(Date.now()))),
-        `<b>Render Gagal</b>`, [[btn("Kembali ke Slot", "am:slots")], backRow("features")]);
-      return;
-    }
-    u.amRender.count += 1; u.amRender.lastAt = Date.now(); save();
-    logAct(u, "am-render/render", `${session.preset.title.slice(0, 60)} ${job.quality}p`, true);
-    logChannelBg(userEventLog("Render Preset AM Berhasil", u,
-      [["Preset", session.preset.title.slice(0, 80)], ["Kualitas", `${job.quality}p`],
-       ["Durasi render", `${Math.round((Date.now() - startedAt) / 1000)} detik`]]));
-    await editRich(job.chatId, job.msgId,
-      richDoc(richTitle("Render Selesai"),
-        richKv([["Preset", session.preset.title], ["Kualitas", `${job.quality}p`],
-          ["Ukuran file", `${Math.round(size / 1024 / 102.4) / 10} MB`]]),
-        richP("Video hasil render dikirim di bawah."),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Selesai</b>\nPreset ${esc(session.preset.title)} kualitas ${job.quality}p.`,
-      [[btn("Render Lagi", "am:slots", "success")], backRow("features")]);
-    await amSendVideoFile(job.chatId, outPath,
-      `<b>Render Preset AM</b>\n${esc(session.preset.title)} | ${job.quality}p`,
-      [[btn("Render Lagi", "am:slots", "success")], backRow("features")],
-      { width: built.outW, height: built.outH, duration: built.durationSec });
-    try { fs.unlinkSync(outPath); } catch {}
-  });
-}
-async function amProcessQueue() {
-  if (amRenderRunning) return;
-  const job = amRenderQueue.shift();
-  if (!job) return;
-  amRenderRunning = job;
-  job.position = 0;
-  amRenderQueue.forEach((j, i) => { j.position = i + 1; });
-  try { await amRunRenderJob(job); }
-  catch (e) { console.error("[am-render]", e.message); }
-  finally {
-    amRenderRunning = null;
-    amProcessQueue();
-  }
-}
-async function amStartRender(chatId, msgId, u) {
-  const session = amGetSession(u.id);
-  if (!session) return showAmRender(chatId, msgId, u);
-  if (!amFfmpegPath()) {
-    return editRich(chatId, msgId,
-      richDoc(richTitle("Render Belum Siap"),
-        richP("Mesin render belum terpasang di server bot. Admin perlu memasang ffmpeg atau paket dependency bot, lalu restart bot."),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Belum Siap</b>\nMesin render belum terpasang di server bot.`,
-      [backRow("features")]);
-  }
-  const q = amRenderQuota(u);
-  if (q.remaining === 0) {
-    return editRich(chatId, msgId,
-      richDoc(richTitle("Render Preset AM"),
-        richP("Jatah render hari ini sudah habis. Coba lagi besok setelah 00.00 WIB."),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nJatah render hari ini sudah habis.`,
-      [[btn("Kembali ke Slot", "am:slots")], backRow("features")]);
-  }
-  if (!isAdmin(u.id) && Date.now() - (u.amRender.lastAt || 0) < AM_RENDER_COOLDOWN_MS) {
-    const wait = Math.ceil((AM_RENDER_COOLDOWN_MS - (Date.now() - u.amRender.lastAt)) / 1000);
-    return editRich(chatId, msgId,
-      richDoc(richTitle("Render Preset AM"),
-        richP(`Tunggu ${wait} detik lagi sebelum render berikutnya.`),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nTunggu ${wait} detik lagi.`,
-      [[btn("Kembali ke Slot", "am:slots")], backRow("features")]);
-  }
-  if (amRenderRunning?.userId === Number(u.id) ||
-      amRenderQueue.some((j) => j.userId === Number(u.id))) {
-    return editRich(chatId, msgId,
-      richDoc(richTitle("Render Preset AM"),
-        richP("Render kamu masih berjalan atau antre. Tunggu selesai dulu ya."),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nRender kamu masih berjalan atau antre.`,
-      [[btn("Batalkan Render", "am:canceljob", "danger")], backRow("features")]);
-  }
-  session.updatedAt = Date.now();
-  const job = {
-    userId: Number(u.id), u, chatId, msgId, session,
-    quality: session.quality, lang: curLang(), cancelled: false,
-    proc: null, position: amRenderQueue.length + (amRenderRunning ? 1 : 0),
-    lastEditAt: 0,
-  };
-  amRenderQueue.push(job);
-  const progressMsg = await editRich(chatId, msgId, amProgressRich(job, 0, 0, null),
-    `<b>Render Preset AM</b>\nMasuk antrean render.`,
-    [[btn("Batalkan Render", "am:canceljob", "danger")]]);
-  if (progressMsg?.message_id) job.msgId = progressMsg.message_id;
-  amProcessQueue();
-  return job;
-}
-async function amCancelRender(chatId, msgId, u) {
-  const queuedIdx = amRenderQueue.findIndex((j) => j.userId === Number(u.id));
-  if (queuedIdx >= 0) {
-    const [job] = amRenderQueue.splice(queuedIdx, 1);
-    job.cancelled = true;
-    amRenderQueue.forEach((j, i) => { j.position = i + 1; });
-  }
-  if (amRenderRunning?.userId === Number(u.id)) {
-    amRenderRunning.cancelled = true;
-    try { amRenderRunning.proc?.kill("SIGKILL"); } catch {}
-  }
-  return editRich(chatId, msgId,
-    richDoc(richTitle("Render Dibatalkan"), richP("Render preset dibatalkan."),
-      richFooter(nowWIB(Date.now()))),
-    `<b>Render Dibatalkan</b>`, [[btn("Kembali ke Slot", "am:slots")], backRow("features")]);
-}
 
 // ---------- tampilan ----------
 const backRow = (to = "menu") => [btn("Kembali", to)];
@@ -7213,41 +6420,40 @@ function header(u) {
     (isMaintenanceActive() && !isAdmin(u.id) ? `\n\n<b>Maintenance</b>\n${esc(maintenanceMessage())}` : "");
 }
 function userMenuRows(u) {
-  // Menu utama bersih: Generate, Aktivasi Email Sendiri, Fitur, plus Channel Log bila
-  // LOG_CHANNEL_URL diisi. Fitur lain ada di submenu Fitur. Admin dapat
-  // button tambahan Menu Admin.
-  // Layout: baris 1 Generate | Aktivasi Email Sendiri (tidak ketutup
-  // tombol bahasa), baris 2 Bahasa blok panjang, baris 3 Fitur blok
-  // panjang, lalu Channel Log blok panjang (bila URL diisi).
+  // UI gaya referensi Obscura (v1.31): tombol kategori biru besar
+  // (style primary) dua kolom langsung di bawah rich message, baris
+  // bawah Channel Log hijau / Menu Admin merah untuk admin.
   const rows = [
-    [btn("Generate", "gen", "success"), btn("Aktivasi Email Sendiri", "act")],
-    [btn(langButtonLabel(u), "lang", "primary")],
-    [btn("Fitur", "features")],
+    [btn("Generate", "gen", "primary"), btn("Aktivasi Email Sendiri", "act", "primary")],
+    [btn("Fitur", "features", "primary"), btn("Mini Game Gratis", "games", "primary")],
+    [btn(langButtonLabel(u), "lang", "primary"), btn("Panduan", "guide", "primary")],
   ];
   const logRow = channelLogRow();
-  if (logRow) rows.push(logRow);
-  if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm", "danger"), btn("Monitoring Lengkap", "adm:monitor")]);
+  if (logRow) rows.push([{ ...logRow[0], style: "success" }]);
+  else rows.push([btn("Cek Status Premium", "check", "success")]);
+  if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm", "danger"), btn("Monitoring Lengkap", "adm:monitor", "primary")]);
   return rows;
 }
 function featureMenuRows(u) {
+  // Kategori biru dua kolom gaya referensi; callback lama tidak berubah.
   return [
-    [btn("Cek Status Premium", "check"), btn("Profil & Limit", "profile")],
-    [btn("Riwayat", "history"), btn("Inbox", "inboxmenu")],
-    [btn("Status Server", "status"), btn("Cek ID", "idmenu")],
-    [btn("Transfer Limit", "transfer", "success"), btn("Render Preset AM", "am:menu", "success")],
-    [btn("Referral", "referral", "success"), btn("Mini Game Gratis", "games", "success")],
-    [btn("Leaderboard", "lb:ref:0"), btn("Klaim Bonus Harian", "daily", "success")],
-    [btn("Kode Redeem", "redeem", "success"), btn("Panduan", "guide")],
-    [btn("FAQ", "faq")],
+    [btn("Cek Status Premium", "check", "primary"), btn("Profil & Limit", "profile", "primary")],
+    [btn("Riwayat", "history", "primary"), btn("Inbox", "inboxmenu", "primary")],
+    [btn("Status Server", "status", "primary"), btn("Cek ID", "idmenu", "primary")],
+    [btn("Transfer Limit", "transfer", "primary"), btn("Referral", "referral", "primary")],
+    [btn("Mini Game Gratis", "games", "primary"), btn("Leaderboard", "lb:ref:0", "primary")],
+    [btn("Klaim Bonus Harian", "daily", "primary"), btn("Kode Redeem", "redeem", "primary")],
+    [btn("Panduan", "guide", "primary"), btn("FAQ", "faq", "primary")],
     [btn("Naik Role", "upgrade", "success")],
     [urlBtn("Web FIKMOTION", cfg.webUrl)],
-    [btn("Menu Utama", "menu")],
+    [btn("Menu Utama", "menu", "success")],
   ];
 }
 async function showFeatures(chatId, msgId, u) {
-  const rich = richDoc(richTitle("Fitur FIKMOTION"),
-    richQuote("Semua fitur lain ada di sini, menu utama tetap bersih."),
-    richTable(["Fitur", "Keterangan"], [
+  const rich = richDoc(
+    `<h3>FIKMOTION PREMIUM</h3><h2>Fitur FIKMOTION</h2>`,
+    richP("Pilih kategori di bawah untuk mulai."),
+    richTable(["Kategori Fitur", "Keterangan"], [
       ["Cek Status Premium", "Periksa email di riwayat bot"],
       ["Profil & Limit", "Role, sisa limit, total generate"],
       ["Riwayat", "Akun tersimpan + export"],
@@ -7255,7 +6461,6 @@ async function showFeatures(chatId, msgId, u) {
       ["Status Server", "Server normal + up time"],
       ["Cek ID", "Kartu ID saya atau user lain via username: foto, DC, warna profil, estimasi buat"],
       ["Transfer Limit", "Kirim limit ke user lain, bebas tanpa batas"],
-      ["Render Preset AM", "Render preset Alight Motion langsung di bot, ganti foto/video/audio"],
       ["Referral", "Undang teman, kumpulkan poin, tukar limit"],
       ["Mini Game Gratis", "Main gratis, menang dapat bonus limit"],
       ["Leaderboard", "Peringkat referral, generate, aktivasi email sendiri, poin"],
@@ -7266,8 +6471,13 @@ async function showFeatures(chatId, msgId, u) {
       ["Naik Role", "Minta limit lebih besar"],
       ["Web FIKMOTION", "Buka versi web"],
     ], "Daftar fitur"),
+    richDetails("Panduan singkat", richList([
+      "Tekan Generate untuk membuat akun Premium, atau Aktivasi Email Sendiri untuk email kamu.",
+      "Semua fitur lain ada di tombol Fitur. Mini game gratis tanpa taruhan.",
+    ])),
     richFooter(nowWIB(Date.now())));
-  const text = `<b>Fitur FIKMOTION</b>\nSemua fitur lain ada di sini, menu utama tetap bersih.\nPilih fitur di bawah.`;
+  const text = `<b>Fitur FIKMOTION</b>
+Pilih kategori di bawah untuk mulai.`;
   return msgId ? editRich(chatId, msgId, rich, text, featureMenuRows(u))
     : sendRich(chatId, rich, text, featureMenuRows(u));
 }
@@ -8698,17 +7908,31 @@ function dashboardFrame(stage, u) {
   const q = quotaOf(u);
   const admin = isAdmin(u.id);
   const status = isMaintenanceActive() && !admin ? "Maintenance" : "Layanan normal";
+  const account = u.username ? `${u.name} (@${u.username})` : String(u.name || "-");
   const richParts = [
-    `<h1>FIKMOTION</h1><h2>Premium Dashboard</h2>`,
-    richQuote("Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram."),
+    `<h3>FIKMOTION PREMIUM</h3><h1>FIKMOTION</h1><h2>Premium Dashboard</h2>`,
+    richSub(`Halo, ${u.name}`),
+    richP("Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram."),
+    richP("Pilih kategori di bawah untuk mulai."),
   ];
   const textParts = [
-    `<b>FIKMOTION</b>\n<b>Premium Dashboard</b>\nGenerate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.`,
+    `<b>FIKMOTION</b>
+<b>Premium Dashboard</b>
+Halo, <b>${esc(u.name)}</b>
+Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.`,
   ];
   if (stage >= 2) {
-    richParts.push(richSub(`Halo, ${u.name}`),
-      richKv([["Tanggal", dateLabelWIB()], ["Status", status], ["Role", ROLE_LABEL[u.role]]], "Status dashboard"));
-    textParts.push(`Halo, <b>${esc(u.name)}</b>\n${esc(dateLabelWIB())}\nStatus: <b>${esc(status)}</b> | Role: <b>${ROLE_LABEL[u.role]}</b>`);
+    richParts.push(richTable(["Item", "Nilai"], [
+      ["Akun", account],
+      ["Role", ROLE_LABEL[u.role]],
+      ["Paket / Limit", q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily} hari ini`],
+      ["Total Fitur", "18 fitur"],
+      ["Status", status],
+      ["Tanggal", dateLabelWIB()],
+    ], "Info / Data"));
+    textParts.push(`Akun: <b>${esc(account)}</b>
+Role: <b>${ROLE_LABEL[u.role]}</b> | Status: <b>${esc(status)}</b>
+${esc(dateLabelWIB())}`);
   }
   if (stage >= 3) {
     richParts.push(richTable(["Akun", "Nilai"], [
@@ -8718,21 +7942,25 @@ function dashboardFrame(stage, u) {
       ["Riwayat tersimpan", `${(u.history || []).length} akun`],
       ["Reset limit", "00.00 WIB"],
     ], "Info akun"));
-    textParts.push(`Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>\nTotal generate: <b>${u.totalUsed || 0}</b> | Riwayat: <b>${(u.history || []).length} akun</b>`);
+    textParts.push(`Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>
+Total generate: <b>${u.totalUsed || 0}</b> | Riwayat: <b>${(u.history || []).length} akun</b>`);
   }
   if (stage >= 4) {
-    // Admin pun masuk dashboard/menu user biasa dulu; menu admin hanya
-    // dibuka lewat button Menu Admin (khusus admin) di menu user.
-    const features = ["Generate akun Premium", "Aktivasi email sendiri", "Inbox langsung di bot", "Riwayat dan status Premium"];
-    richParts.push(richSub("Fitur Terbaru"), richList(features));
-    textParts.push(`<b>Fitur Terbaru</b>\n${features.map((x) => `- ${esc(x)}`).join("\n")}`);
+    richParts.push(richDetails("Panduan singkat", richList([
+      "Tekan Generate untuk membuat akun Premium, atau Aktivasi Email Sendiri untuk email kamu.",
+      "Semua fitur lain ada di tombol Fitur. Mini game gratis tanpa taruhan.",
+    ])));
+    textParts.push(`<b>Panduan singkat</b>
+Tekan Generate atau Aktivasi Email Sendiri. Fitur lain ada di tombol Fitur.`);
     if (db.settings.announcement) {
       richParts.push(richDetails("Pengumuman", richP(db.settings.announcement), true));
-      textParts.push(`<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
+      textParts.push(`<b>Pengumuman</b>
+${esc(db.settings.announcement)}`);
     }
     if (isMaintenanceActive() && !admin) {
       richParts.push(richDetails("Maintenance", richP(maintenanceMessage()), true));
-      textParts.push(`<b>Maintenance</b>\n${esc(maintenanceMessage())}`);
+      textParts.push(`<b>Maintenance</b>
+${esc(maintenanceMessage())}`);
     }
     richParts.push(richFooter(nowWIB(Date.now())));
   }
@@ -8929,10 +8157,7 @@ Di menu Fitur ada Klaim Bonus Harian untuk bonus limit tiap hari plus streak, Ko
 <b>5. Mini Game Gratis</b>
 Di menu Fitur ada Mini Game Gratis: Dadu Kecil/Besar, Mahjong Tile, Tebak Angka, Batu Gunting Kertas, dan Kuis Kilat. Mainnya gratis tanpa taruhan, kalah tidak mengurangi limit. Menang dapat +2 bonus limit hari ini, maksimal 3 kemenangan berhadiah per hari dengan jeda 30 menit antar hadiah.
 
-<b>6. Render Preset AM</b>
-Di menu Fitur ada Render Preset AM. Export preset dari aplikasi Alight Motion sebagai file XML, kirim file itu ke bot, tap slot Foto/Video/Audio untuk mengganti isinya, pilih kualitas 360p, 720p, atau 1080p, lalu tekan Render Sekarang. Slot yang tidak diganti tampil sebagai placeholder karena aset asli preset tidak ikut di file XML. Efek khas Alight Motion tertentu belum bisa ditiru render bot dan diberitahu sebelum render. Perintah cepat: /am, /amset nomor slot, /amgo.
-
-<b>7. Transfer Limit dan Cek ID</b>
+<b>6. Transfer Limit dan Cek ID</b>
 Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim username atau ID Telegram penerima, lalu kirim jumlahnya, periksa preview, lalu tekan Submit. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.
 
 <b>Limit</b>
@@ -9216,7 +8441,7 @@ async function handleText(msg) {
   // dibuat, admin tidak dinotifikasi, menu tidak dirender.
   if (textEarly.startsWith("/")) {
     const cmdEarly = textEarly.split(/\s+/)[0].split("@")[0].toLowerCase();
-    if (!["/start", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help", "/am", "/amset", "/amgo"].includes(cmdEarly)) return; // /menu dihapus: diam total
+    if (!["/start", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmdEarly)) return; // /menu dihapus: diam total
   }
   const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
@@ -9268,7 +8493,7 @@ async function handleText(msg) {
       if (!(await gateForceJoin(chatId, null, u))) return;
       return showMenu(chatId, null, u);
     }
-    if (!["/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help", "/am", "/amset", "/amgo"].includes(cmd)) return;
+    if (!["/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmd)) return;
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") {
       const arg = text.split(/\s+/).slice(1).join(" ");
@@ -9285,26 +8510,6 @@ async function handleText(msg) {
     if (cmd === "/referral") return showReferral(chatId, null, u);
     if (cmd === "/leaderboard") return showLeaderboard(chatId, null, u, "ref", 0);
     if (cmd === "/klaim") return showDailyClaim(chatId, null, u);
-    if (cmd === "/am") {
-      const arg = text.split(/\s+/).slice(1).join(" ").trim();
-      if (arg) return amHandlePresetText(chatId, null, u, arg);
-      return showAmRender(chatId, null, u);
-    }
-    if (cmd === "/amset") {
-      const session = amGetSession(u.id);
-      const n = parseInt(text.split(/\s+/)[1]) || 0;
-      if (!session || !session.preset.slots[n - 1]) return showAmRender(chatId, null, u);
-      const slot = session.preset.slots[n - 1];
-      const m = await sendRich(chatId,
-        richDoc(richTitle("Render Preset AM"),
-          richP(`Kirim ${slot.kind === "photo" ? "foto" : slot.kind} untuk slot ${slot.name} ke chat ini.`),
-          richFooter(nowWIB(Date.now()))),
-        `<b>Render Preset AM</b>\nKirim media untuk slot ${esc(slot.name)}.`,
-        [[btn("Batal", "am:slots", "danger")]]);
-      pending.set(u.id, { type: "am_slot_input", slotIndex: slot.index, msgId: m?.message_id || null });
-      return m;
-    }
-    if (cmd === "/amgo") return amStartRender(chatId, null, u);
     if (cmd === "/bantuan" || cmd === "/help") return sendRichWithBanner(chatId, richFromPlainHtml(GUIDE), GUIDE, [backRow()]);
     return;
   }
@@ -9322,7 +8527,6 @@ async function handleText(msg) {
   };
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text);
 
-  if (p.type === "am_preset_input") return amHandlePresetText(chatId, promptMsgId, u, text);
   if (p.type === "act_email") {
     const magicStartedAt = Date.now();
     if (!emailOk) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
@@ -9733,9 +8937,6 @@ async function handleMessage(msg) {
   const extracted = extractIdTargetFromMessage(msg);
   const pendingNow = pending.get(msg.from.id);
   if (extracted && pendingNow?.type === "id_other_input") return handleText({ ...msg, text: msg.text || "" });
-  const amPending = pending.get(msg.from.id);
-  if (!msg.text && (amPending?.type === "am_preset_input" || amPending?.type === "am_slot_input") &&
-      await amHandleMediaMessage(msg, getUser(msg.from))) return;
   if (msg.text) return handleText(msg);
   // Pesan non-teks lain (foto/stiker/dll) di luar prompt Cek ID tidak
   // perlu dibalas menu; user yang terlihat tetap masuk cache username.
@@ -9880,39 +9081,6 @@ async function handleCallbackInner(cb, answer) {
     await answer(result.ok ? (result.outcome === "win" ? "Kamu menang" : result.outcome === "draw" ? "Hasil seri" : "Kamu kalah") : "Sesi game sudah selesai");
     return showMiniGameResult(chatId, msgId, u, result);
   }
-  if (data === "am:menu") { await answer(); return showAmRender(chatId, msgId, u); }
-  if (data === "am:slots") { await answer(); return showAmSlots(chatId, msgId, u); }
-  if (data === "am:new") { await answer(); return amPromptPreset(chatId, msgId, u); }
-  if (data === "am:clear") {
-    await answer("Preset dihapus.");
-    const old = amSessions.get(Number(u.id));
-    if (old) { amCleanupSession(old); amSessions.delete(Number(u.id)); }
-    pending.delete(u.id);
-    return showAmRender(chatId, msgId, u);
-  }
-  if (data.startsWith("am:slot:")) {
-    await answer();
-    const session = amGetSession(u.id);
-    const slot = session?.preset.slots[Number(data.slice(8))];
-    if (!slot) return showAmRender(chatId, msgId, u);
-    const m = await editRich(chatId, msgId,
-      richDoc(richTitle("Render Preset AM"),
-        richP(`Kirim ${slot.kind === "photo" ? "foto" : slot.kind} untuk slot ${slot.name} ke chat ini.`),
-        richFooter(nowWIB(Date.now()))),
-      `<b>Render Preset AM</b>\nKirim media untuk slot ${esc(slot.name)}.`,
-      [[btn("Batal", "am:slots", "danger")]]);
-    pending.set(u.id, { type: "am_slot_input", slotIndex: slot.index, msgId: m?.message_id || msgId });
-    return m;
-  }
-  if (data.startsWith("am:q:")) {
-    await answer();
-    const session = amGetSession(u.id);
-    const q = Number(data.slice(5));
-    if (session && AM_RENDER_QUALITIES.includes(q)) { session.quality = q; session.updatedAt = Date.now(); }
-    return showAmSlots(chatId, msgId, u);
-  }
-  if (data === "am:go") { await answer("Masuk antrean render..."); return amStartRender(chatId, msgId, u); }
-  if (data === "am:canceljob") { await answer("Render dibatalkan."); return amCancelRender(chatId, msgId, u); }
   if (data === "daily") { await answer(); return showDailyClaim(chatId, msgId, u); }
   if (data === "daily:claim") { await answer("Mengklaim bonus..."); return claimDaily(chatId, msgId, u); }
   if (data.startsWith("redeem:use:")) { await answer("Menukar kode..."); return redeemCodeForUser(chatId, msgId, u, data.slice(11)); }
@@ -10837,8 +10005,5 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   listBackups, pruneBackups, createBackup, backupCaption, sendBackupFile, sendBackupToAdmins,
   logBackupConsole, runAutoBackup, scheduleNextBackup, startAutoBackupScheduler, stopAutoBackupScheduler,
   showAdminBackup, sendDocument, _setBackupDirForTest,
-  parseXmlTree, parseAmPreset, buildAmRenderArgs, amTrackExpr, amFfmpegPath,
-  amSessions, amRenderQueue, showAmRender, showAmSlots, amStartRender, amCancelRender,
-  amMediaFromMessage, AM_RENDER_QUALITIES, AM_MAX_DURATION_MS,
   inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

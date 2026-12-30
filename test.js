@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.30.0-render-preset");
+    assert.strictEqual(bot.BOT_VERSION, "1.31.0-ui-rich-button");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -850,9 +850,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
     const rowLens = bot.userMenuRows(user).map((r) => r.length);
-    assert.deepStrictEqual(rowLens, [2, 1, 1], "layout menu: Generate|Aktivasi, Bahasa panjang, Fitur blok panjang");
+    assert.deepStrictEqual(rowLens, [2, 2, 2, 1], "layout UI referensi: kategori biru dua kolom + baris bawah");
     assert.deepStrictEqual(bot.userMenuRows(user).flat().map((b) => b.text),
-      ["Generate", "Aktivasi Email Sendiri", "Bahasa: ID", "Fitur"], "menu utama: Generate, Aktivasi Email Sendiri, Bahasa, Fitur");
+      ["Generate", "Aktivasi Email Sendiri", "Fitur", "Mini Game Gratis", "Bahasa: ID", "Panduan", "Cek Status Premium"], "menu utama kategori gaya referensi");
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
     assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
@@ -882,8 +882,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "payload sendRichMessage dashboard berisi media binding banner");
     assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
     assert.deepStrictEqual(
-      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1, 1],
-      "dashboard user layout Generate|Aktivasi, Bahasa panjang, Fitur full");
+      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 2, 2, 1],
+      "dashboard user layout kategori biru dua kolom gaya referensi");
 
     // Gambar di rich ditolak: retry rich tanpa gambar (rich tidak hilang).
     const retryCalls = [];
@@ -916,7 +916,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const admin = { ...user, id: bot.cfg.adminIds[0], name: "Admin Uji", role: "admin" };
     const adminDash = bot.dashboardRich(admin);
     assert.ok(!adminDash.rich.includes("Menu Admin Siap"), "admin start bukan menu admin");
-    assert.ok(adminDash.rich.includes("Fitur Terbaru"), "admin start dashboard user biasa");
+    assert.ok(adminDash.rich.includes("Panduan singkat"), "admin start dashboard user biasa");
     const adminCalls = [];
     await bot.sendDashboard(777, admin, {
       apiFn: async (method, body) => { adminCalls.push([method, body]); return { message_id: 53 }; },
@@ -938,7 +938,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       apiFn: async (method, body) => { adminStartEvents.push([method, body]); return { message_id: 55 }; },
     });
     const adminStartFinal = adminStartEvents.at(-1)[1];
-    assert.ok(adminStartFinal.rich_message.html.includes("Fitur Terbaru"), "animasi admin berakhir dashboard user");
+    assert.ok(adminStartFinal.rich_message.html.includes("Panduan singkat"), "animasi admin berakhir dashboard user");
     assert.ok(!adminStartFinal.rich_message.html.includes("Menu Admin Siap"), "animasi admin bukan menu admin");
     const adminStartBtns = adminStartFinal.reply_markup.inline_keyboard.flat();
     assert.ok(adminStartBtns.some((b) => b.callback_data === "gen"), "animasi admin menu user");
@@ -1171,7 +1171,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     const menuBtns = bot.userMenuRows(uLog).flat();
     assert.deepStrictEqual(menuBtns.map((b) => b.text),
-      ["Generate", "Aktivasi Email Sendiri", "Bahasa: ID", "Fitur", "Channel Log"], "menu utama + Channel Log");
+      ["Generate", "Aktivasi Email Sendiri", "Fitur", "Mini Game Gratis", "Bahasa: ID", "Panduan", "Channel Log"], "menu utama + Channel Log");
     assert.ok(menuBtns.some((b) => b.text === "Channel Log" && b.url === "https://t.me/fikmotionlog"));
     const adminMenuBtns = bot.userMenuRows({ id: 111, role: "admin" }).flat();
     assert.ok(adminMenuBtns.some((b) => b.text === "Channel Log"), "admin menu user ada Channel Log");
@@ -1229,7 +1229,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Layout: Generate|Aktivasi, Bahasa panjang, Fitur full, Channel Log full.
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user" }).map((r) => r.map((b) => b.text)),
-      [["Generate", "Aktivasi Email Sendiri"], ["Bahasa: ID"], ["Fitur"], ["Channel Log"]], "layout menu utama sesuai permintaan");
+      [["Generate", "Aktivasi Email Sendiri"], ["Fitur", "Mini Game Gratis"], ["Bahasa: ID", "Panduan"], ["Channel Log"]], "layout menu utama gaya referensi");
     bot.cfg.logChannelUrl = "";
     // Satpam dari config: belum join tertahan rich, sudah join lolos.
     bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
@@ -2975,9 +2975,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Layout persis: Generate|Aktivasi / Bahasa panjang / Fitur / Channel Log / admin.
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user", lang: "zh" }).map((r) => r.map((b) => b.callback_data || b.url)),
-      [["gen", "act"], ["lang"], ["features"], ["https://t.me/fikmotionlog"]], "bahasa baris panjang sendiri, aktivasi tidak ketutup");
+      [["gen", "act"], ["features", "games"], ["lang", "guide"], ["https://t.me/fikmotionlog"]], "kategori dua kolom, callback lama utuh");
     assert.deepStrictEqual(bot.userMenuRows({ id: 111, role: "admin", lang: "id" }).map((r) => r.length),
-      [2, 1, 1, 1, 2], "admin: bahasa+fitur+channel log panjang, baris admin terakhir");
+      [2, 2, 2, 1, 2], "admin: kategori dua kolom, channel log, baris admin terakhir");
     bot.cfg.logChannelUrl = "";
 
     const vCalls = [];
@@ -3041,12 +3041,12 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(vCalls.some(([m, b]) => m === "editMessageText" && b.rich_message.html.includes("tg://photo?id=banner") &&
       Array.isArray(b.rich_message.media) && b.rich_message.media[0].media.type === "photo"),
       "showMenu edit rich+banner media binding");
-    // Layout tombol di payload /start: [2,1,1] tanpa channel log url.
+    // Layout tombol di payload /start: [2,2,2,1] tanpa channel log url.
     vCalls.length = 0;
     await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/start" });
     const menuCall = vCalls.find(([m, b]) => m === "sendRichMessage" && b.reply_markup);
-    assert.deepStrictEqual(menuCall[1].reply_markup.inline_keyboard.map((r) => r.length), [2, 1, 1],
-      "payload /start layout bahasa panjang");
+    assert.deepStrictEqual(menuCall[1].reply_markup.inline_keyboard.map((r) => r.length), [2, 2, 2, 1],
+      "payload /start layout kategori biru dua kolom");
 
     bot.cfg.forceJoin = savedForceJoin;
     bot.db.settings.maintenance = savedMaint2;
@@ -3201,54 +3201,25 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     if (savedFurl) bot.db.settings.bannerFileUrl = savedFurl;
   }
 
-  // --- Render Preset AM: parser XML, slot, ekspresi keyframe, render nyata ---
+  // --- Render Preset AM dihapus (v1.30.1): panel tidak kuat render ---
   {
-    const amXml = `<?xml version="1.0"?><scene title="JJ Test" width="1080" height="1920" bgcolor="#ff101018" totalTime="3000" fps="30">
-      <audio id="1" label="lagu.mp3" startTime="0" endTime="3000"><media uri="content://x/lagu.mp3" /></audio>
-      <shape id="2" label="foto1.jpg" s=".rect" startTime="0" endTime="3000">
-        <transform><location><kf t="0" v="540,960,0" /><kf t="1" v="540,860,0" /></location>
-        <scale><kf t="0" v="1,1" /><kf t="0.5" v="1.25,1.25" /><kf t="1" v="1,1" /></scale>
-        <rotation><kf t="0" v="0" /><kf t="1" v="8" /></rotation></transform>
-        <property name="size" type="vec2" value="1080,1920" />
-        <fillImage uri="content://x/foto1.jpg" />
-        <effect id="com.alightcreative.effects.shake" />
-      </shape>
-      <text id="3" startTime="0" endTime="3000" size="90">
-        <transform><location value="540,300,0" /></transform>
-        <fillColor value="#ffffffff" /><content>FIKMOTION JJ</content>
-      </text></scene>`;
-    const preset = bot.parseAmPreset(amXml);
-    assert.strictEqual(preset.title, "JJ Test");
-    assert.strictEqual(preset.width, 1080);
-    assert.strictEqual(preset.durationMs, 3000);
-    assert.deepStrictEqual(preset.slots.map((x) => x.name), ["Audio 1", "Foto 1"], "slot audio+foto terdeteksi");
-    assert.deepStrictEqual(preset.unsupportedEffects, ["shake"], "efek tak didukung dicatat jujur");
-    assert.throws(() => bot.parseAmPreset("<html></html>"), /bukan preset/, "bukan XML preset ditolak");
-    assert.throws(() => bot.parseAmPreset(amXml.replace('totalTime="3000"', 'totalTime="90000"')),
-      /terlalu panjang/, "preset >60 detik ditolak");
-    const expr = bot.amTrackExpr(preset.layers[1].transform.scale, 0, preset.layers[1], 1);
-    assert.ok(expr.includes("if(lt(t,"), "ekspresi keyframe piecewise dibuat");
-    assert.strictEqual(bot.amMediaFromMessage({ photo: [{ file_id: "p1" }] }).kind, "photo");
-    assert.strictEqual(bot.amMediaFromMessage({ document: { file_id: "d1", file_name: "preset.xml" } }).kind, "xml");
-    assert.ok(JSON.stringify(bot.featureMenuRows({ id: 222, role: "user" })).includes("Render Preset AM"),
-      "menu Fitur memuat Render Preset AM");
-    if (bot.amFfmpegPath()) {
-      const os = require("os"), path = require("path");
-      const { spawnSync } = require("child_process");
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fikmotion-am-test-"));
-      const foto = path.join(dir, "foto.jpg"), lagu = path.join(dir, "lagu.mp3"), out = path.join(dir, "out.mp4");
-      spawnSync(bot.amFfmpegPath(), ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x3366cc:s=720x1280", "-frames:v", "1", foto]);
-      spawnSync(bot.amFfmpegPath(), ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:a", "libmp3lame", lagu]);
-      const built = bot.buildAmRenderArgs(preset, new Map([[0, lagu], [1, foto]]), 360, out);
-      assert.strictEqual(built.outH, 360);
-      const fc = built.args[built.args.indexOf("-filter_complex") + 1];
-      assert.ok(fc.includes("overlay=") && fc.includes("drawtext=") && fc.includes("amix="),
-        "filter render memuat overlay+drawtext+amix");
-      const run = spawnSync(bot.amFfmpegPath(), built.args, { encoding: "utf8", timeout: 120000 });
-      assert.strictEqual(run.status, 0, "render sample ffmpeg harus sukses: " + String(run.stderr || "").slice(-500));
-      assert.ok(fs.existsSync(out) && fs.statSync(out).size > 10000, "hasil render sample ada isinya");
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    assert.ok(!JSON.stringify(bot.featureMenuRows({ id: 222, role: "user" })).includes("Render Preset AM"),
+      "menu Fitur tidak lagi memuat Render Preset AM");
+    assert.strictEqual(bot.parseAmPreset, undefined, "parser preset render sudah dihapus");
+    assert.strictEqual(bot.amFfmpegPath, undefined, "mesin render ffmpeg sudah dihapus");
+    assert.ok(!src.includes('"am:menu"') && !src.includes('"/amgo"') && !src.includes("@ffmpeg-installer"),
+      "callback/command/dependency render preset sudah dihapus");
+    assert.ok(JSON.stringify(bot.featureMenuRows({ id: 222, role: "user" })).includes("Mini Game Gratis"),
+      "mini games tetap ada setelah render preset dihapus");
+    const uiRows = bot.userMenuRows({ id: 222, role: "user" });
+    assert.ok(uiRows.slice(0, 3).flat().every((b) => b.style === "primary"),
+      "tombol kategori menu utama biru primary gaya referensi");
+    assert.ok(bot.featureMenuRows({ id: 222, role: "user" }).slice(0, 7).flat().every((b) => b.style === "primary"),
+      "tombol kategori Fitur biru primary dua kolom");
+    const uiDash = bot.dashboardRich({ id: 222, name: "Uji", username: "uji", role: "user", bonus: 0, usedToday: 0, totalUsed: 0, history: [] }, true);
+    for (const label of ["Info / Data", "Akun", "Paket / Limit", "Total Fitur", "Panduan singkat", "<details", 'src="tg://photo?id=banner"'])
+      assert.ok(uiDash.rich.includes(label), `UI rich referensi wajib ada ${label}`);
+    assert.ok(!uiDash.rich.includes("<blockquote"), "UI rich tanpa quote");
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host
