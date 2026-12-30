@@ -12,6 +12,25 @@ const supervisor = require("./start.js");
 const { esc, quotaOf, isAdmin, PROVIDERS, userMenuRows } = bot;
 // Log console berwarna diuji khusus di bloknya; mock lain tidak perlu spam stdout test.
 bot._setConsoleLogForTest(() => {});
+// Parser tombol pill di dalam Rich Message (tg-button-row/tg-button).
+// Body plain fallback tetap dibaca dari inline_keyboard.
+const decodeEnt = (v) => String(v ?? "").replace(/&quot;/g, '"').replace(/&lt;/g, "<")
+  .replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+function richBtnRows(body) {
+  if (body?.reply_markup?.inline_keyboard) return body.reply_markup.inline_keyboard;
+  const html = typeof body === "string" ? body : String(body?.rich_message?.html || "");
+  return [...html.matchAll(/<tg-button-row>([\s\S]*?)<\/tg-button-row>/g)].map((row) =>
+    [...row[1].matchAll(/<tg-button\s+([^>]*)>([\s\S]*?)<\/tg-button>/g)].map((m) => {
+      const attrs = {};
+      for (const a of m[1].matchAll(/(\w+)="([^"]*)"/g)) attrs[a[1]] = decodeEnt(a[2]);
+      const b = { text: decodeEnt(m[2].replace(/<[^>]+>/g, "")), style: attrs.style };
+      if (attrs.type === "callback_data") b.callback_data = attrs.data;
+      if (attrs.type === "url") b.url = attrs.url;
+      if (attrs.type === "copy_text") b.copy_text = { text: attrs.text };
+      return b;
+    }));
+}
+const richBtns = (body) => richBtnRows(body).flat();
 assert.strictEqual(esc("<b>&"), "&lt;b&gt;&amp;");
 assert.strictEqual(isAdmin(111), true);
 assert.strictEqual(isAdmin(222), false);
@@ -73,17 +92,24 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.strictEqual(sent.message_id, 7);
   assert.strictEqual(calls[0][0], "sendRichMessage");
   assert.strictEqual(calls[0][1].chat_id, 999);
-  assert.strictEqual(calls[0][1].rich_message.html, rich);
-  assert.deepStrictEqual(calls[0][1].reply_markup, { inline_keyboard: rows });
+  assert.strictEqual(calls[0][1].rich_message.html,
+    '<img src="tg://photo?id=banner" alt="FIKMOTION PREMIUM">' + rich +
+    '<tg-button-row><tg-button type="callback_data" style="primary" data="menu">Kembali</tg-button></tg-button-row>');
+  assert.deepStrictEqual(calls[0][1].rich_message.media,
+    [{ id: "banner", media: { type: "photo", media: bot.bannerMediaSource() } }],
+    "semua layar rich membawa media binding banner");
+  assert.ok(!("reply_markup" in calls[0][1]), "tombol rich di dalam pesan, tanpa inline keyboard bawah");
 
   // Mock editMessageText rich_message (tanpa text, saling eksklusif)
   calls.length = 0;
   await bot.editRichUsing(okApi, async () => { throw new Error("fallback edit tidak boleh jalan"); }, 999, 7, rich, "fallback", rows);
   assert.strictEqual(calls[0][0], "editMessageText");
   assert.strictEqual(calls[0][1].message_id, 7);
-  assert.strictEqual(calls[0][1].rich_message.html, rich);
+  assert.ok(calls[0][1].rich_message.html.includes('src="tg://photo?id=banner"'), "edit rich banner tetap nempel");
+  assert.ok(Array.isArray(calls[0][1].rich_message.media), "edit rich media binding banner");
+  assert.ok(calls[0][1].rich_message.html.includes("<tg-button-row>"), "edit rich tombol pill di dalam pesan");
   assert.ok(!("text" in calls[0][1]), "edit rich tidak boleh kirim text");
-  assert.deepStrictEqual(calls[0][1].reply_markup, { inline_keyboard: rows });
+  assert.ok(!("reply_markup" in calls[0][1]), "edit rich tanpa inline keyboard bawah");
 
   // Fallback otomatis bila sendRichMessage gagal
   const failApi = async () => { throw new Error("Bad Request: rich ditolak"); };
@@ -92,10 +118,23 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   assert.strictEqual(fb.message_id, 8);
   assert.deepStrictEqual(fallbackArgs, [999, "<b>Fallback</b>", rows]);
 
-  // Fallback edit rich -> edit HTML lama
-  let editFallbackArgs = null;
-  await bot.editRichUsing(failApi, async (...a) => { editFallbackArgs = a; return {}; }, 999, 7, rich, "<b>Fallback</b>", rows);
-  assert.deepStrictEqual(editFallbackArgs, [999, 7, "<b>Fallback</b>", rows]);
+  // Edit rich gagal menempelkan banner: hapus pesan lama, kirim rich
+  // baru yang tetap ada banner + pill (bukan edit plain tanpa banner).
+  const replaceCalls = [];
+  const editFailApi = async (method, body) => {
+    replaceCalls.push([method, body]);
+    if (method === "editMessageText") throw new Error("Bad Request: media tidak bisa ditempel");
+    return { message_id: 9 };
+  };
+  const replaced = await bot.editRichUsing(editFailApi,
+    async () => { throw new Error("edit plain tidak boleh jalan"); }, 999, 7, rich, "<b>Fallback</b>", rows);
+  assert.strictEqual(replaced.message_id, 9);
+  assert.deepStrictEqual(replaceCalls.map(([m]) => m),
+    ["editMessageText", "deleteMessage", "sendRichMessage"], "edit gagal -> ganti rich baru");
+  assert.ok(replaceCalls[2][1].rich_message.html.includes('src="tg://photo?id=banner"') &&
+    replaceCalls[2][1].rich_message.html.includes("<tg-button-row>") &&
+    Array.isArray(replaceCalls[2][1].rich_message.media), "rich pengganti ada banner + pill");
+  assert.ok(!("reply_markup" in replaceCalls[2][1]), "rich pengganti tanpa inline keyboard bawah");
 
   // --- Mock layanan upstream langsung: header, endpoint, body, error generik ---
   const dsCalls = [];
@@ -180,7 +219,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   const navText = JSON.stringify(navCalls);
   // Label menu admin "Pengaturan API & Token" memang boleh untuk admin;
   // selain label itu payload navigasi tetap bersih istilah upstream.
-  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(navText.replace(/Pengaturan API & Token/g, "").replace(/adm:api/g, "")),
+  assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(navText.replace(/Pengaturan API &(?:amp;)? Token/g, "").replace(/adm:api/g, "")),
     "payload navigasi harus bersih");
   assert.ok(navText.includes("Server") && navText.includes("gangguan"), "status tanpa kunci = Server gangguan");
 
@@ -537,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.31.0-ui-rich-button");
+    assert.strictEqual(bot.BOT_VERSION, "1.32.0-rich-buttons-inside");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -867,7 +906,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(events[0][1].draft_id > 0 && events[0][1].draft_id === events[2][1].draft_id,
       "draft_id wajib sama supaya perubahan dianimasikan");
     assert.ok(events[2][1].rich_message.html.includes("Menu Ready \u2713"));
-    assert.ok(events[4][1].rich_message.html.includes("<img") && events[4][1].reply_markup, "dashboard + tombol");
+    assert.ok(events[4][1].rich_message.html.includes("<img") && events[4][1].rich_message.html.includes("<tg-button-row>") && !("reply_markup" in events[4][1]), "dashboard tombol pill di dalam rich");
 
     // Dashboard final = sendRichMessage banner+rich+button, BUKAN sendPhoto.
     const richCalls = [];
@@ -881,11 +920,12 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       [{ id: "banner", media: { type: "photo", media: bot.bannerMediaSource() } }],
       "payload sendRichMessage dashboard berisi media binding banner");
     assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
+    assert.ok(!("reply_markup" in richCalls[0][1]), "dashboard tanpa inline keyboard bawah");
     assert.deepStrictEqual(
-      richCalls[0][1].reply_markup.inline_keyboard.map((r) => r.length), [2, 2, 2, 1],
-      "dashboard user layout kategori biru dua kolom gaya referensi");
+      richBtnRows(richCalls[0][1]).map((r) => r.length), [2, 2, 2, 1],
+      "dashboard user layout pill biru dua kolom di dalam rich");
 
-    // Gambar di rich ditolak: retry rich tanpa gambar (rich tidak hilang).
+    // Kirim pertama ditolak: retry rich tetap membawa banner (tidak hilang).
     const retryCalls = [];
     await bot.sendDashboard(777, user, {
       apiFn: async (method, body) => {
@@ -896,7 +936,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     });
     assert.strictEqual(retryCalls.length, 2);
     assert.strictEqual(retryCalls[1][0], "sendRichMessage", "retry tetap rich");
-    assert.ok(!retryCalls[1][1].rich_message.html.includes("<img"), "retry tanpa gambar");
+    assert.ok(retryCalls[1][1].rich_message.html.includes('src="tg://photo?id=banner"'), "retry banner tetap nempel");
     assert.ok(retryCalls[1][1].rich_message.html.includes("Premium Dashboard"), "retry rich lengkap");
 
     // Rich benar-benar ditolak: plain HTML terakhir, button tetap ada.
@@ -922,7 +962,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       apiFn: async (method, body) => { adminCalls.push([method, body]); return { message_id: 53 }; },
     });
     assert.strictEqual(adminCalls[0][0], "sendRichMessage");
-    const adminBtns = adminCalls[0][1].reply_markup.inline_keyboard.flat();
+    const adminBtns = richBtns(adminCalls[0][1]);
     assert.ok(adminBtns.some((b) => b.callback_data === "gen"), "admin start ada menu user generate");
     assert.ok(adminBtns.some((b) => b.text === "Menu Admin" && b.callback_data === "adm"),
       "admin start ada button Menu Admin");
@@ -940,7 +980,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const adminStartFinal = adminStartEvents.at(-1)[1];
     assert.ok(adminStartFinal.rich_message.html.includes("Panduan singkat"), "animasi admin berakhir dashboard user");
     assert.ok(!adminStartFinal.rich_message.html.includes("Menu Admin Siap"), "animasi admin bukan menu admin");
-    const adminStartBtns = adminStartFinal.reply_markup.inline_keyboard.flat();
+    const adminStartBtns = richBtns(adminStartFinal);
     assert.ok(adminStartBtns.some((b) => b.callback_data === "gen"), "animasi admin menu user");
     assert.ok(adminStartBtns.some((b) => b.callback_data === "adm"), "animasi admin button Menu Admin");
     assert.ok(!adminStartBtns.some((b) => b.callback_data === "adm:users"), "animasi admin tidak langsung menu admin");
@@ -962,8 +1002,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     roleCalls.length = 0;
     await clickRole("menu", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
     roleHtml = JSON.stringify(roleCalls);
-    assert.ok(roleHtml.includes("Premium Dashboard") && roleHtml.includes('"Generate"') &&
-      roleHtml.includes("Aktivasi Email Sendiri") && roleHtml.includes('"Fitur"'),
+    assert.ok(roleHtml.includes("Premium Dashboard") && roleHtml.includes(">Generate<") &&
+      roleHtml.includes("Aktivasi Email Sendiri") && roleHtml.includes(">Fitur<"),
       "Menu User kembali ke menu user biasa 3 button");
     assert.ok(roleHtml.includes("Menu Admin"), "balik menu user tetap ada button Menu Admin");
     roleCalls.length = 0;
@@ -1106,17 +1146,25 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Submenu Fitur: semua fitur lama ada, navigasi edit satu pesan rich.
     await click("features");
     let html = JSON.stringify(calls);
-    for (const label of ["Fitur FIKMOTION", "Cek Status Premium", "Profil & Limit", "Riwayat",
+    for (const label of ["Fitur FIKMOTION", "Cek Status Premium", "Profil &amp; Limit", "Riwayat",
       "Inbox", "Status Server", "Cek ID", "Transfer Limit", "Referral", "Panduan", "FAQ", "Naik Role", "Web FIKMOTION", "Menu Utama"])
       assert.ok(html.includes(label), `submenu Fitur wajib ada ${label}`);
     assert.ok(calls.some(([m, b]) => m === "editMessageText" && b.rich_message), "submenu Fitur rich satu pesan");
+    const featCall = calls.filter(([m]) => m === "editMessageText").at(-1)[1];
+    assert.ok(featCall.rich_message.html.includes('src="tg://photo?id=banner"'), "Fitur banner tetap nempel setelah klik");
+    assert.ok(Array.isArray(featCall.rich_message.media), "Fitur media binding banner");
+    assert.ok(featCall.rich_message.html.includes("<tg-button-row>"), "Fitur tombol pill di dalam rich");
+    assert.ok(!("reply_markup" in featCall), "Fitur tanpa inline keyboard bawah");
+    assert.deepStrictEqual(richBtnRows(featCall).map((r) => r.length),
+      bot.featureMenuRows(bot.db.users["777001"]).map((r) => r.length), "layout Fitur dua kolom/full-width terjaga");
+    assert.ok(richBtns(featCall).some((b) => b.text === "Web FIKMOTION" && b.url), "Fitur tombol URL rich");
     const featBtns = bot.featureMenuRows(bot.db.users["777001"]).flat();
     assert.ok(featBtns.some((b) => b.text === "Transfer Limit" && b.callback_data === "transfer"), "Transfer Limit ada di menu Fitur");
     assert.ok(featBtns.some((b) => b.text === "Cek ID" && b.callback_data === "idmenu"), "Cek ID ada di menu Fitur");
     // Menu Cek ID: pilihan Saya / User Lain.
     calls.length = 0;
     await click("idmenu");
-    const idMenuBtns = calls.filter(([m]) => m === "editMessageText").at(-1)[1].reply_markup.inline_keyboard.flat();
+    const idMenuBtns = richBtns(calls.filter(([m]) => m === "editMessageText").at(-1)[1]);
     assert.ok(idMenuBtns.some((b) => b.text === "Cek ID Saya" && b.callback_data === "myid"), "menu Cek ID ada Cek ID Saya");
     assert.ok(idMenuBtns.some((b) => b.text === "Cek ID User Lain" && b.callback_data === "idother"), "menu Cek ID ada Cek ID User Lain");
     assert.ok(!idMenuBtns.some((b) => /transfer/i.test(b.text)), "menu Cek ID tanpa Transfer Limit");
@@ -1151,7 +1199,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(calls[0][1].rich_message.html.includes("tg://user?id=777001"), "log mention bisa diklik");
     assert.ok(calls[0][1].rich_message.html.includes(">Baru Uji</a>"), "log cukup nama bisa diklik");
     assert.ok(!calls[0][1].rich_message.html.includes("@baruuji"), "log channel tanpa username");
-    const logBtns = calls[0][1].reply_markup.inline_keyboard.flat();
+    const logBtns = richBtns(calls[0][1]);
     assert.ok(logBtns.some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
       "log channel ada button Generate Sekarang ke bot");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(calls[0][1].rich_message.html), "log bersih");
@@ -1198,10 +1246,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "log generate nama klik tanpa username");
     const genLogCall = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
       b.rich_message.html.includes("Generate Berhasil"));
-    assert.ok(genLogCall[1].reply_markup.inline_keyboard.flat()
+    assert.ok(richBtns(genLogCall[1])
       .some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
       "log generate berhasil ada button Generate Sekarang");
-    const resultBtns = calls.filter(([m, b]) => b.chat_id === 777001).at(-1)[1].reply_markup.inline_keyboard.flat();
+    const resultBtns = richBtns(calls.filter(([m, b]) => b.chat_id === 777001).at(-1)[1]);
     assert.ok(resultBtns.some((b) => b.text === "Channel Log" && b.url === "https://t.me/fikmotionlog"),
       "hasil generate berhasil ada button Channel Log");
     assert.ok(!logHtml.includes("loguji@akunlama.com"), "log tidak membocorkan email akun");
@@ -1241,7 +1289,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(html.includes("Satpam Join") && html.includes("Belum join"), "belum join tampil satpam rich");
     assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.rich_message.html.includes("Satpam Join")),
       "satpam wajib rich message");
-    let btns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    let btns = richBtns(calls.at(-1)[1]);
     assert.ok(btns.some((b) => b.text === "Join Channel Uji" && b.url === "https://t.me/chanuji"), "button join channel");
     assert.ok(btns.some((b) => b.callback_data === "fj:check"), "button Sudah Join / Cek Lagi");
     assert.ok(!btns.some((b) => b.callback_data === "gen"), "belum join tidak dapat menu");
@@ -1256,7 +1304,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await clickAs("fj:check", fSatpam);
     await new Promise((r) => setTimeout(r, 30));
     html = JSON.stringify(calls);
-    assert.ok(html.includes('"Generate"'), "sudah join lolos ke menu utama");
+    assert.ok(html.includes(">Generate<"), "sudah join lolos ke menu utama");
     assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
       String(b.rich_message?.html || "").includes("Pengguna Bergabung")),
       "pengguna bergabung tidak boleh masuk log channel");
@@ -1279,7 +1327,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     memberStatus = "member";
     calls.length = 0;
     await clickAs("fj:check", fSatpam);
-    assert.ok(JSON.stringify(calls).includes('"Generate"'), "join lagi lolos lagi");
+    assert.ok(JSON.stringify(calls).includes(">Generate<"), "join lagi lolos lagi");
     // Admin bypass walau belum join.
     memberStatus = "left";
     calls.length = 0;
@@ -1289,7 +1337,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     memberError = "getChatMember: Bad Request: chat not found";
     calls.length = 0;
     await bot.handleText({ from: { id: 888002, first_name: "Lolos Uji" }, chat: { id: 888002 }, text: "/start" });
-    assert.ok(JSON.stringify(calls).includes('"Generate"'), "cek gagal tidak mengunci user");
+    assert.ok(JSON.stringify(calls).includes(">Generate<"), "cek gagal tidak mengunci user");
     memberError = null;
     // Admin tambah/hapus satpam dari menu admin; config tidak bisa dihapus.
     const fAdmin = { id: 111, first_name: "Admin" };
@@ -1297,7 +1345,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await clickAs("adm:fj", fAdmin);
     html = JSON.stringify(calls);
     assert.ok(html.includes("Channel Uji") && html.includes("Config"), "list satpam config tampil");
-    btns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    btns = richBtns(calls.at(-1)[1]);
     assert.ok(!btns.some((b) => String(b.callback_data || "").includes("adm:fj:del:-100111")),
       "satpam config tidak ada button hapus");
     await clickAs("adm:fj:add", fAdmin);
@@ -1339,7 +1387,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       "https://t.me/fikmotionbot?start=ref_888010", "1 limit", "5 poin", "3 limit", "10 poin",
       "5 limit", "12 poin", "10 limit", "15 poin"])
       assert.ok(html.includes(label), `menu referral wajib ada ${label}`);
-    btns = calls.at(-1)[1].reply_markup.inline_keyboard.flat();
+    btns = richBtns(calls.at(-1)[1]);
     assert.ok(btns.some((b) => b.copy_text?.text === "https://t.me/fikmotionbot?start=ref_888010"),
       "button salin link referral");
     assert.ok(btns.some((b) => String(b.url || "").startsWith("https://t.me/share/url")), "button bagikan referral");
@@ -1592,7 +1640,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.ok(html.includes("Leaderboard") && html.includes("tg://user?id=777001"), `leaderboard ${cat} mention clickable`);
       assert.ok(!html.includes("redeemer_secret"), `leaderboard ${cat} tanpa username`);
       assert.ok(html.includes("(Kamu)"), `leaderboard ${cat} peringkat sendiri ditandai`);
-      assert.ok(html.includes('"text":"Back"') && html.includes('"text":"Next"') && html.includes("Halaman 1/"), `leaderboard ${cat} Back/Next + halaman`);
+      assert.ok(html.includes(">Back<") && html.includes(">Next<") && html.includes("Halaman 1/"), `leaderboard ${cat} Back/Next + halaman`);
       assert.ok(html.includes("lb:ref:0") && html.includes("lb:gen:0") && html.includes("lb:magic:0") && html.includes("lb:points:0"), `leaderboard ${cat} tombol kategori`);
     }
     calls.length = 0;
@@ -1674,7 +1722,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
         String(b.rich_message?.html || "").includes("Kode Redeem Baru") &&
         String(b.rich_message?.html || "").includes("BCST10"));
       assert.ok(logBaru, "log channel Kode Redeem Baru terkirim rich");
-      const logBaruBtns = logBaru[1].reply_markup.inline_keyboard.flat();
+      const logBaruBtns = richBtns(logBaru[1]);
       assert.ok(logBaruBtns.some((b) => b.text === "Redeem Sekarang" &&
         b.url === "https://t.me/fikmotionbot?start=redeem_BCST10" && b.style === "success"),
         "log Kode Redeem Baru button deep link langsung redeem");
@@ -1684,7 +1732,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.ok(sample.rich_message.html.includes("<code>BCST10</code>"), "broadcast berisi kode tap-copy");
       assert.ok(sample.rich_message.html.includes("3 poin") && sample.rich_message.html.includes("10 user") &&
         sample.rich_message.html.includes("WIB"), "broadcast hadiah/kuota/kedaluwarsa tampil");
-      const flatBtns = sample.reply_markup.inline_keyboard.flat();
+      const flatBtns = richBtns(sample);
       const redeemBtn = flatBtns.find((b) => b.text === "Redeem Sekarang");
       assert.ok(redeemBtn && redeemBtn.callback_data === "redeem:use:BCST10" && redeemBtn.style === "success",
         "button Redeem Sekarang berwarna langsung redeem");
@@ -1727,7 +1775,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       const logDitukar = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
         String(b.rich_message?.html || "").includes("Kode Redeem Ditukar"));
       assert.ok(logDitukar, "log Kode Redeem Ditukar terkirim");
-      assert.ok(logDitukar[1].reply_markup.inline_keyboard.flat()
+      assert.ok(richBtns(logDitukar[1])
         .some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
         "log Kode Redeem Ditukar tetap button Generate Sekarang");
       await textAs("/start redeem_BCST10", dlFrom);
@@ -2189,7 +2237,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "abc" });
     assert.ok(JSON.stringify(calls).includes("Jumlah tidak valid"), "jumlah invalid ditolak");
     await bot.handleText({ from: { id: 880106, first_name: "Uji 880106" }, chat: { id: 880106 }, text: "6" });
-    const confirmBtn = calls.flatMap(([, b]) => b.reply_markup?.inline_keyboard?.flat() || [])
+    const confirmBtn = calls.flatMap(([, b]) => richBtns(b))
       .find((b) => String(b.callback_data || "").startsWith("tf:ok:"));
     assert.ok(confirmBtn, "preview ada tombol Submit");
     assert.strictEqual(confirmBtn.text, "Submit", "tombol Submit");
@@ -2200,7 +2248,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       message: { chat: { id: 880110 }, message_id: 900 }, data: "transfer" });
     calls.length = 0;
     await bot.handleText({ from: { id: 880110, first_name: "Uji 880110" }, chat: { id: 880110 }, text: "880107 3" });
-    assert.ok(calls.flatMap(([, b]) => b.reply_markup?.inline_keyboard?.flat() || [])
+    assert.ok(calls.flatMap(([, b]) => richBtns(b))
       .some((b) => b.text === "Submit"), "shortcut id jumlah ke preview Submit");
     calls.length = 0;
     await bot.handleCallback({ id: "cb-tf-ok", from: { id: 880106, first_name: "Uji 880106" },
@@ -2328,8 +2376,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       richPayload.html.includes("DC - 5") && richPayload.html.includes("Estimasi Buat") &&
       richPayload.html.includes("<footer>"), "tabel rich ID/DC/estimasi/footer");
     assert.ok(!JSON.stringify(richPayload).includes("TOKEN_UJI"), "rich kartu tanpa token");
-    const richBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
-    assert.ok(richBtns.some((b) => b.copy_text?.text === "880201"), "tombol Salin ID tetap jalan di kartu rich");
+    const cardBtns = richBtns(JSON.parse(sentForms[0][1].get("rich_message")).html);
+    assert.ok(cardBtns.some((b) => b.copy_text?.text === "880201"), "tombol Salin ID tetap jalan di kartu rich");
     // Tanpa foto profil: banner tetap digenerate dengan inisial.
     bot._setTgForTest(async (method, body) => {
       calls.push([method, body]);
@@ -2479,7 +2527,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const targetCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(targetCaption.includes("8647070655") && targetCaption.includes("DC - 5") &&
       targetCaption.includes("Estimasi Buat"), "rich target ID/DC/estimasi");
-    const targetBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
+    const targetBtns = richBtns(JSON.parse(sentForms[0][1].get("rich_message")).html);
     assert.ok(!targetBtns.some((b) => /transfer/i.test(b.text)), "kartu ID user lain tanpa Transfer Limit");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "8647070655"), "copy ID target");
     assert.ok(targetBtns.some((b) => b.copy_text?.text === "@archivefikk"), "copy username target");
@@ -2608,8 +2656,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     });
     calls.length = 0;
     await bot.showIdPicker(880201, null, prem);
-    const pickerMsg = calls.find(([m, b]) => m === "sendMessage" && b.reply_markup?.keyboard);
-    assert.ok(pickerMsg, "showIdPicker mengirim reply keyboard");
+    const pickerMsg = calls.find(([m, b]) => m === "sendRichMessage" && b.reply_markup?.keyboard);
+    assert.ok(pickerMsg, "showIdPicker rich banner + reply keyboard");
+    assert.ok(pickerMsg[1].rich_message.html.includes('src="tg://photo?id=banner"') &&
+      Array.isArray(pickerMsg[1].rich_message.media), "picker banner nempel");
     assert.strictEqual(pickerMsg[1].reply_markup.keyboard.flat()[0].text, "Pilih User");
     // users_shared: user pilihan jadi kartu + keyboard ditutup + cache.
     sentForms.length = 0; calls.length = 0;
@@ -2647,7 +2697,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const groupCaption = String(sentForms[0][1].get("rich_message"));
     assert.ok(groupCaption.includes("-1001234567890") && groupCaption.includes("DC - 5") &&
       groupCaption.includes("Supergroup") && groupCaption.includes("1234"), "rich group ID/DC/tipe/member");
-    const groupBtns = JSON.parse(sentForms[0][1].get("reply_markup")).inline_keyboard.flat();
+    const groupBtns = richBtns(JSON.parse(sentForms[0][1].get("rich_message")).html);
     assert.ok(groupBtns.some((b) => b.copy_text?.text === "-1001234567890"), "copy chat ID group");
     assert.ok(groupBtns.some((b) => b.text.includes("Pilih") && b.callback_data === "idpicker"), "kartu group ada Pilih Chat");
     const groupInfo = bot.chatIdCardInfo({ chat_id: -1001234567890, title: "Group Uji", username: "groupuji" },
@@ -3044,9 +3094,10 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Layout tombol di payload /start: [2,2,2,1] tanpa channel log url.
     vCalls.length = 0;
     await bot.handleText({ from: fBanner, chat: { id: fBanner.id }, text: "/start" });
-    const menuCall = vCalls.find(([m, b]) => m === "sendRichMessage" && b.reply_markup);
-    assert.deepStrictEqual(menuCall[1].reply_markup.inline_keyboard.map((r) => r.length), [2, 2, 2, 1],
-      "payload /start layout kategori biru dua kolom");
+    const menuCall = vCalls.find(([m, b]) => m === "sendRichMessage" && b.rich_message?.html?.includes("<tg-button-row>"));
+    assert.ok(!("reply_markup" in menuCall[1]), "payload /start tanpa inline keyboard bawah");
+    assert.deepStrictEqual(richBtnRows(menuCall[1]).map((r) => r.length), [2, 2, 2, 1],
+      "payload /start layout pill biru dua kolom di dalam rich");
 
     bot.cfg.forceJoin = savedForceJoin;
     bot.db.settings.maintenance = savedMaint2;
@@ -3220,6 +3271,35 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     for (const label of ["Info / Data", "Akun", "Paket / Limit", "Total Fitur", "Panduan singkat", "<details", 'src="tg://photo?id=banner"'])
       assert.ok(uiDash.rich.includes(label), `UI rich referensi wajib ada ${label}`);
     assert.ok(!uiDash.rich.includes("<blockquote"), "UI rich tanpa quote");
+    const pillHtml = bot.richButtonRows([
+      [bot.btn("Generate", "gen", "primary"), bot.urlBtn("Channel Log", "https://t.me/fikmotionlog", "success")],
+      [bot.copyBtn("Salin ID", "123")],
+    ]);
+    assert.ok(pillHtml.includes('<tg-button type="callback_data" style="primary" data="gen">Generate</tg-button>'), "pill callback");
+    assert.ok(pillHtml.includes('<tg-button type="url" style="success" url="https://t.me/fikmotionlog">Channel Log</tg-button>'), "pill url");
+    assert.ok(pillHtml.includes('<tg-button type="copy_text" style="success" text="123">Salin ID</tg-button>'), "pill copy_text");
+    // Banner + pill di semua target Kembali: Fitur, Menu Utama, Cek ID,
+    // dan cancel picker balik ke menu Cek ID.
+    const backCalls = [];
+    bot._setTgForTest(async (method, body) => { backCalls.push([method, body]); return { message_id: 4242 }; });
+    const backUser = { id: 222, name: "Uji", username: "uji", role: "user", lang: "id",
+      bonus: 0, usedToday: 0, totalUsed: 0, history: [] };
+    const assertBannerPill = (label) => {
+      const call = backCalls.filter(([m, b]) => b.rich_message).at(-1);
+      assert.ok(call, `${label} rich`);
+      assert.ok(call[1].rich_message.html.includes('src="tg://photo?id=banner"'), `${label} banner`);
+      assert.ok(Array.isArray(call[1].rich_message.media), `${label} media binding banner`);
+      assert.ok(call[1].rich_message.html.includes("<tg-button-row>"), `${label} pill di dalam rich`);
+      assert.ok(!call[1].reply_markup?.inline_keyboard, `${label} tanpa inline keyboard persegi`);
+    };
+    await bot.showFeatures(222, 4242, backUser); assertBannerPill("Fitur");
+    backCalls.length = 0;
+    await bot.showMenu(222, 4242, backUser); assertBannerPill("Menu Utama");
+    backCalls.length = 0;
+    await bot.showIdMenu(222, 4242, backUser); assertBannerPill("Cek ID");
+    backCalls.length = 0;
+    await bot.cancelIdPicker(222, backUser); assertBannerPill("Cancel picker -> Cek ID");
+    bot._setTgForTest(null);
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host

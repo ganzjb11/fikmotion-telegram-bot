@@ -3,8 +3,9 @@
    Menu user dan admin terpisah total. Admin hanya dari ADMIN_IDS di
    config.js. Log/output memakai Telegram Rich Messages (sendRichMessage /
    editMessageText rich_message) dengan fallback otomatis ke HTML lama.
-   Navigasi tombol mengedit satu pesan yang sama. Semua tombol inline
-   berwarna (style primary / success / danger). Tanpa emoji. */
+   Navigasi tombol mengedit satu pesan yang sama. Tombol rich tertanam
+   di dalam pesan sebagai pill (tg-button-row/tg-button, Bot 10.3),
+   berwarna primary / success / danger. Tanpa emoji. */
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -13,7 +14,7 @@ const zlib = require("zlib");
 const os = require("os");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.31.0-ui-rich-button";
+const BOT_VERSION = "1.32.0-rich-buttons-inside";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -4253,7 +4254,7 @@ async function notifyPendingUpdateUsing(apiFn, dir) {
   try {
     sent = await apiFn("sendRichMessage", {
       chat_id: pending.chatId || pending.adminId,
-      rich_message: richMessage(cleanDisplay(rich)), reply_markup: kb(rows),
+      rich_message: richScreenMessage(rich, rows),
     });
   } catch {
     sent = await apiFn("sendMessage", {
@@ -4407,8 +4408,7 @@ async function sendLogChannelRich(richHtml, rows) {
     return await langAls.run({ lang: "id" }, async () => {
       const finalRows = typeof rows === "function" ? rows() : (rows || generateNowRows());
       return tg("sendRichMessage", {
-        chat_id: cfg.logChannelId, rich_message: richMessage(cleanDisplay(tr(richHtml))),
-        reply_markup: finalRows ? kb(finalRows) : undefined,
+        chat_id: cfg.logChannelId, rich_message: richMessage(richWithButtons(richHtml, finalRows)),
       });
     });
   } catch (e) {
@@ -5124,6 +5124,40 @@ const btn = (text, data, style) => ({ text: cleanDisplay(text), callback_data: d
 const urlBtn = (text, url, style = "primary") => ({ text: cleanDisplay(text), url, style });
 const copyBtn = (text, copy) => ({ text: cleanDisplay(text), copy_text: { text: String(copy).slice(0, 256) }, style: "success" });
 const kb = (rows) => ({ inline_keyboard: translateRows(rows) });
+// Tombol DI DALAM Rich Message (Bot 10.3): pill tg-button di dalam
+// tg-button-row, bukan inline keyboard persegi di bawah pesan. Callback
+// tetap datang sebagai callback_query biasa; URL dan copy_text juga
+// didukung. Inline keyboard hanya untuk fallback plain/foto/picker.
+const escAttr = (v) => esc(v).replace(/"/g, "&quot;");
+function richButtonRows(rows) {
+  if (!Array.isArray(rows) || !rows.length) return "";
+  return translateRows(rows).map((row) => {
+    const buttons = (Array.isArray(row) ? row : [row]).filter(Boolean).map((b) => {
+      const style = ["primary", "success", "danger", "link"].includes(b.style) ? b.style : "primary";
+      const label = esc(b.text || "");
+      if (b.callback_data != null)
+        return `<tg-button type="callback_data" style="${style}" data="${escAttr(b.callback_data)}">${label}</tg-button>`;
+      if (b.url)
+        return `<tg-button type="url" style="${style}" url="${escAttr(b.url)}">${label}</tg-button>`;
+      if (b.copy_text?.text != null)
+        return `<tg-button type="copy_text" style="${style}" text="${escAttr(b.copy_text.text)}">${label}</tg-button>`;
+      return `<tg-button type="disabled" style="${style}">${label}</tg-button>`;
+    }).join("");
+    return buttons ? `<tg-button-row>${buttons}</tg-button-row>` : "";
+  }).join("");
+}
+// HTML rich diterjemahkan/dibersihkan dulu, tombol ditempel sesudahnya
+// supaya data callback/URL/teks salin tidak ikut diterjemahkan.
+const richWithButtons = (richHtml, rows) => cleanDisplay(tr(richHtml)) + richButtonRows(rows);
+// Banner WAJIB di semua layar rich (menu, Fitur, submenu, tombol Kembali,
+// picker cancel, dll), bukan hanya /start. Media binding banner ditempel
+// di sendRichMessage maupun editMessageText rich_message; bila edit
+// ditolak, pesan lama diganti kiriman rich baru yang tetap ada banner.
+const richScreenHtml = (richHtml, rows) =>
+  (String(richHtml).includes('tg://photo?id=banner') ? "" : richBannerImg()) +
+  richWithButtons(richHtml, rows);
+const richScreenMessage = (richHtml, rows) =>
+  richMessage(richScreenHtml(richHtml, rows), bannerMediaBinding());
 // Jalur plain HANYA fallback bila Rich Message ditolak Telegram.
 async function sendPlain(chatId, text, rows) {
   return tg("sendMessage", { chat_id: chatId, text: cleanDisplay(tr(text)), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: rows ? kb(rows) : undefined });
@@ -5155,12 +5189,26 @@ const editPlain = (chatId, msgId, text, rows) => editUsing(tg, sendPlain, chatId
 // Rich Messages dengan fallback otomatis ke edit HTML pada pesan yang sama.
 // apiFn/fallbackFn bisa di-mock di test.
 async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, rows) {
+  const send = () => apiFn("sendRichMessage", {
+    chat_id: chatId, rich_message: richScreenMessage(richHtml, rows),
+  });
   try {
-    return await apiFn("sendRichMessage", {
-      chat_id: chatId, rich_message: richMessage(cleanDisplay(tr(richHtml))),
-      reply_markup: rows ? kb(rows) : undefined,
-    });
-  } catch { return fallbackFn(chatId, fallbackText, rows); }
+    const out = await send();
+    cacheBannerFileId(out);
+    return out;
+  } catch {
+    // file_id banner cache basi: buang, coba sekali lagi dari URL banner
+    // sebelum turun ke plain, supaya banner tidak hilang di layar mana pun.
+    if (bannerMediaSource() !== DASHBOARD_BANNER_URL) {
+      clearBannerFileIdCache();
+      try {
+        const out = await send();
+        cacheBannerFileId(out);
+        return out;
+      } catch {}
+    }
+    return fallbackFn(chatId, fallbackText, rows);
+  }
 }
 async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbackText, rows, sendFn) {
   const sendPlain = sendFn || ((c, t, r) => apiFn("sendMessage", {
@@ -5175,19 +5223,17 @@ async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbac
   };
   if (!msgId) return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows);
   try {
-    return await apiFn("editMessageText", {
-      chat_id: chatId, message_id: msgId, rich_message: richMessage(cleanDisplay(tr(richHtml))),
-      reply_markup: rows ? kb(rows) : undefined,
+    const out = await apiFn("editMessageText", {
+      chat_id: chatId, message_id: msgId, rich_message: richScreenMessage(richHtml, rows),
     });
+    cacheBannerFileId(out);
+    return out;
   } catch (e) {
     if (isNotModified(e)) return { message_id: msgId, not_modified: true };
-    if (isNotEditable(e)) return replaceWithRich();
-    // Rich ditolak: coba edit HTML lama di pesan yang sama. Bila itu pun
-    // gagal, jangan diam — ganti dengan rich baru.
-    try {
-      const out = await fallbackFn(chatId, msgId, fallbackText, rows);
-      if (out) return out;
-    } catch {}
+    // Edit tidak bisa menempelkan media banner / pesan lama tidak bisa
+    // diedit / rich ditolak: JANGAN turun ke edit plain tanpa banner.
+    // Hapus pesan lama lalu kirim rich baru (banner + pill button);
+    // plain hanya bila kiriman rich baru itu pun ditolak Telegram.
     return replaceWithRich();
   }
 }
@@ -7230,9 +7276,8 @@ function idCardRichHtml(info, pairs) {
 async function sendIdCardRich(chatId, png, richHtml, rows) {
   const form = new FormData();
   form.append("chat_id", String(chatId));
-  form.append("rich_message", JSON.stringify(richMessage(cleanDisplay(richHtml),
+  form.append("rich_message", JSON.stringify(richMessage(richWithButtons(richHtml, rows),
     [{ id: "card", media: { type: "photo", media: "attach://card" } }])));
-  form.append("reply_markup", JSON.stringify(kb(rows)));
   form.append("card", new Blob([png], { type: "image/png" }), "kartu-id-fikmotion.png");
   const r = await fetch(`https://api.telegram.org/bot${cfg.token}/sendRichMessage`,
     { method: "POST", body: form });
@@ -7305,8 +7350,21 @@ async function showIdPicker(chatId, msgId, u) {
     `<b>Pilih User</b> untuk kontak, <b>Pilih Bot</b> untuk bot, ` +
     `<b>Pilih Group</b> untuk group, <b>Pilih Channel</b> untuk channel.\n` +
     `Tekan <b>Batal</b> untuk kembali.`;
-  const m = await tg("sendMessage", { chat_id: chatId, text: cleanDisplay(text),
-    parse_mode: "HTML", disable_web_page_preview: true, reply_markup: idPickerKeyboard() });
+  let m;
+  try {
+    m = await tg("sendRichMessage", { chat_id: chatId,
+      rich_message: richScreenMessage(richDoc(richTitle("Pilih Chat"),
+        richP("Tekan tombol di bawah, lalu pilih dari daftar Telegram kamu."),
+        richList(["Pilih User untuk kontak", "Pilih Bot untuk bot",
+          "Pilih Group untuk group", "Pilih Channel untuk channel",
+          "Tekan Batal untuk kembali"]),
+        richFooter(nowWIB(Date.now()))), null),
+      reply_markup: idPickerKeyboard() });
+    cacheBannerFileId(m);
+  } catch {
+    m = await tg("sendMessage", { chat_id: chatId, text: cleanDisplay(text),
+      parse_mode: "HTML", disable_web_page_preview: true, reply_markup: idPickerKeyboard() });
+  }
   pending.set(u.id, { type: "id_picker", msgId: m?.message_id || null });
   if (msgId && msgId !== m?.message_id) { try { await tg("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {} }
   return m;
@@ -7975,8 +8033,7 @@ async function showMenu(chatId, msgId, u) {
   try {
     const out = await tg("editMessageText", {
       chat_id: chatId, message_id: msgId,
-      rich_message: richMessage(cleanDisplay(tr(view.rich)), view.media),
-      reply_markup: kb(view.rows),
+      rich_message: richScreenMessage(view.rich, view.rows),
     });
     cacheBannerFileId(out);
     return out;
@@ -8063,8 +8120,7 @@ async function sendDashboard(chatId, u, opts = {}) {
   }
   const sendBanner = (media) => apiFn("sendRichMessage", {
     chat_id: chatId,
-    rich_message: richMessage(cleanDisplay(tr(withBanner.rich)), media),
-    reply_markup: kb(withBanner.rows),
+    rich_message: richMessage(richScreenHtml(withBanner.rich, withBanner.rows), media),
   });
   try {
     const out = await sendBanner(withBanner.media);
@@ -8094,8 +8150,7 @@ async function sendRichWithBanner(chatId, richHtml, fallbackText, rows) {
   try {
     const out = await tg("sendRichMessage", {
       chat_id: chatId,
-      rich_message: richMessage(cleanDisplay(tr(richBannerImg() + richHtml)), bannerMediaBinding()),
-      reply_markup: rows ? kb(rows) : undefined,
+      rich_message: richScreenMessage(richHtml, rows),
     });
     cacheBannerFileId(out);
     return out;
@@ -8340,9 +8395,8 @@ async function broadcastSendOne(apiFn, draft, target) {
       const body = msg.text || msg.caption || "";
       await langAls.run({ lang: "id" }, () => apiFn("sendRichMessage", {
         chat_id: target.id,
-        rich_message: richMessage(richDoc(richTitle("Pengumuman FIKMOTION"),
-          richQuote(body), richFooter(nowWIB(Date.now())))),
-        reply_markup: kb(rows),
+        rich_message: richScreenMessage(richDoc(richTitle("Pengumuman FIKMOTION"),
+          richQuote(body), richFooter(nowWIB(Date.now()))), rows),
       }));
     } else {
       // Biasa / Rich-media: copyMessage menjaga entities premium/custom
@@ -9979,7 +10033,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
   dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
-  featureMenuRows, showFeatures, LANGS, LANG_NAMES, t, translateText, tr, curLang, langAls, langButtonLabel, showLanguage, deleteCommandMenu, COMMAND_MENU_SCOPES, COMMAND_MENU_LANGS, kb, translateRows, I18N_PHRASES, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
+  featureMenuRows, showFeatures, LANGS, LANG_NAMES, t, translateText, tr, curLang, langAls, langButtonLabel, showLanguage, deleteCommandMenu, COMMAND_MENU_SCOPES, COMMAND_MENU_LANGS, kb, translateRows, richButtonRows, richWithButtons, richScreenHtml, richScreenMessage, I18N_PHRASES, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
   setBotIdentity, ensureBotIdentity, _setBotIdentityForTest, resolveUsernameViaMtproto, _setMtprotoResolverForTest, normalizeMtprotoUser, disconnectMtproto, unresolvedUsernameError, estimateAccountYear, estimateAccountDate, estimateAccountDateLabel, estimateAccount, ACCOUNT_DATE_ANCHORS, parseTelegramFileId, dcFromFileId, profileColorFor, accountStatusLabel, premiumSignalFrom, fetchPremiumSignal, bannerDisplayName, bannerTextClean, idCardInfo, fetchIdCardData, fetchProfilePhotoFileId, decodeJpegImage, decodePngImage,
