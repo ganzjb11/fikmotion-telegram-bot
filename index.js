@@ -14,7 +14,7 @@ const zlib = require("zlib");
 const os = require("os");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.32.0-rich-buttons-inside";
+const BOT_VERSION = "1.33.0-tiktok-downloader";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -1412,6 +1412,22 @@ const I18N_PHRASES = {
  "Paket / Limit": {"en":"Plan / Limit","zh":"套餐 / 限额","ar":"الخطة / الحد"},
  "Total Fitur": {"en":"Total Features","zh":"功能总数","ar":"إجمالي الميزات"},
  "Panduan singkat": {"en":"Quick guide","zh":"快速指南","ar":"دليل سريع"},
+ "Generate: bot membuat akun baru yang Premium-nya langsung aktif. Tekan Generate, pilih provider, pilih jumlah, lalu simpan email hasil generate dan buka inbox-nya di bot untuk masuk Alight Motion.": {"en":"Generate: the bot creates a new account with Premium already active. Tap Generate, choose a provider and amount, then save the generated email and open its inbox in the bot to sign in to Alight Motion.","zh":"Generate：机器人会创建一个 Premium 已激活的新账户。点按 Generate，选择服务商和数量，然后保存生成的邮箱并在机器人中打开其收件箱，以登录 Alight Motion。","ar":"Generate: ينشئ البوت حسابًا جديدًا مع تفعيل Premium مباشرة. اضغط Generate، واختر المزود والعدد، ثم احفظ البريد الناتج وافتح صندوق بريده في البوت لتسجيل الدخول إلى Alight Motion."},
+ "Aktivasi Email Sendiri: Premium diaktifkan ke email kamu sendiri. Tekan Aktivasi Email Sendiri, kirim email kamu, buka inbox atau spam, salin link aktivasi dari Alight Motion, lalu kirim link itu balik ke bot. Yang dikirim link, bukan kode.": {"en":"Activate Own Email: Premium is activated on your own email. Tap Activate Own Email, send your email, open your inbox or spam, copy the activation link from Alight Motion, then send that link back to the bot. You send a link, not a code.","zh":"激活自己的邮箱：Premium 会激活到你自己的邮箱。点按激活自己的邮箱，发送你的邮箱，打开收件箱或垃圾邮件，复制 Alight Motion 的激活链接，再把链接发回机器人。发送的是链接，不是验证码。","ar":"تفعيل بريدك الإلكتروني: يتم تفعيل Premium على بريدك الخاص. اضغط تفعيل بريدك الإلكتروني، وأرسل بريدك، وافتح صندوق الوارد أو البريد المزعج، وانسخ رابط التفعيل من Alight Motion، ثم أرسل الرابط إلى البوت. ترسل رابطًا وليس رمزًا."},
+ "Bedanya: Generate adalah akun baru dari bot. Aktivasi Email Sendiri adalah email kamu sendiri yang menjadi Premium.": {"en":"The difference: Generate is a new account from the bot. Activate Own Email makes your own email Premium.","zh":"区别：Generate 是机器人给的新账户；激活自己的邮箱是让你的邮箱成为 Premium。","ar":"الفرق: Generate حساب جديد من البوت، وتفعيل بريدك الإلكتروني يجعل بريدك الخاص Premium."},
+ "Download TikTok: kirim /tt diikuti link TikTok, lalu pilih Video, Audio, Foto, atau Foto+Audio sebelum download.": {"en":"TikTok Download: send /tt followed by a TikTok link, then choose Video, Audio, Photo, or Photo+Audio before downloading.","zh":"TikTok 下载：发送 /tt 加 TikTok 链接，然后在下载前选择视频、音频、照片或照片+音频。","ar":"تنزيل TikTok: أرسل /tt متبوعًا برابط TikTok، ثم اختر فيديو أو صوت أو صورة أو صورة+صوت قبل التنزيل."},
+ "Download TikTok": {"en":"TikTok Download","zh":"TikTok 下载","ar":"تنزيل TikTok"},
+ "Video, audio, foto, atau foto+audio dari link TikTok": {"en":"Video, audio, photos, or photo+audio from a TikTok link","zh":"从 TikTok 链接获取视频、音频、照片或照片+音频","ar":"فيديو أو صوت أو صور أو صورة+صوت من رابط TikTok"},
+ "Kirim link TikTok ke chat ini, atau pakai perintah /tt diikuti link.": {"en":"Send a TikTok link to this chat, or use the /tt command followed by the link.","zh":"把 TikTok 链接发送到此聊天，或使用 /tt 命令加链接。","ar":"أرسل رابط TikTok إلى هذه المحادثة، أو استخدم أمر /tt متبوعًا بالرابط."},
+ "Pilih yang mau didownload. File belum didownload sebelum kamu memilih.": {"en":"Choose what to download. Nothing is downloaded before you choose.","zh":"选择要下载的内容。你选择之前不会下载文件。","ar":"اختر ما تريد تنزيله. لن يتم تنزيل أي ملف قبل اختيارك."},
+ "Foto": {"en":"Photo","zh":"照片","ar":"صورة"},
+ "Foto+Audio": {"en":"Photo+Audio","zh":"照片+音频","ar":"صورة+صوت"},
+ "Pilih resolusi video": {"en":"Choose video resolution","zh":"选择视频分辨率","ar":"اختر دقة الفيديو"},
+ "Mengunduh dari TikTok...": {"en":"Downloading from TikTok...","zh":"正在从 TikTok 下载...","ar":"جارٍ التنزيل من TikTok..."},
+ "Download selesai": {"en":"Download complete","zh":"下载完成","ar":"اكتمل التنزيل"},
+ "Download Lagi": {"en":"Download Again","zh":"再次下载","ar":"تنزيل مجددًا"},
+ "Link TikTok tidak valid. Kirim link video atau foto TikTok yang benar.": {"en":"Invalid TikTok link. Send a valid TikTok video or photo link.","zh":"TikTok 链接无效。请发送正确的 TikTok 视频或照片链接。","ar":"رابط TikTok غير صالح. أرسل رابط فيديو أو صورة TikTok صحيحًا."},
+ "Sesi download kedaluwarsa. Kirim link TikTok lagi ya.": {"en":"Download session expired. Send the TikTok link again.","zh":"下载会话已过期。请重新发送 TikTok 链接。","ar":"انتهت جلسة التنزيل. أرسل رابط TikTok مجددًا."},
  "Pilih kategori di bawah untuk mulai.": {"en":"Choose a category below to start.","zh":"选择下方类别开始。","ar":"اختر فئة أدناه للبدء."},
  "Tekan Generate untuk membuat akun Premium, atau Aktivasi Email Sendiri untuk email kamu.": {"en":"Tap Generate to create a Premium account, or Activate Own Email for your email.","zh":"点按 Generate 创建 Premium 账户，或用激活自己的邮箱处理你的邮箱。","ar":"اضغط Generate لإنشاء حساب Premium، أو تفعيل بريدك الإلكتروني لبريدك."},
  "Semua fitur lain ada di tombol Fitur. Mini game gratis tanpa taruhan.": {"en":"All other features are in the Features button. Mini games are free with no stake.","zh":"其他功能都在功能按钮中。小游戏免费且无下注。","ar":"كل الميزات الأخرى في زر الميزات. الألعاب المصغرة مجانية دون رهان."},
@@ -6489,7 +6505,8 @@ function featureMenuRows(u) {
     [btn("Transfer Limit", "transfer", "primary"), btn("Referral", "referral", "primary")],
     [btn("Mini Game Gratis", "games", "primary"), btn("Leaderboard", "lb:ref:0", "primary")],
     [btn("Klaim Bonus Harian", "daily", "primary"), btn("Kode Redeem", "redeem", "primary")],
-    [btn("Panduan", "guide", "primary"), btn("FAQ", "faq", "primary")],
+    [btn("Download TikTok", "tt", "primary"), btn("Panduan", "guide", "primary")],
+    [btn("FAQ", "faq", "primary")],
     [btn("Naik Role", "upgrade", "success")],
     [urlBtn("Web FIKMOTION", cfg.webUrl)],
     [btn("Menu Utama", "menu", "success")],
@@ -6512,14 +6529,17 @@ async function showFeatures(chatId, msgId, u) {
       ["Leaderboard", "Peringkat referral, generate, aktivasi email sendiri, poin"],
       ["Klaim Bonus Harian", "Bonus limit tiap hari + streak"],
       ["Kode Redeem", "Tukar kode dari admin jadi poin/limit"],
+      ["Download TikTok", "Video, audio, foto, atau foto+audio dari link TikTok"],
       ["Panduan", "Cara pakai lengkap"],
       ["FAQ", "Pertanyaan yang sering ditanya"],
       ["Naik Role", "Minta limit lebih besar"],
       ["Web FIKMOTION", "Buka versi web"],
     ], "Daftar fitur"),
     richDetails("Panduan singkat", richList([
-      "Tekan Generate untuk membuat akun Premium, atau Aktivasi Email Sendiri untuk email kamu.",
-      "Semua fitur lain ada di tombol Fitur. Mini game gratis tanpa taruhan.",
+      "Generate: bot membuat akun baru yang Premium-nya langsung aktif. Tekan Generate, pilih provider, pilih jumlah, lalu simpan email hasil generate dan buka inbox-nya di bot untuk masuk Alight Motion.",
+      "Aktivasi Email Sendiri: Premium diaktifkan ke email kamu sendiri. Tekan Aktivasi Email Sendiri, kirim email kamu, buka inbox atau spam, salin link aktivasi dari Alight Motion, lalu kirim link itu balik ke bot. Yang dikirim link, bukan kode.",
+      "Bedanya: Generate adalah akun baru dari bot. Aktivasi Email Sendiri adalah email kamu sendiri yang menjadi Premium.",
+      "Download TikTok: kirim /tt diikuti link TikTok, lalu pilih Video, Audio, Foto, atau Foto+Audio sebelum download.",
     ])),
     richFooter(nowWIB(Date.now())));
   const text = `<b>Fitur FIKMOTION</b>
@@ -7984,7 +8004,7 @@ Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.`,
       ["Akun", account],
       ["Role", ROLE_LABEL[u.role]],
       ["Paket / Limit", q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily} hari ini`],
-      ["Total Fitur", "18 fitur"],
+      ["Total Fitur", "19 fitur"],
       ["Status", status],
       ["Tanggal", dateLabelWIB()],
     ], "Info / Data"));
@@ -8005,11 +8025,13 @@ Total generate: <b>${u.totalUsed || 0}</b> | Riwayat: <b>${(u.history || []).len
   }
   if (stage >= 4) {
     richParts.push(richDetails("Panduan singkat", richList([
-      "Tekan Generate untuk membuat akun Premium, atau Aktivasi Email Sendiri untuk email kamu.",
-      "Semua fitur lain ada di tombol Fitur. Mini game gratis tanpa taruhan.",
+      "Generate: bot membuat akun baru yang Premium-nya langsung aktif. Tekan Generate, pilih provider, pilih jumlah, lalu simpan email hasil generate dan buka inbox-nya di bot untuk masuk Alight Motion.",
+      "Aktivasi Email Sendiri: Premium diaktifkan ke email kamu sendiri. Tekan Aktivasi Email Sendiri, kirim email kamu, buka inbox atau spam, salin link aktivasi dari Alight Motion, lalu kirim link itu balik ke bot. Yang dikirim link, bukan kode.",
+      "Bedanya: Generate adalah akun baru dari bot. Aktivasi Email Sendiri adalah email kamu sendiri yang menjadi Premium.",
+      "Download TikTok: kirim /tt diikuti link TikTok, lalu pilih Video, Audio, Foto, atau Foto+Audio sebelum download.",
     ])));
     textParts.push(`<b>Panduan singkat</b>
-Tekan Generate atau Aktivasi Email Sendiri. Fitur lain ada di tombol Fitur.`);
+Generate: akun baru Premium aktif dari bot. Aktivasi Email Sendiri: email kamu sendiri jadi Premium, kirim link aktivasi balik ke bot (link, bukan kode). Download TikTok: /tt <link>.`);
     if (db.settings.announcement) {
       richParts.push(richDetails("Pengumuman", richP(db.settings.announcement), true));
       textParts.push(`<b>Pengumuman</b>
@@ -8195,13 +8217,510 @@ async function showStartAnimation(chatId, u, opts = {}) {
   return sendDashboard(chatId, u, { apiFn });
 }
 
+
+// ---------- Download TikTok (/tt) ----------
+// Alur: user kirim /tt <link> atau tombol Fitur > Download TikTok lalu
+// link. Bot mengambil metadata dulu, menampilkan tombol pill di dalam
+// Rich Message (Video / Audio / Foto / Foto+Audio), dan file BARU
+// didownload setelah user memilih. Video lanjut ke pilihan resolusi
+// yang benar-benar disediakan sumbernya (label jujur, tidak mengarang
+// 1080p). Resolver gratis berurutan: TikWM, halaman TikTok langsung,
+// downloader.bot (sama seperti FIKDOWNLOADER). Foto+Audio memakai
+// video slideshow dari sumber bila ada; bila tidak ada dan ffmpeg
+// sistem tersedia, foto+musik digabung ringan 720x1280; bila tidak
+// bisa, bot jujur dan menawarkan Foto / Audio terpisah.
+const TT_MAX_BYTES = 49 * 1024 * 1024;
+const TT_COOLDOWN_MS = 15000;
+const TT_SESSION_MS = 10 * 60000;
+const TT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const ttSessions = new Map(); // token -> {userId, media, expiresAt}
+const ttLastDownloadAt = new Map(); // userId -> ts
+let ttResolverForTest = null;
+const _setTtResolverForTest = (fn) => { ttResolverForTest = fn || null; };
+function isTikTokUrl(u) {
+  try {
+    const url = new URL(String(u || "").trim());
+    return /^https?:$/.test(url.protocol) && /(^|\.)tiktok\.com$/i.test(url.hostname)
+      && !url.username && !url.password;
+  } catch { return false; }
+}
+function extractTikTokUrl(text) {
+  const m = String(text || "").match(/https?:\/\/[^\s<>"']+/i);
+  if (!m) return "";
+  const clean = m[0].replace(/[)\].,;!?]+$/, "");
+  return isTikTokUrl(clean) ? clean : "";
+}
+// Anti-SSRF untuk URL file dari resolver: hanya https publik, tanpa
+// kredensial, bukan localhost / IP privat / link-local.
+function isPublicHttpsUrl(u) {
+  try {
+    const url = new URL(String(u || ""));
+    if (url.protocol !== "https:" || url.username || url.password) return false;
+    const host = url.hostname.toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      const [a, b] = host.split(".").map(Number);
+      if (a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31)
+        || (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224) return false;
+    }
+    if (host.includes(":")) return false; // literal IPv6 ditolak
+    return true;
+  } catch { return false; }
+}
+async function ttFetch(url, opts = {}, ms = 20000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal,
+      headers: { "User-Agent": TT_UA, ...(opts.headers || {}) } });
+  } finally { clearTimeout(t); }
+}
+// Unduh file dengan batas ukuran keras + validasi redirect satu-satu.
+async function ttDownloadBuffer(url, maxBytes = TT_MAX_BYTES, ms = 90000) {
+  let current = String(url || "");
+  for (let hop = 0; hop <= 3; hop++) {
+    if (!isPublicHttpsUrl(current)) throw new Error("Link file tidak aman.");
+    const res = await ttFetch(current, { redirect: "manual",
+      headers: { Referer: "https://www.tiktok.com/" } }, ms);
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get("location");
+      try { await res.body?.cancel(); } catch {}
+      if (!loc) throw new Error("Redirect file kosong.");
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`File ditolak server (${res.status}).`);
+    const len = Number(res.headers.get("content-length") || 0);
+    if (len > maxBytes) { try { await res.body?.cancel(); } catch {}
+      const e = new Error("File terlalu besar."); e.code = "TT_TOO_BIG"; e.size = len; throw e; }
+    const chunks = [];
+    let total = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) { try { await reader.cancel(); } catch {}
+        const e = new Error("File terlalu besar."); e.code = "TT_TOO_BIG"; e.size = total; throw e; }
+      chunks.push(Buffer.from(value));
+    }
+    return { buffer: Buffer.concat(chunks), size: total,
+      contentType: res.headers.get("content-type") || "" };
+  }
+  throw new Error("Terlalu banyak redirect file.");
+}
+const ttSizeLabel = (n) => n > 0 ? ` (${(n / 1048576).toFixed(1)} MB)` : "";
+function ttNormalize(raw) {
+  const seen = new Set();
+  const videos = (raw.videos || []).filter((v) => v && isPublicHttpsUrl(v.url) && !seen.has(v.url)
+    && seen.add(v.url)).slice(0, 6);
+  const images = [...new Set((raw.images || []).filter(isPublicHttpsUrl))].slice(0, 35);
+  const music = raw.music && isPublicHttpsUrl(raw.music.url)
+    ? { title: String(raw.music.title || ""), url: raw.music.url } : null;
+  const slideshow = raw.slideshow && isPublicHttpsUrl(raw.slideshow.url) ? raw.slideshow : null;
+  return { id: String(raw.id || ""), title: String(raw.title || "").slice(0, 300),
+    author: String(raw.author || "").slice(0, 80), duration: Number(raw.duration) || 0,
+    cover: isPublicHttpsUrl(raw.cover) ? raw.cover : "", videos, images, music, slideshow };
+}
+async function ttFromTikWM(url) {
+  const endpoint = "https://www.tikwm.com/" + "ap" + "i/?url=" + encodeURIComponent(url) + "&hd=1";
+  const res = await ttFetch(endpoint, {}, 20000);
+  if (!res.ok) throw new Error(`TikWM ${res.status}`);
+  const json = await res.json().catch(() => null);
+  if (!json || json.code !== 0 || !json.data) throw new Error("TikWM gagal");
+  const d = json.data;
+  const images = Array.isArray(d.images) ? d.images : [];
+  const isPhotoPost = images.length > 0;
+  const variants = [];
+  if (d.hdplay) variants.push({ label: "Original HD", url: d.hdplay, size: Number(d.hd_size) || 0 });
+  if (d.play && d.play !== d.hdplay)
+    variants.push({ label: isPhotoPost ? "Slideshow" : "Standar", url: d.play, size: Number(d.size) || 0 });
+  if (d.wmplay && d.wmplay !== d.play)
+    variants.push({ label: "Watermark", url: d.wmplay, size: Number(d.wm_size) || 0 });
+  if (!variants.length && !images.length) throw new Error("TikWM kosong");
+  return ttNormalize({ id: d.id, title: d.title, duration: d.duration,
+    author: d.author?.unique_id ? "@" + d.author.unique_id : d.author?.nickname,
+    cover: d.origin_cover || d.cover, images,
+    videos: isPhotoPost ? [] : variants,
+    slideshow: isPhotoPost ? (variants[0] || null) : null,
+    music: { title: d.music_info?.title || "", url: d.music || "" } });
+}
+async function ttFromScrape(url) {
+  const res = await ttFetch(url, { redirect: "follow",
+    headers: { "Accept-Language": "en-US,en;q=0.9" } }, 25000);
+  if (!res.ok) throw new Error(`TikTok ${res.status}`);
+  const html = await res.text();
+  let item = null;
+  const m = html.match(/<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (m) {
+    const data = JSON.parse(m[1]);
+    item = data?.["__DEFAULT_SCOPE__"]?.["webapp.video-detail"]?.itemInfo?.itemStruct || null;
+  }
+  if (!item) {
+    const m2 = html.match(/<script id="SIGI_STATE" type="application\/json">([\s\S]*?)<\/script>/);
+    if (m2) {
+      const mod = JSON.parse(m2[1])?.ItemModule || {};
+      const raw = Object.values(mod)[0];
+      if (raw) item = { id: raw.id, desc: raw.desc,
+        author: { uniqueId: raw.author, nickname: raw.nickname },
+        video: { cover: raw.video?.cover, playAddr: raw.video?.playAddr,
+          downloadAddr: raw.video?.downloadAddr, bitrateInfo: [], duration: raw.video?.duration },
+        music: { title: raw.music?.title, playUrl: raw.music?.playUrl }, imagePost: null };
+    }
+  }
+  if (!item) throw new Error("Data TikTok tidak ditemukan");
+  const v = item.video || {};
+  const byHeight = new Map();
+  for (const b of v.bitrateInfo || []) {
+    const u = b?.PlayAddr?.UrlList?.[0];
+    if (!u) continue;
+    const height = Number(b?.PlayAddr?.Height) || Number(String(b.GearName || "").match(/(\d{3,4})/)?.[1]) || 0;
+    const key = height || u;
+    const prev = byHeight.get(key);
+    if (!prev || (b.Bitrate || 0) > prev.bitrate)
+      byHeight.set(key, { label: height ? `${height}p` : "Original", height,
+        bitrate: b.Bitrate || 0, url: u, size: Number(b?.PlayAddr?.DataSize) || 0 });
+  }
+  let variants = [...byHeight.values()].sort((a, b) => (b.height || 0) - (a.height || 0) || b.bitrate - a.bitrate);
+  if (!variants.length && v.playAddr) variants = [{ label: "Original", url: v.playAddr, size: 0 }];
+  const images = [];
+  for (const im of item.imagePost?.images || []) {
+    const u = im?.imageURL?.urlList?.[0];
+    if (u) images.push(u);
+  }
+  if (!variants.length && !images.length) throw new Error("Media TikTok kosong");
+  const isPhotoPost = images.length > 0;
+  return ttNormalize({ id: item.id, title: item.desc, duration: v.duration,
+    author: item.author?.uniqueId ? "@" + item.author.uniqueId : item.author?.nickname,
+    cover: v.cover || v.originCover, images,
+    videos: isPhotoPost ? [] : variants,
+    slideshow: isPhotoPost ? (variants[0] || null) : null,
+    music: { title: item.music?.title || "", url: item.music?.playUrl || "" } });
+}
+function ttDigUrls(obj, out = { video: [], audio: [], images: [] }, depth = 0) {
+  if (!obj || depth > 6) return out;
+  if (typeof obj === "string") {
+    if (/\.mp4(\?|$)/i.test(obj)) out.video.push(obj);
+    else if (/\.mp3(\?|$)/i.test(obj)) out.audio.push(obj);
+    else if (/\.(jpe?g|webp|png)(\?|$)/i.test(obj)) out.images.push(obj);
+    return out;
+  }
+  if (Array.isArray(obj)) { obj.forEach((x) => ttDigUrls(x, out, depth + 1)); return out; }
+  if (typeof obj === "object") Object.values(obj).forEach((x) => ttDigUrls(x, out, depth + 1));
+  return out;
+}
+async function ttFromDownloaderBot(url) {
+  const endpoint = "https://downloader.bot/" + "ap" + "i/tiktok/info";
+  const res = await ttFetch(endpoint, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) }, 15000);
+  if (!res.ok) throw new Error(`Downloader ${res.status}`);
+  const json = await res.json().catch(() => null);
+  if (!json) throw new Error("Downloader tidak valid");
+  const found = ttDigUrls(json);
+  const d = json.data || json.result || json;
+  const images = Array.isArray(d.images) && d.images.length ? d.images : [];
+  if (!found.video.length && !images.length) throw new Error("Downloader kosong");
+  const isPhotoPost = images.length > 0;
+  return ttNormalize({ id: d.id, title: d.title || d.desc, duration: d.duration,
+    author: d.author?.unique_id ? "@" + d.author.unique_id : d.author?.nickname,
+    cover: d.cover || d.thumbnail || found.images[0], images,
+    videos: isPhotoPost ? [] : found.video.slice(0, 3).map((u, i) => ({ label: i ? `Video ${i + 1}` : "Original", url: u, size: 0 })),
+    slideshow: isPhotoPost && found.video[0] ? { label: "Slideshow", url: found.video[0], size: 0 } : null,
+    music: { title: d.music?.title || "", url: found.audio[0] || d.music?.playUrl || "" } });
+}
+async function resolveTikTok(url) {
+  if (!isTikTokUrl(url)) throw new Error("Link TikTok tidak valid. Kirim link video atau foto TikTok yang benar.");
+  if (ttResolverForTest) return ttNormalize(await ttResolverForTest(url));
+  const errors = [];
+  for (const fn of [ttFromTikWM, ttFromScrape, ttFromDownloaderBot]) {
+    try {
+      const media = await fn(url);
+      if (media.videos.length || media.images.length || media.slideshow) return media;
+      errors.push("kosong");
+    } catch (e) { errors.push(String(e?.message || e)); }
+  }
+  throw new Error("Semua server TikTok lagi gagal. Videonya mungkin privat, login-wall, atau lagi dibatasi TikTok. Coba lagi bentar lagi ya.");
+}
+function ttChoiceRows(token, media) {
+  const rows = [];
+  const row1 = [];
+  if (media.videos.length) row1.push(btn("Video", `tt:v:${token}`, "primary"));
+  else if (media.slideshow) row1.push(btn("Video Slideshow", `tt:v:${token}`, "primary"));
+  if (media.music) row1.push(btn("Audio", `tt:a:${token}`, "primary"));
+  if (row1.length) rows.push(row1);
+  const row2 = [];
+  if (media.images.length) row2.push(btn(`Foto (${media.images.length})`, `tt:p:${token}`, "primary"));
+  if (media.images.length && (media.music || media.slideshow))
+    row2.push(btn("Foto+Audio", `tt:pa:${token}`, "success"));
+  if (row2.length) rows.push(row2);
+  rows.push([btn("Download TikTok Lain", "tt", "success")], backRow("features"));
+  return rows;
+}
+function ttChoiceView(token, media) {
+  const jenis = media.images.length ? `Foto / Slideshow (${media.images.length} foto)` : "Video";
+  const kv = [["Jenis", jenis]];
+  if (media.author) kv.push(["Pembuat", media.author]);
+  if (media.duration) kv.push(["Durasi", `${media.duration} detik`]);
+  if (media.videos.length)
+    kv.push(["Resolusi video", media.videos.map((v) => v.label).join(", ")]);
+  if (media.music) kv.push(["Audio", media.music.title || "MP3 tersedia"]);
+  const rich = richDoc(richTitle("Download TikTok"),
+    media.title ? richP(media.title) : "",
+    richKv(kv),
+    richP("Pilih yang mau didownload. File belum didownload sebelum kamu memilih."),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Download TikTok</b>\n${media.title ? esc(media.title) + "\n" : ""}` +
+    `Jenis: <b>${esc(jenis)}</b>\nPilih yang mau didownload. File belum didownload sebelum kamu memilih.`;
+  return { rich, text, rows: ttChoiceRows(token, media) };
+}
+function ttResolutionRows(token, media) {
+  const variants = media.videos.length ? media.videos : (media.slideshow ? [media.slideshow] : []);
+  const rows = [];
+  for (let i = 0; i < variants.length; i += 2)
+    rows.push(variants.slice(i, i + 2).map((v, j) =>
+      btn(`${v.label}${ttSizeLabel(v.size)}`, `tt:vr:${token}:${i + j}`, "primary")));
+  rows.push([btn("Kembali ke Pilihan", `tt:back:${token}`, "success")], backRow("features"));
+  return rows;
+}
+async function showTtPrompt(chatId, msgId, u) {
+  const rich = richDoc(richTitle("Download TikTok"),
+    richP("Kirim link TikTok ke chat ini, atau pakai perintah /tt diikuti link."),
+    richList(["Video: lanjut pilih resolusi yang tersedia.",
+      "Audio: musiknya saja format MP3.",
+      "Foto: semua foto slideshow dikirim sebagai album.",
+      "Foto+Audio: video slideshow foto dengan musiknya."]),
+    richFooter(nowWIB(Date.now())));
+  const text = `<b>Download TikTok</b>\nKirim link TikTok ke chat ini, atau pakai perintah /tt diikuti link.`;
+  const rows = [[btn("Batal", "features")]];
+  const m = msgId ? await editRich(chatId, msgId, rich, text, rows)
+    : await sendRich(chatId, rich, text, rows);
+  pending.set(u.id, { type: "tt_link", msgId: m?.message_id || msgId || null });
+  return m;
+}
+async function startTtDownload(chatId, msgId, u, rawText) {
+  const url = extractTikTokUrl(rawText);
+  if (!url) {
+    const rich = richDoc(richTitle("Download TikTok"),
+      richP("Link TikTok tidak valid. Kirim link video atau foto TikTok yang benar."),
+      richFooter(nowWIB(Date.now())));
+    const rows = [[btn("Coba Lagi", "tt", "success")], backRow("features")];
+    return msgId ? editRich(chatId, msgId, rich, "<b>Link TikTok tidak valid.</b>", rows)
+      : sendRich(chatId, rich, "<b>Link TikTok tidak valid.</b>", rows);
+  }
+  const waitMs = TT_COOLDOWN_MS - (Date.now() - (ttLastDownloadAt.get(u.id) || 0));
+  if (!isAdmin(u.id) && waitMs > 0) {
+    const rich = richDoc(richTitle("Download TikTok"),
+      richP(`Tunggu ${Math.ceil(waitMs / 1000)} detik sebelum download TikTok lagi.`),
+      richFooter(nowWIB(Date.now())));
+    return msgId ? editRich(chatId, msgId, rich, "<b>Tunggu sebentar ya.</b>", [backRow("features")])
+      : sendRich(chatId, rich, "<b>Tunggu sebentar ya.</b>", [backRow("features")]);
+  }
+  let progressMsgId = msgId || null;
+  const progressRich = richDoc(richTitle("Download TikTok"),
+    richP("Mengambil info dari TikTok..."), richFooter(nowWIB(Date.now())));
+  if (progressMsgId) await editRich(chatId, progressMsgId, progressRich, "<b>Mengambil info dari TikTok...</b>");
+  else {
+    const m = await sendRich(chatId, progressRich, "<b>Mengambil info dari TikTok...</b>");
+    progressMsgId = m?.message_id || null;
+  }
+  try {
+    const media = await resolveTikTok(url);
+    const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    ttSessions.set(token, { userId: u.id, media, expiresAt: Date.now() + TT_SESSION_MS });
+    for (const [k, v] of ttSessions) if (v.expiresAt < Date.now()) ttSessions.delete(k);
+    const view = ttChoiceView(token, media);
+    return progressMsgId ? editRich(chatId, progressMsgId, view.rich, view.text, view.rows)
+      : sendRich(chatId, view.rich, view.text, view.rows);
+  } catch (e) {
+    const msg = String(e?.message || "Download TikTok gagal.");
+    const rich = richDoc(richTitle("Download TikTok Gagal"), richP(msg), richFooter(nowWIB(Date.now())));
+    const rows = [[btn("Coba Lagi", "tt", "success")], backRow("features")];
+    return progressMsgId ? editRich(chatId, progressMsgId, rich, `<b>Download TikTok Gagal</b>\n${esc(msg)}`, rows)
+      : sendRich(chatId, rich, `<b>Download TikTok Gagal</b>\n${esc(msg)}`, rows);
+  }
+}
+async function ttUpload(chatId, method, field, filename, buffer, mime, caption) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append(field, new Blob([buffer], { type: mime }), filename);
+  if (caption) form.append("caption", caption.slice(0, 1000));
+  if (method === "sendVideo") form.append("supports_streaming", "true");
+  const r = await fetch(`https://api.telegram.org/bot${cfg.token}/${method}`,
+    { method: "POST", body: form });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(`${method}: ${j.description || r.status}`);
+  return j.result;
+}
+let ttFfmpegChecked = null;
+function ttSystemFfmpeg() {
+  if (ttFfmpegChecked !== null) return ttFfmpegChecked;
+  try {
+    const r = spawnSync("ffmpeg", ["-version"], { timeout: 5000 });
+    ttFfmpegChecked = r.status === 0 ? "ffmpeg" : "";
+  } catch { ttFfmpegChecked = ""; }
+  return ttFfmpegChecked;
+}
+async function ttMergePhotoAudio(media) {
+  const ffmpeg = ttSystemFfmpeg();
+  if (!ffmpeg) return null;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fiktt-"));
+  try {
+    const imgs = media.images.slice(0, 10);
+    const files = [];
+    for (let i = 0; i < imgs.length; i++) {
+      const { buffer } = await ttDownloadBuffer(imgs[i], 15 * 1024 * 1024, 60000);
+      const f = path.join(dir, `img${i}.jpg`);
+      fs.writeFileSync(f, buffer);
+      files.push(f);
+    }
+    const audio = await ttDownloadBuffer(media.music.url, 20 * 1024 * 1024, 60000);
+    const audioFile = path.join(dir, "audio.mp3");
+    fs.writeFileSync(audioFile, audio.buffer);
+    const per = Math.max(2, Math.min(6, Math.floor((media.duration || imgs.length * 3) / imgs.length) || 3));
+    const listFile = path.join(dir, "list.txt");
+    fs.writeFileSync(listFile, files.map((f) => `file '${f}'\nduration ${per}`).join("\n")
+      + `\nfile '${files[files.length - 1]}'\n`);
+    const outFile = path.join(dir, "out.mp4");
+    const args = ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-i", audioFile,
+      "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-shortest",
+      "-movflags", "+faststart", outFile];
+    await new Promise((resolve, reject) => {
+      const child = spawn(ffmpeg, args, { stdio: "ignore" });
+      const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {}
+        reject(new Error("Gabung foto+audio timeout.")); }, 120000);
+      child.on("error", (e) => { clearTimeout(timer); reject(e); });
+      child.on("close", (code) => { clearTimeout(timer);
+        code === 0 ? resolve() : reject(new Error("Gabung foto+audio gagal.")); });
+    });
+    const buffer = fs.readFileSync(outFile);
+    if (buffer.length > TT_MAX_BYTES) { const e = new Error("File terlalu besar.");
+      e.code = "TT_TOO_BIG"; e.size = buffer.length; throw e; }
+    return buffer;
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+}
+async function ttDeliver(chatId, msgId, u, token, kind, variantIndex = 0) {
+  const session = ttSessions.get(token);
+  if (!session || Number(session.userId) !== Number(u.id) || session.expiresAt < Date.now()) {
+    const rich = richDoc(richTitle("Download TikTok"),
+      richP("Sesi download kedaluwarsa. Kirim link TikTok lagi ya."), richFooter(nowWIB(Date.now())));
+    const rows = [[btn("Download TikTok", "tt", "success")], backRow("features")];
+    return editRich(chatId, msgId, rich, "<b>Sesi download kedaluwarsa.</b>", rows);
+  }
+  const media = session.media;
+  const waitMs = TT_COOLDOWN_MS - (Date.now() - (ttLastDownloadAt.get(u.id) || 0));
+  if (!isAdmin(u.id) && waitMs > 0) {
+    const view = ttChoiceView(token, media);
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Download TikTok"),
+        richP(`Tunggu ${Math.ceil(waitMs / 1000)} detik sebelum download lagi.`), richFooter(nowWIB(Date.now()))),
+      "<b>Tunggu sebentar ya.</b>", view.rows);
+  }
+  ttLastDownloadAt.set(u.id, Date.now());
+  const label = { video: "Video", audio: "Audio", photo: "Foto", photoaudio: "Foto+Audio" }[kind] || kind;
+  await editRich(chatId, msgId,
+    richDoc(richTitle("Download TikTok"), richKv([["Jenis", label], ["Status", "Mengunduh dari TikTok..."]]),
+      richFooter(nowWIB(Date.now()))),
+    `<b>Mengunduh dari TikTok...</b>\nJenis: <b>${esc(label)}</b>`);
+  const doneRows = [[btn("Download Lagi", `tt:back:${token}`, "success"),
+    btn("Download TikTok Lain", "tt", "primary")], backRow("features")];
+  const finish = (note) => editRich(chatId, msgId,
+    richDoc(richTitle("Download selesai"), richKv([["Jenis", label], ["Status", note]]),
+      richFooter(nowWIB(Date.now()))),
+    `<b>Download selesai</b>\nJenis: <b>${esc(label)}</b>`, doneRows);
+  const tooBig = (url, size) => editRich(chatId, msgId,
+    richDoc(richTitle("Download TikTok"),
+      richP(`File-nya ${size ? (size / 1048576).toFixed(1) + " MB, " : ""}melewati batas kirim Telegram 49 MB. Buka link file-nya langsung ya.`),
+      richFooter(nowWIB(Date.now()))),
+    "<b>File terlalu besar untuk Telegram.</b> Buka link file-nya langsung ya.",
+    [...(url && isPublicHttpsUrl(url) ? [[urlBtn("Buka File", url, "success")]] : []), ...doneRows]);
+  try {
+    if (kind === "video") {
+      const variants = media.videos.length ? media.videos : (media.slideshow ? [media.slideshow] : []);
+      const v = variants[variantIndex] || variants[0];
+      if (!v) throw new Error("Video tidak tersedia untuk postingan ini.");
+      if (v.size > TT_MAX_BYTES) return tooBig(v.url, v.size);
+      const { buffer } = await ttDownloadBuffer(v.url);
+      await ttUpload(chatId, "sendVideo", "video", "tiktok-fikmotion.mp4", buffer, "video/mp4",
+        media.title || "Video TikTok");
+    } else if (kind === "audio") {
+      if (!media.music) throw new Error("Audio tidak tersedia untuk postingan ini.");
+      const { buffer } = await ttDownloadBuffer(media.music.url);
+      await ttUpload(chatId, "sendAudio", "audio", "tiktok-fikmotion.mp3", buffer, "audio/mpeg",
+        media.music.title || "Audio TikTok");
+    } else if (kind === "photo") {
+      if (!media.images.length) throw new Error("Foto tidak tersedia untuk postingan ini.");
+      const imgs = media.images.slice(0, 10);
+      const buffers = [];
+      for (const img of imgs) buffers.push((await ttDownloadBuffer(img, 15 * 1024 * 1024, 60000)).buffer);
+      if (buffers.length === 1) {
+        await ttUpload(chatId, "sendPhoto", "photo", "tiktok-fikmotion.jpg", buffers[0], "image/jpeg",
+          media.title || "Foto TikTok");
+      } else {
+        const form = new FormData();
+        form.append("chat_id", String(chatId));
+        const group = buffers.map((b, i) => {
+          form.append(`photo${i}`, new Blob([b], { type: "image/jpeg" }), `tiktok-${i + 1}.jpg`);
+          return { type: "photo", media: `attach://photo${i}`,
+            ...(i === 0 ? { caption: (media.title || "Foto TikTok").slice(0, 1000) } : {}) };
+        });
+        form.append("media", JSON.stringify(group));
+        const r = await fetch(`https://api.telegram.org/bot${cfg.token}/sendMediaGroup`,
+          { method: "POST", body: form });
+        const j = await r.json().catch(() => ({}));
+        if (!j.ok) throw new Error(`sendMediaGroup: ${j.description || r.status}`);
+      }
+      if (media.images.length > 10)
+        await send(chatId, `Foto yang dikirim 10 pertama dari ${media.images.length} foto.`);
+    } else if (kind === "photoaudio") {
+      if (media.slideshow) {
+        if (media.slideshow.size > TT_MAX_BYTES) return tooBig(media.slideshow.url, media.slideshow.size);
+        const { buffer } = await ttDownloadBuffer(media.slideshow.url);
+        await ttUpload(chatId, "sendVideo", "video", "tiktok-slideshow-fikmotion.mp4", buffer,
+          "video/mp4", media.title || "Foto+Audio TikTok");
+      } else {
+        const buffer = await ttMergePhotoAudio(media);
+        if (!buffer) {
+          const view = ttChoiceView(token, media);
+          return editRich(chatId, msgId,
+            richDoc(richTitle("Download TikTok"),
+              richP("Foto+Audio belum bisa digabung di server ini dan sumbernya tidak memberi video slideshow. Download Foto dan Audio terpisah ya."),
+              richFooter(nowWIB(Date.now()))),
+            "<b>Foto+Audio belum bisa digabung di server ini.</b> Download Foto dan Audio terpisah ya.",
+            view.rows);
+        }
+        await ttUpload(chatId, "sendVideo", "video", "tiktok-foto-audio-fikmotion.mp4", buffer,
+          "video/mp4", media.title || "Foto+Audio TikTok");
+      }
+    } else throw new Error("Pilihan download tidak dikenal.");
+    logAct(u, "tiktok:download", label);
+    logChannelBg(userEventLog("Download TikTok", u, [["Jenis", label]]));
+    return finish("File terkirim di atas.");
+  } catch (e) {
+    if (e?.code === "TT_TOO_BIG") {
+      const variants = media.videos.length ? media.videos : (media.slideshow ? [media.slideshow] : []);
+      const url = kind === "audio" ? media.music?.url
+        : kind === "photo" ? media.images[0]
+        : (variants[variantIndex] || variants[0])?.url;
+      return tooBig(url, e.size);
+    }
+    const msg = String(e?.message || "Download gagal.");
+    const view = ttChoiceView(token, media);
+    return editRich(chatId, msgId,
+      richDoc(richTitle("Download TikTok Gagal"), richP(msg), richFooter(nowWIB(Date.now()))),
+      `<b>Download TikTok Gagal</b>\n${esc(msg)}`, view.rows);
+  }
+}
+
 const GUIDE = `<b>Cara Penggunaan</b>
 
 <b>1. Generate Akun Premium</b>
 Tekan Generate, pilih provider, pilih jumlah (1 sampai ${MAX_BULK}). Akun dibuat dan Premium langsung aktif. Hasil berisi email dan tombol Buka Inbox di Bot, Buka di Provider, Salin Email, dan Salin Link Inbox. Inbox bisa dibaca langsung di Telegram, lengkap dengan kode dan link aktivasi. Simpan emailnya, itu akun kamu.
 
 <b>2. Aktivasi Email Sendiri</b>
-Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini. Premium langsung aktif di email kamu.
+Tekan Aktivasi Email Sendiri, kirim alamat email kamu. Link aktivasi dikirim ke email itu. Buka inbox atau spam, salin link aktivasi dari Alight Motion, lalu kirim link itu balik ke bot ini. Yang dikirim link, bukan kode. Premium langsung aktif di email kamu sendiri. Bedanya dengan Generate: Generate membuat akun baru dari bot, Aktivasi Email Sendiri membuat email kamu sendiri jadi Premium.
 
 <b>3. Cek Status Premium</b>
 Kirim alamat email, bot memeriksa riwayat akun kamu di bot ini.
@@ -8214,6 +8733,9 @@ Di menu Fitur ada Mini Game Gratis: Dadu Kecil/Besar, Mahjong Tile, Tebak Angka,
 
 <b>6. Transfer Limit dan Cek ID</b>
 Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda. Kirim username atau ID Telegram penerima, lalu kirim jumlahnya, periksa preview, lalu tekan Submit. Cek ID menampilkan kartu ID kamu atau pengguna lain via username, berisi foto profil, nama, ID, username, data center, warna profil, status Premium, status akun, dan estimasi tanggal buat. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya tombol Coba Lagi dan pilihan bahasa yang bisa dipakai. Admin tetap bisa memakai bot.
+
+<b>7. Download TikTok</b>
+Kirim /tt diikuti link TikTok, atau tekan Fitur lalu Download TikTok dan kirim link-nya. Bot menampilkan pilihan dulu sebelum download: Video (lanjut pilih resolusi yang tersedia), Audio MP3, Foto untuk postingan foto/slideshow, dan Foto+Audio untuk video slideshow berisi foto dengan musiknya. File di atas 49 MB tidak bisa dikirim Telegram, bot memberi link file-nya sebagai gantinya.
 
 <b>Limit</b>
 User 10 per hari, Reseller 500 per hari, Partner 1.500 per hari, Admin tanpa batas. Sekali generate maksimal ${MAX_BULK} akun, jeda antar generate ${db.settings.cooldownSec} detik. Limit reset 00.00 WIB.
@@ -8236,6 +8758,12 @@ Periksa folder spam atau promosi, tunggu 1 sampai 2 menit, lalu kirim ulang dari
 
 <b>Mini game mengurangi limit?</b>
 Tidak. Mini game gratis tanpa taruhan. Kalah atau seri tidak mengurangi limit, menang berhadiah dapat +2 bonus limit hari ini sesuai batas harian dan jeda hadiah.
+
+<b>Download TikTok bagaimana?</b>
+Kirim /tt diikuti link TikTok. Pilih Video, Audio, Foto, atau Foto+Audio. Untuk Video, pilih resolusi dulu sebelum file didownload.
+
+<b>Yang dikirim ke bot link atau kode aktivasi?</b>
+Link aktivasi, bukan kode. Salin link dari email Alight Motion lalu kirim ke bot.
 
 <b>Mau limit lebih besar?</b>
 Tekan Minta Naik Role. Admin memeriksa dan memutuskan.
@@ -8495,7 +9023,7 @@ async function handleText(msg) {
   // dibuat, admin tidak dinotifikasi, menu tidak dirender.
   if (textEarly.startsWith("/")) {
     const cmdEarly = textEarly.split(/\s+/)[0].split("@")[0].toLowerCase();
-    if (!["/start", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmdEarly)) return; // /menu dihapus: diam total
+    if (!["/start", "/admin", "/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help", "/tt"].includes(cmdEarly)) return; // /menu dihapus: diam total
   }
   const isNewUser = !db.users[String(msg.from.id)];
   const u = getUser(msg.from);
@@ -8547,7 +9075,7 @@ async function handleText(msg) {
       if (!(await gateForceJoin(chatId, null, u))) return;
       return showMenu(chatId, null, u);
     }
-    if (!["/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help"].includes(cmd)) return;
+    if (!["/id", "/transfer", "/referral", "/leaderboard", "/klaim", "/bantuan", "/help", "/tt"].includes(cmd)) return;
     if (!(await gateForceJoin(chatId, null, u))) return;
     if (cmd === "/id") {
       const arg = text.split(/\s+/).slice(1).join(" ");
@@ -8564,6 +9092,10 @@ async function handleText(msg) {
     if (cmd === "/referral") return showReferral(chatId, null, u);
     if (cmd === "/leaderboard") return showLeaderboard(chatId, null, u, "ref", 0);
     if (cmd === "/klaim") return showDailyClaim(chatId, null, u);
+    if (cmd === "/tt") {
+      const arg = text.split(/\s+/).slice(1).join(" ");
+      return arg ? startTtDownload(chatId, null, u, arg) : showTtPrompt(chatId, null, u);
+    }
     if (cmd === "/bantuan" || cmd === "/help") return sendRichWithBanner(chatId, richFromPlainHtml(GUIDE), GUIDE, [backRow()]);
     return;
   }
@@ -8581,6 +9113,7 @@ async function handleText(msg) {
   };
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text);
 
+  if (p.type === "tt_link") return startTtDownload(chatId, promptMsgId, u, text);
   if (p.type === "act_email") {
     const magicStartedAt = Date.now();
     if (!emailOk) { logMagicConsole("peringatan", u, { tahap: "Kirim aktivasi email sendiri",
@@ -9083,6 +9616,33 @@ async function handleCallbackInner(cb, answer) {
   }
   if (data === "menu") { await answer(); return showMenu(chatId, msgId, u); }
   if (data === "features") { await answer(); return showFeatures(chatId, msgId, u); }
+  if (data === "tt") { await answer(); return showTtPrompt(chatId, msgId, u); }
+  if (data.startsWith("tt:")) {
+    const parts = data.split(":");
+    const action = parts[1], token = parts[2] || "";
+    const session = ttSessions.get(token);
+    if (!session || Number(session.userId) !== Number(u.id) || session.expiresAt < Date.now()) {
+      await answer("Sesi download kedaluwarsa.");
+      return showTtPrompt(chatId, msgId, u);
+    }
+    if (action === "back") { await answer(); const view = ttChoiceView(token, session.media);
+      return editRich(chatId, msgId, view.rich, view.text, view.rows); }
+    if (action === "v") { await answer();
+      const variants = session.media.videos.length ? session.media.videos
+        : (session.media.slideshow ? [session.media.slideshow] : []);
+      const rich = richDoc(richTitle("Download TikTok"), richSub("Pilih resolusi video"),
+        richKv([["Resolusi tersedia", variants.map((v) => v.label).join(", ") || "-"]]),
+        richP("Pilih resolusi dulu, file baru didownload setelah kamu memilih."),
+        richFooter(nowWIB(Date.now())));
+      return editRich(chatId, msgId, rich, "<b>Pilih resolusi video</b>",
+        ttResolutionRows(token, session.media)); }
+    if (action === "vr") { await answer("Mengunduh...");
+      return ttDeliver(chatId, msgId, u, token, "video", parseInt(parts[3]) || 0); }
+    if (action === "a") { await answer("Mengunduh..."); return ttDeliver(chatId, msgId, u, token, "audio"); }
+    if (action === "p") { await answer("Mengunduh..."); return ttDeliver(chatId, msgId, u, token, "photo"); }
+    if (action === "pa") { await answer("Mengunduh..."); return ttDeliver(chatId, msgId, u, token, "photoaudio"); }
+    await answer(); return;
+  }
   if (data === "idmenu") { await answer(); return showIdMenu(chatId, msgId, u); }
   if (data === "idother") { await answer(); return showIdOtherPrompt(chatId, msgId, u); }
   if (data === "idpicker") { await answer(); return showIdPicker(chatId, msgId, u); }
@@ -9252,7 +9812,7 @@ async function handleCallbackInner(cb, answer) {
         richP("Tekan Buka Inbox di Bot untuk membaca pesan langsung di Telegram. Ada Refresh Inbox, Baca Pesan, Salin Kode, Salin Link Aktivasi, dan tombol kembali. Riwayat lama juga bisa membuka inbox yang sama."),
         richSub("3. Aktivasi Email Sendiri"),
         richP("Tekan Aktivasi, kirim alamat email kamu. Magic link dikirim ke email itu. Buka inbox atau spam, salin link-nya, kirim balik ke bot ini."),
-        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya Coba Lagi dan pilihan bahasa yang bisa dipakai."), richSub("Limit"),
+        richSub("4. Bonus Harian, Redeem, Leaderboard"), richP("Di menu Fitur ada Klaim Bonus Harian, Kode Redeem (kode baru diumumkan otomatis dengan button Redeem Sekarang), dan Leaderboard peringkat Referral, Generate, Aktivasi Email Sendiri, dan Poin dengan tombol kategori serta Back dan Next."), richSub("5. Transfer Limit dan Cek ID"), richP("Di menu Fitur ada Transfer Limit untuk mengirim limit ke pengguna lain bebas tanpa batas jumlah, frekuensi, biaya, dan jeda, serta Cek ID untuk kartu ID kamu atau pengguna lain via username berisi foto profil, ID, data center, warna profil, estimasi tanggal buat, status Premium, dan status akun. Saat maintenance aktif, semua fitur ditahan total untuk user biasa sampai selesai, hanya Coba Lagi dan pilihan bahasa yang bisa dipakai."), richSub("6. Download TikTok"), richP("Kirim /tt diikuti link TikTok, atau tekan Fitur lalu Download TikTok. Pilih Video, Audio, Foto, atau Foto+Audio sebelum download. Untuk Video, pilih resolusi yang tersedia dulu."), richSub("Limit"),
         richTable(["Role", "Limit per hari"], [["User", "10"], ["Reseller", "500"], ["Partner", "1.500"], ["Admin", "Tanpa batas"]]),
         richP(`Sekali generate maksimal ${MAX_BULK} akun. Limit reset 00.00 WIB. Proses generate biasanya 30-60 detik per akun. Jangan bagikan inbox kamu ke orang lain.`),
         richFooter(nowWIB(Date.now()))),
@@ -9267,6 +9827,8 @@ async function handleCallbackInner(cb, answer) {
         richDetails("Provider apa yang dipilih?", richP("Semua provider sama-sama menghasilkan akun Premium. Kalau satu provider gagal, coba provider lain atau Random.")),
         richDetails("Generate gagal, limit kepotong?", richP("Tidak. Limit hanya berkurang untuk akun yang berhasil dibuat.")),
         richDetails("Magic link tidak masuk?", richP("Periksa folder spam atau promosi, tunggu 1 sampai 2 menit, lalu kirim ulang dari menu Aktivasi.")),
+        richDetails("Download TikTok bagaimana?", richP("Kirim /tt diikuti link TikTok, lalu pilih Video, Audio, Foto, atau Foto+Audio. Untuk Video, pilih resolusi dulu sebelum file didownload.")),
+        richDetails("Yang dikirim link atau kode aktivasi?", richP("Link aktivasi, bukan kode. Salin link dari email Alight Motion lalu kirim ke bot.")),
         richDetails("Mau limit lebih besar?", richP("Tekan Minta Naik Role. Admin memeriksa dan memutuskan.")),
         richFooter(nowWIB(Date.now()))),
       FAQ, [backRow("features")]);
@@ -10059,5 +10621,5 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   listBackups, pruneBackups, createBackup, backupCaption, sendBackupFile, sendBackupToAdmins,
   logBackupConsole, runAutoBackup, scheduleNextBackup, startAutoBackupScheduler, stopAutoBackupScheduler,
   showAdminBackup, sendDocument, _setBackupDirForTest,
-  inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
+  isTikTokUrl, extractTikTokUrl, isPublicHttpsUrl, resolveTikTok, ttNormalize, ttChoiceRows, ttChoiceView, ttResolutionRows, ttSessions, startTtDownload, showTtPrompt, ttDeliver, _setTtResolverForTest, inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

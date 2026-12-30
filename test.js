@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.32.0-rich-buttons-inside");
+    assert.strictEqual(bot.BOT_VERSION, "1.33.0-tiktok-downloader");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3265,7 +3265,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const uiRows = bot.userMenuRows({ id: 222, role: "user" });
     assert.ok(uiRows.slice(0, 3).flat().every((b) => b.style === "primary"),
       "tombol kategori menu utama biru primary gaya referensi");
-    assert.ok(bot.featureMenuRows({ id: 222, role: "user" }).slice(0, 7).flat().every((b) => b.style === "primary"),
+    assert.ok(bot.featureMenuRows({ id: 222, role: "user" }).slice(0, 8).flat().every((b) => b.style === "primary"),
       "tombol kategori Fitur biru primary dua kolom");
     const uiDash = bot.dashboardRich({ id: 222, name: "Uji", username: "uji", role: "user", bonus: 0, usedToday: 0, totalUsed: 0, history: [] }, true);
     for (const label of ["Info / Data", "Akun", "Paket / Limit", "Total Fitur", "Panduan singkat", "<details", 'src="tg://photo?id=banner"'])
@@ -3299,6 +3299,65 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.showIdMenu(222, 4242, backUser); assertBannerPill("Cek ID");
     backCalls.length = 0;
     await bot.cancelIdPicker(222, backUser); assertBannerPill("Cancel picker -> Cek ID");
+    bot._setTgForTest(null);
+  }
+
+  // --- Panduan singkat + Download TikTok /tt (v1.33) ---
+  {
+    const dash = bot.dashboardRich({ id: 333, name: "Uji", username: "uji", role: "user",
+      bonus: 0, usedToday: 0, totalUsed: 0, history: [] }, true);
+    for (const label of ["Generate: bot membuat akun baru", "Aktivasi Email Sendiri: Premium diaktifkan ke email kamu sendiri",
+      "Yang dikirim link, bukan kode", "Bedanya: Generate adalah akun baru dari bot", "/tt"])
+      assert.ok(dash.rich.includes(label), `panduan singkat dashboard wajib: ${label}`);
+    assert.ok(bot.GUIDE.includes("Download TikTok") && bot.GUIDE.includes("bukan kode"), "GUIDE memuat /tt + link bukan kode");
+    assert.ok(bot.FAQ.includes("/tt"), "FAQ memuat /tt");
+    assert.ok(JSON.stringify(bot.featureMenuRows({ id: 333, role: "user" })).includes("Download TikTok"),
+      "menu Fitur memuat Download TikTok");
+    // Validasi URL + anti-SSRF
+    assert.strictEqual(bot.isTikTokUrl("https://vt.tiktok.com/ZStLNveoy/"), true);
+    assert.strictEqual(bot.isTikTokUrl("https://www.tiktok.com/@a/video/123"), true);
+    assert.strictEqual(bot.isTikTokUrl("https://tiktok.com.evil.example/x"), false);
+    assert.strictEqual(bot.isTikTokUrl("https://evil.example/?u=tiktok.com"), false);
+    assert.strictEqual(bot.extractTikTokUrl("/tt https://vt.tiktok.com/abc/."), "https://vt.tiktok.com/abc/");
+    assert.strictEqual(bot.extractTikTokUrl("halo"), "");
+    assert.strictEqual(bot.isPublicHttpsUrl("https://v16-webapp.tiktokcdn.com/x.mp4"), true);
+    assert.strictEqual(bot.isPublicHttpsUrl("https://127.0.0.1/x.mp4"), false);
+    assert.strictEqual(bot.isPublicHttpsUrl("https://192.168.1.1/x.mp4"), false);
+    assert.strictEqual(bot.isPublicHttpsUrl("http://cdn.example/x.mp4"), false);
+    // Mock resolver: metadata + tombol pilihan sebelum download + resolusi
+    bot._setTtResolverForTest(async () => ({
+      id: "123", title: "Video uji", author: "@uji", duration: 15,
+      videos: [{ label: "720p", url: "https://cdn.example/v720.mp4", size: 5000000 },
+        { label: "360p", url: "https://cdn.example/v360.mp4", size: 2000000 }],
+      images: [], music: { title: "Lagu uji", url: "https://cdn.example/a.mp3" },
+    }));
+    const ttCalls = [];
+    bot._setTgForTest(async (m, b) => { ttCalls.push([m, b]); return { message_id: 555 }; });
+    const ttUser = { id: 333, name: "Uji", username: "uji", role: "user", lang: "id",
+      bonus: 0, usedToday: 0, totalUsed: 0, history: [] };
+    await bot.startTtDownload(333, null, ttUser, "https://vt.tiktok.com/abc/");
+    const choice = ttCalls.filter(([m, b]) => b.rich_message).at(-1);
+    assert.ok(choice, "layar pilihan rich");
+    assert.ok(choice[1].rich_message.html.includes('src="tg://photo?id=banner"'), "pilihan /tt ada banner");
+    assert.ok(choice[1].rich_message.html.includes("<tg-button-row>"), "pilihan /tt pill di dalam rich");
+    assert.ok(!choice[1].reply_markup?.inline_keyboard, "pilihan /tt tanpa inline keyboard persegi");
+    for (const label of ["Video", "Audio", "720p, 360p"])
+      assert.ok(choice[1].rich_message.html.includes(label), `pilihan /tt wajib ${label}`);
+    const token = [...bot.ttSessions.keys()].at(-1);
+    assert.ok(token, "sesi /tt tersimpan");
+    const media = bot.ttSessions.get(token).media;
+    const resRows = JSON.stringify(bot.ttResolutionRows(token, media));
+    assert.ok(resRows.includes("720p") && resRows.includes("360p") && resRows.includes(`tt:vr:${token}:0`),
+      "tombol resolusi 720p/360p");
+    // Foto + Foto+Audio untuk postingan foto
+    const photoMedia = bot.ttNormalize({ title: "Foto uji",
+      images: ["https://cdn.example/1.jpg", "https://cdn.example/2.jpg"],
+      music: { title: "Lagu", url: "https://cdn.example/a.mp3" },
+      slideshow: { label: "Slideshow", url: "https://cdn.example/s.mp4", size: 3000000 } });
+    const photoRows = JSON.stringify(bot.ttChoiceRows("tokuji", photoMedia));
+    for (const label of ["Foto (2)", "Foto+Audio", "Audio", "Video Slideshow"])
+      assert.ok(photoRows.includes(label), `pilihan foto wajib ${label}`);
+    bot._setTtResolverForTest(null);
     bot._setTgForTest(null);
   }
 
