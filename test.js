@@ -537,7 +537,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.29.0-mini-games");
+    assert.strictEqual(bot.BOT_VERSION, "1.30.0-render-preset");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3199,6 +3199,56 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot._setTgForTest(null);
     if (savedFid) bot.db.settings.bannerFileId = savedFid;
     if (savedFurl) bot.db.settings.bannerFileUrl = savedFurl;
+  }
+
+  // --- Render Preset AM: parser XML, slot, ekspresi keyframe, render nyata ---
+  {
+    const amXml = `<?xml version="1.0"?><scene title="JJ Test" width="1080" height="1920" bgcolor="#ff101018" totalTime="3000" fps="30">
+      <audio id="1" label="lagu.mp3" startTime="0" endTime="3000"><media uri="content://x/lagu.mp3" /></audio>
+      <shape id="2" label="foto1.jpg" s=".rect" startTime="0" endTime="3000">
+        <transform><location><kf t="0" v="540,960,0" /><kf t="1" v="540,860,0" /></location>
+        <scale><kf t="0" v="1,1" /><kf t="0.5" v="1.25,1.25" /><kf t="1" v="1,1" /></scale>
+        <rotation><kf t="0" v="0" /><kf t="1" v="8" /></rotation></transform>
+        <property name="size" type="vec2" value="1080,1920" />
+        <fillImage uri="content://x/foto1.jpg" />
+        <effect id="com.alightcreative.effects.shake" />
+      </shape>
+      <text id="3" startTime="0" endTime="3000" size="90">
+        <transform><location value="540,300,0" /></transform>
+        <fillColor value="#ffffffff" /><content>FIKMOTION JJ</content>
+      </text></scene>`;
+    const preset = bot.parseAmPreset(amXml);
+    assert.strictEqual(preset.title, "JJ Test");
+    assert.strictEqual(preset.width, 1080);
+    assert.strictEqual(preset.durationMs, 3000);
+    assert.deepStrictEqual(preset.slots.map((x) => x.name), ["Audio 1", "Foto 1"], "slot audio+foto terdeteksi");
+    assert.deepStrictEqual(preset.unsupportedEffects, ["shake"], "efek tak didukung dicatat jujur");
+    assert.throws(() => bot.parseAmPreset("<html></html>"), /bukan preset/, "bukan XML preset ditolak");
+    assert.throws(() => bot.parseAmPreset(amXml.replace('totalTime="3000"', 'totalTime="90000"')),
+      /terlalu panjang/, "preset >60 detik ditolak");
+    const expr = bot.amTrackExpr(preset.layers[1].transform.scale, 0, preset.layers[1], 1);
+    assert.ok(expr.includes("if(lt(t,"), "ekspresi keyframe piecewise dibuat");
+    assert.strictEqual(bot.amMediaFromMessage({ photo: [{ file_id: "p1" }] }).kind, "photo");
+    assert.strictEqual(bot.amMediaFromMessage({ document: { file_id: "d1", file_name: "preset.xml" } }).kind, "xml");
+    assert.ok(JSON.stringify(bot.featureMenuRows({ id: 222, role: "user" })).includes("Render Preset AM"),
+      "menu Fitur memuat Render Preset AM");
+    if (bot.amFfmpegPath()) {
+      const os = require("os"), path = require("path");
+      const { spawnSync } = require("child_process");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fikmotion-am-test-"));
+      const foto = path.join(dir, "foto.jpg"), lagu = path.join(dir, "lagu.mp3"), out = path.join(dir, "out.mp4");
+      spawnSync(bot.amFfmpegPath(), ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x3366cc:s=720x1280", "-frames:v", "1", foto]);
+      spawnSync(bot.amFfmpegPath(), ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:a", "libmp3lame", lagu]);
+      const built = bot.buildAmRenderArgs(preset, new Map([[0, lagu], [1, foto]]), 360, out);
+      assert.strictEqual(built.outH, 360);
+      const fc = built.args[built.args.indexOf("-filter_complex") + 1];
+      assert.ok(fc.includes("overlay=") && fc.includes("drawtext=") && fc.includes("amix="),
+        "filter render memuat overlay+drawtext+amix");
+      const run = spawnSync(bot.amFfmpegPath(), built.args, { encoding: "utf8", timeout: 120000 });
+      assert.strictEqual(run.status, 0, "render sample ffmpeg harus sukses: " + String(run.stderr || "").slice(-500));
+      assert.ok(fs.existsSync(out) && fs.statSync(out).size > 10000, "hasil render sample ada isinya");
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host
