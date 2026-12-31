@@ -14,7 +14,7 @@ const zlib = require("zlib");
 const os = require("os");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.33.0-tiktok-downloader";
+const BOT_VERSION = "1.34.0-tt-preview-hd";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -5204,9 +5204,11 @@ async function editUsing(apiFn, sendFn, chatId, msgId, text, rows) {
 const editPlain = (chatId, msgId, text, rows) => editUsing(tg, sendPlain, chatId, msgId, text, rows);
 // Rich Messages dengan fallback otomatis ke edit HTML pada pesan yang sama.
 // apiFn/fallbackFn bisa di-mock di test.
-async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, rows) {
+async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, rows, opts = {}) {
   const send = () => apiFn("sendRichMessage", {
-    chat_id: chatId, rich_message: richScreenMessage(richHtml, rows),
+    chat_id: chatId, rich_message: opts.noBanner
+      ? richMessage(richWithButtons(richHtml, rows), opts.media)
+      : richScreenMessage(richHtml, rows),
   });
   try {
     const out = await send();
@@ -5215,7 +5217,7 @@ async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, 
   } catch {
     // file_id banner cache basi: buang, coba sekali lagi dari URL banner
     // sebelum turun ke plain, supaya banner tidak hilang di layar mana pun.
-    if (bannerMediaSource() !== DASHBOARD_BANNER_URL) {
+    if (!opts.noBanner && bannerMediaSource() !== DASHBOARD_BANNER_URL) {
       clearBannerFileIdCache();
       try {
         const out = await send();
@@ -5226,7 +5228,7 @@ async function sendRichUsing(apiFn, fallbackFn, chatId, richHtml, fallbackText, 
     return fallbackFn(chatId, fallbackText, rows);
   }
 }
-async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbackText, rows, sendFn) {
+async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbackText, rows, sendFn, opts = {}) {
   const sendPlain = sendFn || ((c, t, r) => apiFn("sendMessage", {
     chat_id: c, text: cleanDisplay(tr(t)), parse_mode: "HTML",
     disable_web_page_preview: true, reply_markup: r ? kb(r) : undefined,
@@ -5235,12 +5237,14 @@ async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbac
   // rich baru. Tombol dari pesan lama pun tetap respon.
   const replaceWithRich = async () => {
     try { await apiFn("deleteMessage", { chat_id: chatId, message_id: msgId }); } catch {}
-    return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows);
+    return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows, opts);
   };
-  if (!msgId) return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows);
+  if (!msgId) return sendRichUsing(apiFn, sendPlain, chatId, richHtml, fallbackText, rows, opts);
   try {
     const out = await apiFn("editMessageText", {
-      chat_id: chatId, message_id: msgId, rich_message: richScreenMessage(richHtml, rows),
+      chat_id: chatId, message_id: msgId, rich_message: opts.noBanner
+        ? richMessage(richWithButtons(richHtml, rows), opts.media)
+        : richScreenMessage(richHtml, rows),
     });
     cacheBannerFileId(out);
     return out;
@@ -5253,10 +5257,10 @@ async function editRichUsing(apiFn, fallbackFn, chatId, msgId, richHtml, fallbac
     return replaceWithRich();
   }
 }
-const sendRich = (chatId, richHtml, fallbackText, rows) =>
-  sendRichUsing(tg, sendPlain, chatId, richHtml, fallbackText, rows);
-const editRich = (chatId, msgId, richHtml, fallbackText, rows) =>
-  editRichUsing(tg, editPlain, chatId, msgId, richHtml, fallbackText, rows, sendPlain);
+const sendRich = (chatId, richHtml, fallbackText, rows, opts) =>
+  sendRichUsing(tg, sendPlain, chatId, richHtml, fallbackText, rows, opts);
+const editRich = (chatId, msgId, richHtml, fallbackText, rows, opts) =>
+  editRichUsing(tg, editPlain, chatId, msgId, richHtml, fallbackText, rows, sendPlain, opts);
 
 // ---------- blokir total maintenance (v1.28) ----------
 // Maintenance aktif (manual/jadwal) + non-admin: SEMUA fitur ditahan.
@@ -8151,7 +8155,7 @@ async function sendDashboard(chatId, u, opts = {}) {
   } catch {
     // file_id cache basi/ditolak: buang cache, coba sekali lagi pakai
     // URL banner sebagai sumber media binding.
-    if (bannerMediaSource() !== DASHBOARD_BANNER_URL) {
+    if (!opts.noBanner && bannerMediaSource() !== DASHBOARD_BANNER_URL) {
       clearBannerFileIdCache();
       try {
         const out = await sendBanner(bannerMediaBinding());
@@ -8441,6 +8445,26 @@ async function resolveTikTok(url) {
   }
   throw new Error("Semua server TikTok lagi gagal. Videonya mungkin privat, login-wall, atau lagi dibatasi TikTok. Coba lagi bentar lagi ya.");
 }
+// Preview /tt: media TikTok ASLI (video/foto), BUKAN banner FIKMOTION.
+function ttPreview(media) {
+  const v = media.videos?.[0] || media.slideshow;
+  if (v?.url && isPublicHttpsUrl(v.url)) return {
+    html: `<video src="tg://video?id=ttpreview"></video>`,
+    opts: { noBanner: true, media: [{ id: "ttpreview", media: {
+      type: "video", media: v.url, supports_streaming: true,
+      ...(media.duration ? { duration: media.duration } : {}),
+      ...(v.width ? { width: v.width } : {}), ...(v.height ? { height: v.height } : {}),
+    } }] },
+  };
+  const img = media.images?.[0] || media.cover;
+  if (img && isPublicHttpsUrl(img)) return {
+    html: `<img src="tg://photo?id=ttpreview" alt="Preview TikTok">`,
+    opts: { noBanner: true, media: [{ id: "ttpreview",
+      media: { type: "photo", media: img } }] },
+  };
+  return { html: "", opts: { noBanner: true } };
+}
+const ttRich = (media, ...blocks) => ttPreview(media).html + richDoc(...blocks);
 function ttChoiceRows(token, media) {
   const rows = [];
   const row1 = [];
@@ -8464,14 +8488,14 @@ function ttChoiceView(token, media) {
   if (media.videos.length)
     kv.push(["Resolusi video", media.videos.map((v) => v.label).join(", ")]);
   if (media.music) kv.push(["Audio", media.music.title || "MP3 tersedia"]);
-  const rich = richDoc(richTitle("Download TikTok"),
+  const rich = ttRich(media, richTitle("Download TikTok"),
     media.title ? richP(media.title) : "",
     richKv(kv),
-    richP("Pilih yang mau didownload. File belum didownload sebelum kamu memilih."),
+    richP("Preview di atas adalah konten TikTok aslinya. Pilih yang mau didownload. File belum didownload sebelum kamu memilih."),
     richFooter(nowWIB(Date.now())));
   const text = `<b>Download TikTok</b>\n${media.title ? esc(media.title) + "\n" : ""}` +
     `Jenis: <b>${esc(jenis)}</b>\nPilih yang mau didownload. File belum didownload sebelum kamu memilih.`;
-  return { rich, text, rows: ttChoiceRows(token, media) };
+  return { rich, text, rows: ttChoiceRows(token, media), opts: ttPreview(media).opts };
 }
 function ttResolutionRows(token, media) {
   const variants = media.videos.length ? media.videos : (media.slideshow ? [media.slideshow] : []);
@@ -8529,8 +8553,8 @@ async function startTtDownload(chatId, msgId, u, rawText) {
     ttSessions.set(token, { userId: u.id, media, expiresAt: Date.now() + TT_SESSION_MS });
     for (const [k, v] of ttSessions) if (v.expiresAt < Date.now()) ttSessions.delete(k);
     const view = ttChoiceView(token, media);
-    return progressMsgId ? editRich(chatId, progressMsgId, view.rich, view.text, view.rows)
-      : sendRich(chatId, view.rich, view.text, view.rows);
+    return progressMsgId ? editRich(chatId, progressMsgId, view.rich, view.text, view.rows, view.opts)
+      : sendRich(chatId, view.rich, view.text, view.rows, view.opts);
   } catch (e) {
     const msg = String(e?.message || "Download TikTok gagal.");
     const rich = richDoc(richTitle("Download TikTok Gagal"), richP(msg), richFooter(nowWIB(Date.now())));
@@ -8539,12 +8563,21 @@ async function startTtDownload(chatId, msgId, u, rawText) {
       : sendRich(chatId, rich, `<b>Download TikTok Gagal</b>\n${esc(msg)}`, rows);
   }
 }
-async function ttUpload(chatId, method, field, filename, buffer, mime, caption) {
+// Kirim video tidak punya parameter HD/SD (qualities hanya info baca).
+// HD dicapai dengan varian resolusi tertinggi pilihan user, file asli
+// tanpa kompres ulang, supports_streaming + width/height/duration/cover.
+async function ttUpload(chatId, method, field, filename, buffer, mime, caption, extra = {}) {
   const form = new FormData();
   form.append("chat_id", String(chatId));
   form.append(field, new Blob([buffer], { type: mime }), filename);
   if (caption) form.append("caption", caption.slice(0, 1000));
-  if (method === "sendVideo") form.append("supports_streaming", "true");
+  if (method === "sendVideo") {
+    form.append("supports_streaming", "true");
+    if (extra.duration) form.append("duration", String(extra.duration));
+    if (extra.width) form.append("width", String(extra.width));
+    if (extra.height) form.append("height", String(extra.height));
+    if (extra.cover && isPublicHttpsUrl(extra.cover)) form.append("cover", extra.cover);
+  }
   const r = await fetch(`https://api.telegram.org/bot${cfg.token}/${method}`,
     { method: "POST", body: form });
   const j = await r.json().catch(() => ({}));
@@ -8614,28 +8647,29 @@ async function ttDeliver(chatId, msgId, u, token, kind, variantIndex = 0) {
   if (!isAdmin(u.id) && waitMs > 0) {
     const view = ttChoiceView(token, media);
     return editRich(chatId, msgId,
-      richDoc(richTitle("Download TikTok"),
+      ttRich(media, richTitle("Download TikTok"),
         richP(`Tunggu ${Math.ceil(waitMs / 1000)} detik sebelum download lagi.`), richFooter(nowWIB(Date.now()))),
-      "<b>Tunggu sebentar ya.</b>", view.rows);
+      "<b>Tunggu sebentar ya.</b>", view.rows, view.opts);
   }
   ttLastDownloadAt.set(u.id, Date.now());
   const label = { video: "Video", audio: "Audio", photo: "Foto", photoaudio: "Foto+Audio" }[kind] || kind;
   await editRich(chatId, msgId,
-    richDoc(richTitle("Download TikTok"), richKv([["Jenis", label], ["Status", "Mengunduh dari TikTok..."]]),
+    ttRich(media, richTitle("Download TikTok"), richKv([["Jenis", label], ["Status", "Mengunduh dari TikTok..."]]),
       richFooter(nowWIB(Date.now()))),
-    `<b>Mengunduh dari TikTok...</b>\nJenis: <b>${esc(label)}</b>`);
+    `<b>Mengunduh dari TikTok...</b>\nJenis: <b>${esc(label)}</b>`, undefined, ttPreview(media).opts);
   const doneRows = [[btn("Download Lagi", `tt:back:${token}`, "success"),
     btn("Download TikTok Lain", "tt", "primary")], backRow("features")];
   const finish = (note) => editRich(chatId, msgId,
-    richDoc(richTitle("Download selesai"), richKv([["Jenis", label], ["Status", note]]),
+    ttRich(media, richTitle("Download selesai"), richKv([["Jenis", label], ["Status", note]]),
       richFooter(nowWIB(Date.now()))),
-    `<b>Download selesai</b>\nJenis: <b>${esc(label)}</b>`, doneRows);
+    `<b>Download selesai</b>\nJenis: <b>${esc(label)}</b>`, doneRows, ttPreview(media).opts);
   const tooBig = (url, size) => editRich(chatId, msgId,
-    richDoc(richTitle("Download TikTok"),
+    ttRich(media, richTitle("Download TikTok"),
       richP(`File-nya ${size ? (size / 1048576).toFixed(1) + " MB, " : ""}melewati batas kirim Telegram 49 MB. Buka link file-nya langsung ya.`),
       richFooter(nowWIB(Date.now()))),
     "<b>File terlalu besar untuk Telegram.</b> Buka link file-nya langsung ya.",
-    [...(url && isPublicHttpsUrl(url) ? [[urlBtn("Buka File", url, "success")]] : []), ...doneRows]);
+    [...(url && isPublicHttpsUrl(url) ? [[urlBtn("Buka File", url, "success")]] : []), ...doneRows],
+    ttPreview(media).opts);
   try {
     if (kind === "video") {
       const variants = media.videos.length ? media.videos : (media.slideshow ? [media.slideshow] : []);
@@ -8644,7 +8678,8 @@ async function ttDeliver(chatId, msgId, u, token, kind, variantIndex = 0) {
       if (v.size > TT_MAX_BYTES) return tooBig(v.url, v.size);
       const { buffer } = await ttDownloadBuffer(v.url);
       await ttUpload(chatId, "sendVideo", "video", "tiktok-fikmotion.mp4", buffer, "video/mp4",
-        media.title || "Video TikTok");
+        media.title || "Video TikTok",
+        { duration: media.duration, width: v.width, height: v.height, cover: media.cover });
     } else if (kind === "audio") {
       if (!media.music) throw new Error("Audio tidak tersedia untuk postingan ini.");
       const { buffer } = await ttDownloadBuffer(media.music.url);
@@ -8679,20 +8714,22 @@ async function ttDeliver(chatId, msgId, u, token, kind, variantIndex = 0) {
         if (media.slideshow.size > TT_MAX_BYTES) return tooBig(media.slideshow.url, media.slideshow.size);
         const { buffer } = await ttDownloadBuffer(media.slideshow.url);
         await ttUpload(chatId, "sendVideo", "video", "tiktok-slideshow-fikmotion.mp4", buffer,
-          "video/mp4", media.title || "Foto+Audio TikTok");
+          "video/mp4", media.title || "Foto+Audio TikTok",
+          { duration: media.duration, cover: media.images[0] || media.cover });
       } else {
         const buffer = await ttMergePhotoAudio(media);
         if (!buffer) {
           const view = ttChoiceView(token, media);
           return editRich(chatId, msgId,
-            richDoc(richTitle("Download TikTok"),
+            ttRich(media, richTitle("Download TikTok"),
               richP("Foto+Audio belum bisa digabung di server ini dan sumbernya tidak memberi video slideshow. Download Foto dan Audio terpisah ya."),
               richFooter(nowWIB(Date.now()))),
             "<b>Foto+Audio belum bisa digabung di server ini.</b> Download Foto dan Audio terpisah ya.",
-            view.rows);
+            view.rows, view.opts);
         }
         await ttUpload(chatId, "sendVideo", "video", "tiktok-foto-audio-fikmotion.mp4", buffer,
-          "video/mp4", media.title || "Foto+Audio TikTok");
+          "video/mp4", media.title || "Foto+Audio TikTok",
+          { duration: media.duration, cover: media.images[0] || media.cover });
       }
     } else throw new Error("Pilihan download tidak dikenal.");
     logAct(u, "tiktok:download", label);
@@ -8709,8 +8746,8 @@ async function ttDeliver(chatId, msgId, u, token, kind, variantIndex = 0) {
     const msg = String(e?.message || "Download gagal.");
     const view = ttChoiceView(token, media);
     return editRich(chatId, msgId,
-      richDoc(richTitle("Download TikTok Gagal"), richP(msg), richFooter(nowWIB(Date.now()))),
-      `<b>Download TikTok Gagal</b>\n${esc(msg)}`, view.rows);
+      ttRich(media, richTitle("Download TikTok Gagal"), richP(msg), richFooter(nowWIB(Date.now()))),
+      `<b>Download TikTok Gagal</b>\n${esc(msg)}`, view.rows, view.opts);
   }
 }
 
@@ -9626,16 +9663,16 @@ async function handleCallbackInner(cb, answer) {
       return showTtPrompt(chatId, msgId, u);
     }
     if (action === "back") { await answer(); const view = ttChoiceView(token, session.media);
-      return editRich(chatId, msgId, view.rich, view.text, view.rows); }
+      return editRich(chatId, msgId, view.rich, view.text, view.rows, view.opts); }
     if (action === "v") { await answer();
       const variants = session.media.videos.length ? session.media.videos
         : (session.media.slideshow ? [session.media.slideshow] : []);
-      const rich = richDoc(richTitle("Download TikTok"), richSub("Pilih resolusi video"),
+      const rich = ttRich(session.media, richTitle("Download TikTok"), richSub("Pilih resolusi video"),
         richKv([["Resolusi tersedia", variants.map((v) => v.label).join(", ") || "-"]]),
         richP("Pilih resolusi dulu, file baru didownload setelah kamu memilih."),
         richFooter(nowWIB(Date.now())));
       return editRich(chatId, msgId, rich, "<b>Pilih resolusi video</b>",
-        ttResolutionRows(token, session.media)); }
+        ttResolutionRows(token, session.media), ttPreview(session.media).opts); }
     if (action === "vr") { await answer("Mengunduh...");
       return ttDeliver(chatId, msgId, u, token, "video", parseInt(parts[3]) || 0); }
     if (action === "a") { await answer("Mengunduh..."); return ttDeliver(chatId, msgId, u, token, "audio"); }
@@ -10621,5 +10658,5 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   listBackups, pruneBackups, createBackup, backupCaption, sendBackupFile, sendBackupToAdmins,
   logBackupConsole, runAutoBackup, scheduleNextBackup, startAutoBackupScheduler, stopAutoBackupScheduler,
   showAdminBackup, sendDocument, _setBackupDirForTest,
-  isTikTokUrl, extractTikTokUrl, isPublicHttpsUrl, resolveTikTok, ttNormalize, ttChoiceRows, ttChoiceView, ttResolutionRows, ttSessions, startTtDownload, showTtPrompt, ttDeliver, _setTtResolverForTest, inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
+  isTikTokUrl, extractTikTokUrl, isPublicHttpsUrl, resolveTikTok, ttNormalize, ttChoiceRows, ttChoiceView, ttResolutionRows, ttPreview, ttUpload, ttSessions, startTtDownload, showTtPrompt, ttDeliver, _setTtResolverForTest, inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

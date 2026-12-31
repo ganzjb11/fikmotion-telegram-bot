@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.33.0-tiktok-downloader");
+    assert.strictEqual(bot.BOT_VERSION, "1.34.0-tt-preview-hd");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3338,7 +3338,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.startTtDownload(333, null, ttUser, "https://vt.tiktok.com/abc/");
     const choice = ttCalls.filter(([m, b]) => b.rich_message).at(-1);
     assert.ok(choice, "layar pilihan rich");
-    assert.ok(choice[1].rich_message.html.includes('src="tg://photo?id=banner"'), "pilihan /tt ada banner");
+    assert.ok(!choice[1].rich_message.html.includes("id=banner"), "pilihan /tt TANPA banner");
+    assert.ok(choice[1].rich_message.html.includes('src="tg://video?id=ttpreview"'), "preview video TikTok asli");
+    assert.ok(JSON.stringify(choice[1].rich_message.media).includes("v720.mp4"), "media binding preview video asli");
     assert.ok(choice[1].rich_message.html.includes("<tg-button-row>"), "pilihan /tt pill di dalam rich");
     assert.ok(!choice[1].reply_markup?.inline_keyboard, "pilihan /tt tanpa inline keyboard persegi");
     for (const label of ["Video", "Audio", "720p, 360p"])
@@ -3357,6 +3359,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const photoRows = JSON.stringify(bot.ttChoiceRows("tokuji", photoMedia));
     for (const label of ["Foto (2)", "Foto+Audio", "Audio", "Video Slideshow"])
       assert.ok(photoRows.includes(label), `pilihan foto wajib ${label}`);
+    const pv = bot.ttPreview(photoMedia);
+    assert.ok(pv.html.includes('tg://video?id=ttpreview') || pv.html.includes('tg://photo?id=ttpreview'), "preview foto/slideshow asli");
+    assert.ok(pv.opts.noBanner, "preview /tt noBanner");
     bot._setTtResolverForTest(null);
     bot._setTgForTest(null);
   }
