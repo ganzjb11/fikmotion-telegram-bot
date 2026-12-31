@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.34.0-tt-preview-hd");
+    assert.strictEqual(bot.BOT_VERSION, "1.35.0-dashboard-visual");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -876,22 +876,25 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.DASHBOARD_BANNER_URL, "https://fikmotion.my.id/banner-bot.jpg");
     const user = { id: 555001, name: "Pengguna Uji", username: "uji", role: "user", banned: false,
       bonus: 0, usedToday: 1, quotaDate: "2099-01-01", totalUsed: 3, history: [{ email: "a@b.c" }] };
+    bot._setServiceHealthForTest("normal");
     const dash = bot.dashboardRich(user, true);
-    for (const label of ["FIKMOTION", "Premium Dashboard", "Halo, Pengguna Uji", "WIB",
-      "Layanan normal", "Limit hari ini", "Terpakai hari ini", "Total generate",
-      "Riwayat tersimpan", "Reset limit", "Pilih menu di bawah", "<table", "<img"])
+    for (const label of ["⚡ FIKMOTION PREMIUM", "Dashboard Akun", "Halo, Pengguna Uji", "WIB",
+      "🟢 Normal", "Status Server", "Penggunaan", "1 / 10", "Riwayat", "1 akun",
+      "Reset limit", "Pilih menu di bawah", "<table", "<img", "<details", "━━━━━━━━━━━━"])
       assert.ok(dash.rich.includes(label), `rich dashboard wajib ada ${label}`);
     assert.ok(dash.rich.includes('src="tg://photo?id=banner"'), "banner rich pakai media binding tg://photo, bukan URL eksternal");
     assert.ok(!dash.rich.includes(bot.DASHBOARD_BANNER_URL), "img URL eksternal tidak dirender Telegram Web");
     assert.deepStrictEqual(dash.media, [{ id: "banner", media: { type: "photo", media: bot.bannerMediaSource() } }],
       "dashboardRich membawa InputMediaPhoto binding banner");
     assert.ok(!bot.dashboardRich(user, false).rich.includes("<img"), "varian tanpa gambar untuk retry");
-    assert.ok(!/%|█|░|Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa progress bar/persen");
+    assert.ok(dash.rich.includes("[█░░░░░░░░░] 10%"), "progress bar limit dashboard");
+    assert.ok(!/Memuat Dashboard|Menu Almost Ready/.test(dash.rich), "tanpa loading progress dashboard");
+    assert.ok(!dash.rich.includes("Premium Dashboard") && !dash.rich.includes("<h1>"), "header dashboard tidak dobel");
     assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(dash.rich + dash.text), "dashboard harus bersih");
     const rowLens = bot.userMenuRows(user).map((r) => r.length);
     assert.deepStrictEqual(rowLens, [2, 2, 2, 1], "layout UI referensi: kategori biru dua kolom + baris bawah");
     assert.deepStrictEqual(bot.userMenuRows(user).flat().map((b) => b.text),
-      ["Generate", "Aktivasi Email Sendiri", "Fitur", "Mini Game Gratis", "Bahasa: ID", "Panduan", "Cek Status Premium"], "menu utama kategori gaya referensi");
+      ["Generate", "Aktivasi Email Sendiri", "Fitur", "Mini Game Gratis", "🇮🇩 Bahasa: ID", "Panduan", "Cek Status Premium"], "menu utama kategori gaya referensi");
     const styles = bot.userMenuRows(user).flat().map((b) => b.style);
     assert.ok(styles.includes("primary") && styles.includes("success"), "button user biru/hijau");
 
@@ -919,7 +922,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.deepStrictEqual(richCalls[0][1].rich_message.media,
       [{ id: "banner", media: { type: "photo", media: bot.bannerMediaSource() } }],
       "payload sendRichMessage dashboard berisi media binding banner");
-    assert.ok(richCalls[0][1].rich_message.html.includes("Premium Dashboard"), "rich dashboard lengkap");
+    assert.ok(richCalls[0][1].rich_message.html.includes("Dashboard Akun"), "rich dashboard lengkap");
     assert.ok(!("reply_markup" in richCalls[0][1]), "dashboard tanpa inline keyboard bawah");
     assert.deepStrictEqual(
       richBtnRows(richCalls[0][1]).map((r) => r.length), [2, 2, 2, 1],
@@ -937,7 +940,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(retryCalls.length, 2);
     assert.strictEqual(retryCalls[1][0], "sendRichMessage", "retry tetap rich");
     assert.ok(retryCalls[1][1].rich_message.html.includes('src="tg://photo?id=banner"'), "retry banner tetap nempel");
-    assert.ok(retryCalls[1][1].rich_message.html.includes("Premium Dashboard"), "retry rich lengkap");
+    assert.ok(retryCalls[1][1].rich_message.html.includes("Dashboard Akun"), "retry rich lengkap");
 
     // Rich benar-benar ditolak: plain HTML terakhir, button tetap ada.
     const plainCalls = [];
@@ -1002,7 +1005,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     roleCalls.length = 0;
     await clickRole("menu", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
     roleHtml = JSON.stringify(roleCalls);
-    assert.ok(roleHtml.includes("Premium Dashboard") && roleHtml.includes(">Generate<") &&
+    assert.ok(roleHtml.includes("Dashboard Akun") && roleHtml.includes(">Generate<") &&
       roleHtml.includes("Aktivasi Email Sendiri") && roleHtml.includes(">Fitur<"),
       "Menu User kembali ke menu user biasa 3 button");
     assert.ok(roleHtml.includes("Menu Admin"), "balik menu user tetap ada button Menu Admin");
@@ -1219,7 +1222,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     const menuBtns = bot.userMenuRows(uLog).flat();
     assert.deepStrictEqual(menuBtns.map((b) => b.text),
-      ["Generate", "Aktivasi Email Sendiri", "Fitur", "Mini Game Gratis", "Bahasa: ID", "Panduan", "Channel Log"], "menu utama + Channel Log");
+      ["Generate", "Aktivasi Email Sendiri", "Fitur", "Mini Game Gratis", "🇮🇩 Bahasa: ID", "Panduan", "Channel Log"], "menu utama + Channel Log");
     assert.ok(menuBtns.some((b) => b.text === "Channel Log" && b.url === "https://t.me/fikmotionlog"));
     const adminMenuBtns = bot.userMenuRows({ id: 111, role: "admin" }).flat();
     assert.ok(adminMenuBtns.some((b) => b.text === "Channel Log"), "admin menu user ada Channel Log");
@@ -1277,7 +1280,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Layout: Generate|Aktivasi, Bahasa panjang, Fitur full, Channel Log full.
     bot.cfg.logChannelUrl = "https://t.me/fikmotionlog";
     assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user" }).map((r) => r.map((b) => b.text)),
-      [["Generate", "Aktivasi Email Sendiri"], ["Fitur", "Mini Game Gratis"], ["Bahasa: ID", "Panduan"], ["Channel Log"]], "layout menu utama gaya referensi");
+      [["Generate", "Aktivasi Email Sendiri"], ["Fitur", "Mini Game Gratis"], ["🇮🇩 Bahasa: ID", "Panduan"], ["Channel Log"]], "layout menu utama gaya referensi");
     bot.cfg.logChannelUrl = "";
     // Satpam dari config: belum join tertahan rich, sudah join lolos.
     bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
@@ -2089,7 +2092,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   }
 
   const src = fs.readFileSync(__dirname + "/index.js", "utf8");
-  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/✦/g, "")), "tidak boleh ada emoji selain simbol bintang kecil");
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(src.replace(/[✦⚡🟢🟡🔴🕒🌐]/gu, "").replace(/🇮🇩|🇬🇧|🇨🇳/gu, "")),
+    "emoji hanya badge status/header/bahasa v1.35 + bintang kecil");
   assert.ok(src.includes('require("./config.js")'), "config harus dari config.js");
   // Config/token tetap config.js saja. Env hanya penanda internal
   // restart single-instance + deteksi runtime panel, bukan konfigurasi.
@@ -2156,7 +2160,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const dashUser = bot.dashboardFrame(4, mk(880001));
     assert.ok(dashUser.text.includes("Maintenance") && dashUser.text.includes("Sedang diperbaiki"), "dashboard user lihat maintenance terjadwal");
     const dashAdmin = bot.dashboardFrame(4, { ...mk(880002), id: 111, role: "admin" });
-    assert.ok(dashAdmin.text.includes("Layanan normal"), "admin bypass maintenance di dashboard");
+    assert.ok(dashAdmin.text.includes("🟡 Maintenance"), "badge dashboard admin tetap jujur maintenance");
     // Generate user biasa ditahan maintenance terjadwal.
     calls.length = 0;
     await bot.doGenerate(880001, 900, bot.db.users["880001"], "akunlama", 1);
@@ -3027,7 +3031,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.deepStrictEqual(bot.userMenuRows({ id: 222, role: "user", lang: "zh" }).map((r) => r.map((b) => b.callback_data || b.url)),
       [["gen", "act"], ["features", "games"], ["lang", "guide"], ["https://t.me/fikmotionlog"]], "kategori dua kolom, callback lama utuh");
     assert.deepStrictEqual(bot.userMenuRows({ id: 111, role: "admin", lang: "id" }).map((r) => r.length),
-      [2, 2, 2, 1, 2], "admin: kategori dua kolom, channel log, baris admin terakhir");
+      [2, 2, 2, 1, 1, 1], "admin: kategori dua kolom, channel log, Menu Admin + Monitoring full-width");
     bot.cfg.logChannelUrl = "";
 
     const vCalls = [];
@@ -3364,6 +3368,93 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(pv.opts.noBanner, "preview /tt noBanner");
     bot._setTtResolverForTest(null);
     bot._setTgForTest(null);
+  }
+
+
+  // --- Dashboard visual v1.35 + progress/Stop Generate ---
+  {
+    const dashU = { id: 990001, name: "Visual Uji", username: "visualuji", role: "user",
+      bonus: 0, usedToday: 4, totalUsed: 9, history: [{ email: "a@b.c" }, { email: "d@e.f" }], lang: "id" };
+    bot._setServiceHealthForTest("normal");
+    const dash = bot.dashboardRich(dashU, true);
+    assert.ok(dash.rich.includes("<h2>⚡ FIKMOTION PREMIUM</h2><h3>Dashboard Akun</h3>"), "header tunggal dashboard");
+    assert.ok(dash.rich.includes("<summary>Info / Data</summary>") && dash.rich.includes("<summary>Info akun</summary>"),
+      "Info/Data + Info akun collapsible");
+    assert.ok(!dash.rich.includes("<details open><summary>Info"), "section info default tertutup ringkas");
+    assert.ok(dash.rich.includes("4 / 10 [████░░░░░░] 40%") && dash.rich.includes("2 akun"), "penggunaan + progress + riwayat");
+    assert.ok(/🕒 \d{2}\.\d{2} WIB • \d{1,2} (Jan|Feb|Mar|Apr|Mei|Jun|Jul|Agu|Sep|Okt|Nov|Des) \d{4}/.test(dash.rich),
+      "timestamp dashboard format baru");
+    assert.strictEqual(bot.dashboardTimestampLabel(Date.UTC(2026, 11, 31, 9, 38), "id"), "🕒 16.38 WIB • 31 Des 2026");
+    assert.strictEqual(bot.dashboardTimestampLabel(Date.UTC(2026, 11, 31, 9, 38), "en"), "🕒 16.38 WIB • 31 Dec 2026");
+    assert.strictEqual(bot.langButtonLabel({ lang: "id" }), "🇮🇩 Bahasa: ID");
+    assert.strictEqual(bot.langButtonLabel({ lang: "en" }), "🇬🇧 Language: EN");
+    assert.strictEqual(bot.langButtonLabel({ lang: "zh" }), "🇨🇳 语言: ZH");
+    assert.strictEqual(bot.langButtonLabel({ lang: "ar" }), "🌐 اللغة: AR");
+    const adminRows = bot.userMenuRows({ id: 111, role: "admin", lang: "id" });
+    assert.deepStrictEqual(adminRows.slice(-2).map((r) => r.map((b) => b.text)),
+      [["Menu Admin"], ["Monitoring Lengkap"]], "Monitoring Lengkap full-width baris sendiri");
+    const unlimited = bot.dashboardFrame(4, { ...dashU, role: "admin", usedToday: 7 });
+    assert.ok(unlimited.rich.includes("7 / ∞"), "penggunaan unlimited x/∞");
+    bot._setServiceHealthForTest("gangguan");
+    assert.strictEqual(bot.dashboardStatusBadge(), "🔴 Gangguan", "badge gangguan dinamis");
+    bot._setServiceHealthForTest("normal");
+    assert.strictEqual(bot.generateProgressBar(0, 5), "[░░░░░░░░░░] 0%");
+    assert.strictEqual(bot.generateProgressBar(1, 5), "[██░░░░░░░░] 20%");
+    assert.strictEqual(bot.generateProgressBar(5, 5), "[██████████] 100%");
+
+    // Stop di tengah: akun sedang jalan tetap selesai+tersimpan+terhitung,
+    // sisanya tidak pernah dikirim ke upstream.
+    const calls = [];
+    bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 9900 }; });
+    bot.cfg.serviceKey = "KEY_UJI";
+    const realFetchGen = global.fetch;
+    let upstreamCalls = 0;
+    global.fetch = async (url, opts) => {
+      upstreamCalls++;
+      const body = JSON.parse(opts.body);
+      assert.strictEqual(body.total, 1, "generate per akun untuk progress/stop");
+      await new Promise((r) => setTimeout(r, 40));
+      return { status: 200, json: async () => ({ success: true, successCount: 1,
+        batch: [{ email: `stop${upstreamCalls}@akunlama.com`, provider: "akunlama", premium: true }] }) };
+    };
+    const uStop = { id: 990002, name: "Stop Uji", username: "", role: "user", banned: false,
+      bonus: 0, usedToday: 0, quotaDate: new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10),
+      totalUsed: 0, generateCount: 0, lastGenerateAt: 0, history: [], lang: "id" };
+    bot.db.users[String(uStop.id)] = uStop;
+    const genPromise = bot.doGenerate(uStop.id, 9900, uStop, "akunlama", 5);
+    await new Promise((r) => setTimeout(r, 55)); // akun 1 selesai, akun 2 sedang jalan
+    const state = bot.activeGenerations.get(uStop.id);
+    assert.ok(state && state.done === 1 && state.success === 1, "progress 1 dari 5 sebelum stop");
+    await bot.handleCallback({ id: "cb-genstop", from: { id: uStop.id, first_name: "Stop Uji" },
+      message: { chat: { id: uStop.id }, message_id: 9900 }, data: `genstop:${state.token}` });
+    await genPromise;
+    assert.strictEqual(upstreamCalls, 2, "stop membatalkan akun berikutnya, yang jalan tetap selesai");
+    assert.strictEqual(uStop.history.length, 2, "akun selesai tersimpan walau stop");
+    assert.strictEqual(uStop.usedToday, 2, "limit hanya terpotong akun berhasil");
+    assert.strictEqual(uStop.totalUsed, 2);
+    assert.strictEqual(bot.activeGenerations.size, 0, "state generate dibersihkan");
+    assert.strictEqual(bot.activeOps.size, 0, "lock generate dilepas setelah stop");
+    const genHtml = calls.map(([, b]) => String(b.rich_message?.html || "")).join("\n");
+    for (const label of ["[░░░░░░░░░░] 0%", "[██░░░░░░░░] 20%", "[████░░░░░░] 40%",
+      "Stop / Batal", "genstop:", "Generate Dibatalkan", "Dibatalkan", "3 akun", "tg://photo?id=banner", "<tg-button-row>"])
+      assert.ok(genHtml.includes(label), `progress/stop generate wajib ${label}`);
+    assert.ok(!genHtml.includes("100%"), "stop tidak mengklaim progress 100%");
+
+    // Tanpa stop: progress sampai 100% lalu hasil lengkap.
+    upstreamCalls = 0; calls.length = 0;
+    const uFull = { ...uStop, id: 990003, name: "Full Uji", usedToday: 0, totalUsed: 0,
+      generateCount: 0, lastGenerateAt: 0, history: [] };
+    bot.db.users[String(uFull.id)] = uFull;
+    await bot.doGenerate(uFull.id, 9900, uFull, "akunlama", 5);
+    assert.strictEqual(upstreamCalls, 5);
+    assert.strictEqual(uFull.history.length, 5);
+    assert.strictEqual(uFull.usedToday, 5);
+    const fullHtml = calls.map(([, b]) => String(b.rich_message?.html || "")).join("\n");
+    assert.ok(fullHtml.includes("[██████████] 100%") && fullHtml.includes("5 Akun Premium Aktif"),
+      "progress generate penuh sampai 100%");
+    global.fetch = realFetchGen; bot.cfg.serviceKey = "";
+    bot._setTgForTest(null);
+    delete bot.db.users[String(uStop.id)]; delete bot.db.users[String(uFull.id)];
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host

@@ -5,7 +5,8 @@
    editMessageText rich_message) dengan fallback otomatis ke HTML lama.
    Navigasi tombol mengedit satu pesan yang sama. Tombol rich tertanam
    di dalam pesan sebagai pill (tg-button-row/tg-button, Bot 10.3),
-   berwarna primary / success / danger. Tanpa emoji. */
+   berwarna primary / success / danger. Emoji hanya badge status,
+   indikator bahasa, dan header dashboard sesuai desain v1.35. */
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -14,7 +15,7 @@ const zlib = require("zlib");
 const os = require("os");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.34.0-tt-preview-hd";
+const BOT_VERSION = "1.35.0-dashboard-visual";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -129,6 +130,26 @@ const I18N_PHRASES = {
   "en": "Premium Dashboard",
   "zh": "Premium 面板",
   "ar": "لوحة Premium"
+ },
+ "Dashboard Akun": {
+  "en": "Account Dashboard",
+  "zh": "账户面板",
+  "ar": "لوحة الحساب"
+ },
+ "Penggunaan": {
+  "en": "Usage",
+  "zh": "使用量",
+  "ar": "الاستخدام"
+ },
+ "Normal": {
+  "en": "Normal",
+  "zh": "正常",
+  "ar": "طبيعي"
+ },
+ "Gangguan": {
+  "en": "Disruption",
+  "zh": "故障",
+  "ar": "اضطراب"
  },
  "Fitur Terbaru": {
   "en": "Latest Features",
@@ -2505,6 +2526,51 @@ const I18N_PHRASES = {
   "zh": "正在处理生成",
   "ar": "معالجة الإنشاء"
  },
+ "Stop / Batal": {
+  "en": "Stop / Cancel",
+  "zh": "停止 / 取消",
+  "ar": "إيقاف / إلغاء"
+ },
+ "Stop menghentikan akun berikutnya. Akun yang sedang diproses tidak bisa dibatalkan dan tetap ditunggu hasilnya.": {
+  "en": "Stop cancels the next accounts. The account currently processing cannot be cancelled and its result will still be awaited.",
+  "zh": "停止会取消后续账户。正在处理的账户无法取消，仍会等待其结果。",
+  "ar": "الإيقاف يلغي الحسابات التالية. لا يمكن إلغاء الحساب قيد المعالجة وسيتم انتظار نتيجته."
+ },
+ "Stop diterima. Akun yang sedang diproses tetap ditunggu, sisanya dibatalkan.": {
+  "en": "Stop received. The current account will finish, the rest are cancelled.",
+  "zh": "已收到停止。当前账户会完成，其余已取消。",
+  "ar": "تم استلام الإيقاف. سيكتمل الحساب الحالي ويُلغى الباقي."
+ },
+ "Generate Dibatalkan": {
+  "en": "Generate Cancelled",
+  "zh": "生成已取消",
+  "ar": "تم إلغاء الإنشاء"
+ },
+ "Dibatalkan": {
+  "en": "Cancelled",
+  "zh": "已取消",
+  "ar": "ملغى"
+ },
+ "Progress": {
+  "en": "Progress",
+  "zh": "进度",
+  "ar": "التقدم"
+ },
+ "Stop diterima, menunggu akun yang sedang diproses...": {
+  "en": "Stop received, waiting for the account currently processing...",
+  "zh": "已收到停止，正在等待当前账户完成...",
+  "ar": "تم استلام الإيقاف، بانتظار الحساب قيد المعالجة..."
+ },
+ "Generate sudah selesai.": {
+  "en": "Generate already finished.",
+  "zh": "生成已完成。",
+  "ar": "انتهى الإنشاء بالفعل."
+ },
+ "tersisa dari": {
+  "en": "remaining of",
+  "zh": "剩余 / 总计",
+  "ar": "متبقي من"
+ },
  "Estimasi": {
   "en": "Estimate",
   "zh": "预计",
@@ -3374,7 +3440,11 @@ function translateRows(rows) {
     return { ...b, text: translateText(lang, b.text) };
   }) : row));
 }
-const langButtonLabel = (u) => `${t(LANGS.includes(u?.lang) ? u.lang : "id", "language")}: ${(LANGS.includes(u?.lang) ? u.lang : "id").toUpperCase()}`;
+const LANG_FLAGS = { id: "🇮🇩", en: "🇬🇧", zh: "🇨🇳", ar: "🌐" };
+const langButtonLabel = (u) => {
+  const lang = LANGS.includes(u?.lang) ? u.lang : "id";
+  return `${LANG_FLAGS[lang]} ${t(lang, "language")}: ${lang.toUpperCase()}`;
+};
 async function showLanguage(chatId, msgId, u, backData = "menu") {
   const lang = LANGS.includes(u.lang) ? u.lang : "id";
   const rows = LANGS.map((l) => [btn(`${l === lang ? "• " : ""}${LANG_NAMES[l]}`, `lang:${l}`, l === lang ? "success" : "primary")]);
@@ -5282,7 +5352,7 @@ function maintenanceScreen(lang, now = Date.now()) {
   const msg = isDefault ? t(lang, "maintenanceDefault") : custom;
   const rows = [
     [btn(t(lang, "tryAgain"), "maint:retry", "success")],
-    [btn(`${t(lang, "language")}: ${lang.toUpperCase()}`, "lang", "primary")],
+    [btn(langButtonLabel({ lang }), "lang", "primary")],
   ];
   // Pesan hanya sekali di quote; tabel hanya untuk info selesai
   // terjadwal, tidak mengulang pesan yang sama.
@@ -5390,8 +5460,23 @@ async function serviceRequestUsing(fetchFn, conf, action, payload = {}, timeoutM
     data.batch = data.accounts;
   return { ...res, data, mode: c.mode, route };
 }
-const serviceRequest = (action, payload, timeoutMs) =>
-  serviceRequestUsing(fetch, resolveServiceConfig(), action, payload, timeoutMs);
+// Status layanan terakhir yang diketahui untuk badge dashboard:
+// normal secara bawaan, gangguan setelah request layanan gagal 5xx/
+// jaringan, kembali normal setelah request berikutnya berhasil.
+let serviceHealthState = "normal";
+const setServiceHealth = (state) => { serviceHealthState = state === "gangguan" ? "gangguan" : "normal"; };
+const _setServiceHealthForTest = setServiceHealth;
+async function serviceRequest(action, payload, timeoutMs) {
+  try {
+    const res = await serviceRequestUsing(fetch, resolveServiceConfig(), action, payload, timeoutMs);
+    if (res.ok) setServiceHealth("normal");
+    else if (res.status >= 500) setServiceHealth("gangguan");
+    return res;
+  } catch (e) {
+    setServiceHealth("gangguan");
+    throw e;
+  }
+}
 // Link inbox cadangan dari pola provider yang terkonfirmasi, bila batch
 // Upstream tidak selalu mengirim inbox_link.
 function inboxLinkFor(email, provider) {
@@ -6497,7 +6582,11 @@ function userMenuRows(u) {
   const logRow = channelLogRow();
   if (logRow) rows.push([{ ...logRow[0], style: "success" }]);
   else rows.push([btn("Cek Status Premium", "check", "success")]);
-  if (isAdmin(u.id)) rows.push([btn("Menu Admin", "adm", "danger"), btn("Monitoring Lengkap", "adm:monitor", "primary")]);
+  if (isAdmin(u.id)) {
+    rows.push([btn("Menu Admin", "adm", "danger")]);
+    // Baris sendiri full-width supaya tidak kepotong panah scroll.
+    rows.push([btn("Monitoring Lengkap", "adm:monitor", "primary")]);
+  }
   return rows;
 }
 function featureMenuRows(u) {
@@ -7977,76 +8066,89 @@ function adminMenuRows() {
     [btn("Menu User", "menu", "danger")],
   ];
 }
-function dateLabelWIB(ts = Date.now()) {
+function dashboardTimestampLabel(ts = Date.now(), lang = curLang()) {
   const d = new Date(ts + 7 * 3600e3);
-  const days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-  const months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
-    "Agustus", "September", "Oktober", "November", "Desember"];
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${days[d.getUTCDay()]}, ${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()} pukul ${hh}.${mm} WIB`;
+  const day = d.getUTCDate(), year = d.getUTCFullYear(), m = d.getUTCMonth();
+  const months = {
+    id: ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"],
+    en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    ar: ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"],
+  };
+  if (lang === "zh") return `🕒 ${hh}.${mm} WIB • ${year}年${m + 1}月${day}日`;
+  const mon = (months[lang] || months.id)[m];
+  return `🕒 ${hh}.${mm} WIB • ${day} ${mon} ${year}`;
+}
+const dateLabelWIB = (ts = Date.now()) => dashboardTimestampLabel(ts);
+// Badge status dinamis dashboard (v1.35): maintenance menang, lalu
+// gangguan dari request layanan terakhir yang gagal, selain itu normal.
+function dashboardStatusBadge() {
+  if (isMaintenanceActive()) return "🟡 Maintenance";
+  if (serviceHealthState === "gangguan") return "🔴 Gangguan";
+  return "🟢 Normal";
+}
+function limitProgressBar(used, daily) {
+  if (!daily || daily <= 0) return "";
+  const pct = Math.max(0, Math.min(100, Math.round((used / daily) * 100)));
+  const filled = Math.round(pct / 10);
+  return `[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${pct}%`;
 }
 function dashboardFrame(stage, u) {
   const q = quotaOf(u);
   const admin = isAdmin(u.id);
-  const status = isMaintenanceActive() && !admin ? "Maintenance" : "Layanan normal";
+  const status = dashboardStatusBadge();
   const account = u.username ? `${u.name} (@${u.username})` : String(u.name || "-");
+  const usage = q.unlimited ? `${q.used} / ∞` : `${q.used} / ${q.daily}`;
   const richParts = [
-    `<h3>FIKMOTION PREMIUM</h3><h1>FIKMOTION</h1><h2>Premium Dashboard</h2>`,
+    `<h2>⚡ FIKMOTION PREMIUM</h2><h3>Dashboard Akun</h3>`,
+    richP(status),
     richSub(`Halo, ${u.name}`),
     richP("Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram."),
     richP("Pilih kategori di bawah untuk mulai."),
   ];
   const textParts = [
-    `<b>FIKMOTION</b>
-<b>Premium Dashboard</b>
-Halo, <b>${esc(u.name)}</b>
-Generate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.`,
+    `<b>⚡ FIKMOTION PREMIUM</b>\n<b>Dashboard Akun</b>\n${esc(status)}\nHalo, <b>${esc(u.name)}</b>\nGenerate dan aktivasi Alight Motion Premium. Gratis, langsung dari Telegram.`,
   ];
   if (stage >= 2) {
-    richParts.push(richTable(["Item", "Nilai"], [
+    richParts.push(richDetails("Info / Data", richTable(["Item", "Nilai"], [
       ["Akun", account],
       ["Role", ROLE_LABEL[u.role]],
-      ["Paket / Limit", q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily} hari ini`],
+      ["Paket / Limit", q.unlimited ? usage : `${q.remaining} tersisa dari ${q.daily} hari ini`],
       ["Total Fitur", "19 fitur"],
-      ["Status", status],
-      ["Tanggal", dateLabelWIB()],
-    ], "Info / Data"));
-    textParts.push(`Akun: <b>${esc(account)}</b>
-Role: <b>${ROLE_LABEL[u.role]}</b> | Status: <b>${esc(status)}</b>
-${esc(dateLabelWIB())}`);
+      ["Status Server", status],
+      ["Tanggal", dashboardTimestampLabel()],
+    ])));
+    textParts.push(`Akun: <b>${esc(account)}</b>\nRole: <b>${ROLE_LABEL[u.role]}</b> | Status Server: <b>${esc(status)}</b>\n${esc(dashboardTimestampLabel())}`);
   }
   if (stage >= 3) {
-    richParts.push(richTable(["Akun", "Nilai"], [
-      ["Limit hari ini", q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`],
-      ["Terpakai hari ini", q.unlimited ? "Tanpa batas" : String(q.used)],
-      ["Total generate", String(u.totalUsed || 0)],
-      ["Riwayat tersimpan", `${(u.history || []).length} akun`],
+    richParts.push(richP("━━━━━━━━━━━━"));
+    richParts.push(richDetails("Info akun", richTable(["Akun", "Nilai"], [
+      ["Penggunaan", q.unlimited ? usage : `${usage} ${limitProgressBar(q.used, q.daily)}`],
+      ["Sisa", q.unlimited ? "Tanpa batas" : String(q.remaining)],
+      ["Riwayat", `${(u.history || []).length} akun`],
       ["Reset limit", "00.00 WIB"],
-    ], "Info akun"));
-    textParts.push(`Limit hari ini: <b>${q.unlimited ? "Tanpa batas" : `${q.remaining} dari ${q.daily}`}</b>
-Total generate: <b>${u.totalUsed || 0}</b> | Riwayat: <b>${(u.history || []).length} akun</b>`);
+    ])));
+    textParts.push(`Penggunaan: <b>${esc(usage)}</b>${q.unlimited ? "" : ` ${limitProgressBar(q.used, q.daily)}`}\nRiwayat: <b>${(u.history || []).length} akun</b>`);
   }
   if (stage >= 4) {
+    richParts.push(richP("━━━━━━━━━━━━"));
     richParts.push(richDetails("Panduan singkat", richList([
       "Generate: bot membuat akun baru yang Premium-nya langsung aktif. Tekan Generate, pilih provider, pilih jumlah, lalu simpan email hasil generate dan buka inbox-nya di bot untuk masuk Alight Motion.",
       "Aktivasi Email Sendiri: Premium diaktifkan ke email kamu sendiri. Tekan Aktivasi Email Sendiri, kirim email kamu, buka inbox atau spam, salin link aktivasi dari Alight Motion, lalu kirim link itu balik ke bot. Yang dikirim link, bukan kode.",
       "Bedanya: Generate adalah akun baru dari bot. Aktivasi Email Sendiri adalah email kamu sendiri yang menjadi Premium.",
       "Download TikTok: kirim /tt diikuti link TikTok, lalu pilih Video, Audio, Foto, atau Foto+Audio sebelum download.",
     ])));
-    textParts.push(`<b>Panduan singkat</b>
-Generate: akun baru Premium aktif dari bot. Aktivasi Email Sendiri: email kamu sendiri jadi Premium, kirim link aktivasi balik ke bot (link, bukan kode). Download TikTok: /tt <link>.`);
+    textParts.push(`<b>Panduan singkat</b>\nGenerate: akun baru Premium aktif dari bot. Aktivasi Email Sendiri: email kamu sendiri jadi Premium, kirim link aktivasi balik ke bot (link, bukan kode). Download TikTok: /tt <link>.`);
     if (db.settings.announcement) {
       richParts.push(richDetails("Pengumuman", richP(db.settings.announcement), true));
-      textParts.push(`<b>Pengumuman</b>
-${esc(db.settings.announcement)}`);
+      textParts.push(`<b>Pengumuman</b>\n${esc(db.settings.announcement)}`);
     }
     if (isMaintenanceActive() && !admin) {
       richParts.push(richDetails("Maintenance", richP(maintenanceMessage()), true));
-      textParts.push(`<b>Maintenance</b>
-${esc(maintenanceMessage())}`);
+      textParts.push(`<b>Maintenance</b>\n${esc(maintenanceMessage())}`);
     }
-    richParts.push(richFooter(nowWIB(Date.now())));
+    richParts.push(richFooter(dashboardTimestampLabel()));
   }
   return { rich: richDoc(...richParts), text: textParts.join("\n\n") };
 }
@@ -8824,6 +8926,37 @@ function tryAcquireOp(userId, type) {
   return "ok";
 }
 const releaseOp = (userId) => { activeOps.delete(userId); };
+// Progress + Stop Generate (v1.35): akun diproses satu per satu supaya
+// progress naik tiap akun selesai dan Stop bisa membatalkan akun
+// BERIKUTNYA. Request yang sedang jalan tidak pernah diklaim batal:
+// hasilnya tetap ditunggu, disimpan, dan dihitung limitnya.
+const activeGenerations = new Map(); // userId -> state generate berjalan
+function generateProgressBar(done, total) {
+  const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
+  const filled = Math.round(pct / 10);
+  return `[${"█".repeat(filled)}${"░".repeat(10 - filled)}] ${pct}%`;
+}
+function generateProgressView(state) {
+  const bar = generateProgressBar(state.done, state.total);
+  const status = state.cancelled ? "Stop diterima, menunggu akun yang sedang diproses..." : "Memproses...";
+  return {
+    rich: richDoc(richTitle("Memproses Generate"),
+      richP(bar),
+      richKv([["Provider", state.provider], ["Progress", `${state.done} dari ${state.total}`],
+        ["Berhasil", String(state.success)], ["Gagal", String(state.failed)],
+        ["Status", status], ["Estimasi", "30-60 detik per akun"]]),
+      richP("Stop menghentikan akun berikutnya. Akun yang sedang diproses tidak bisa dibatalkan dan tetap ditunggu hasilnya."),
+      richFooter(dashboardTimestampLabel())),
+    text: `<b>Memproses Generate</b>\n${bar}\nProgress: <b>${state.done} dari ${state.total}</b> | Berhasil: <b>${state.success}</b> | Gagal: <b>${state.failed}</b>\nProvider: ${esc(state.provider)}\nStop menghentikan akun berikutnya. Akun yang sedang diproses tidak bisa dibatalkan dan tetap ditunggu hasilnya.`,
+    rows: [[btn("Stop / Batal", `genstop:${state.token}`, "danger")]],
+  };
+}
+function requestGenerateStop(userId, token) {
+  const state = activeGenerations.get(Number(userId));
+  if (!state || state.token !== token) return null;
+  state.cancelled = true;
+  return state;
+}
 async function doGenerate(chatId, msgId, u, provider, total) {
   const acq = tryAcquireOp(u.id, "generate");
   if (acq === "self")
@@ -8858,63 +8991,114 @@ async function doGenerateInner(chatId, msgId, u, provider, total) {
       return edit(chatId, msgId, `Semua provider sedang dinonaktifkan admin.`, [backRow()]); }
     actualProvider = pool[Math.floor(Math.random() * pool.length)];
   }
-  const steps = [`Provider: ${actualProvider}`, `Jumlah: ${total}`, "Memproses...", "Biasanya 30-60 detik per akun."];
-  await editRich(chatId, msgId,
-    richDoc(richTitle("Memproses Generate"), richKv([["Provider", actualProvider], ["Jumlah", String(total)], ["Status", "Memproses..."], ["Estimasi", "30-60 detik per akun"]])),
-    `<b>Memproses Generate</b>\n${steps.join("\n")}`);
-  u.lastGenerateAt = Date.now(); save();
-  logGenerateConsole("proses", u, { provider: actualProvider, total, remaining: remainingText(q) });
-  // Log channel generate hanya saat BERHASIL; proses/gagal tidak masuk log.
-  let res;
-  try { res = await serviceRequest("generate", { total, provider: actualProvider }, 330000); }
-  catch { logAct(u, "generate", `${actualProvider} x${total} timeout`, false, { provider: actualProvider });
-    logGenerateConsole("gagal", u, { provider: actualProvider, total, successCount: 0,
-      durationMs: Date.now() - genStartedAt, remaining: remainingText(quotaOf(u)), note: "Koneksi timeout" });
-    return editRich(chatId, msgId, richDoc(richTitle("Generate Gagal"), richQuote("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses. Periksa dulu sebelum mencoba lagi."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])), `<b>Gagal</b>\nKoneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.`, [[btn("Coba Lagi", `gen:${provider}:${total}`)], backRow()]); }
-  const parsed = parseBulk(res.status, res.data, actualProvider);
-  const accounts = parsed.accounts;
-  if (!parsed.ok) {
-    logAct(u, "generate", `${actualProvider} x${total} gagal: ${parsed.error}`, false, { provider: actualProvider });
-    logGenerateConsole("gagal", u, { provider: actualProvider, total, successCount: parsed.successCount || 0,
-      durationMs: Date.now() - genStartedAt, remaining: remainingText(quotaOf(u)), note: parsed.error });
-    if (!isAdmin(u.id)) notifyAdminsBg(
-      richDoc(richTitle("Generate Gagal"), richKv([["Pengguna", `${u.name} (${u.id})`], ["Provider", actualProvider], ["Jumlah", String(total)], ["Error", parsed.error]])),
-      `<b>Generate gagal</b>\n${esc(u.name)} (${u.id})\n${esc(actualProvider)} x${total}: ${esc(parsed.error)}`);
-    return editRich(chatId, msgId,
-      richDoc(richTitle("Generate Gagal"), richQuote(parsed.error), richP("Limit bot tidak dipotong. Bot tidak retry otomatis."), richKv([["Provider", actualProvider], ["Jumlah", String(total)]])),
-      `<b>Gagal</b>\n${esc(parsed.error)}\nLimit bot tidak dipotong.`, [[btn("Coba Lagi", `gen:${provider}:${total}`), btn("Provider Lain", "gen")], backRow()]);
+  const state = { token: crypto.randomBytes(6).toString("hex"), userId: u.id,
+    provider: actualProvider, total, done: 0, success: 0, failed: 0, cancelled: false };
+  activeGenerations.set(u.id, state);
+  try {
+    const showProgress = async () => {
+      const view = generateProgressView(state);
+      await editRich(chatId, msgId, view.rich, view.text, view.rows).catch(() => {});
+    };
+    await showProgress();
+    u.lastGenerateAt = Date.now(); save();
+    logGenerateConsole("proses", u, { provider: actualProvider, total, remaining: remainingText(q) });
+    // Log channel generate hanya saat BERHASIL; proses/gagal tidak masuk log.
+    const accounts = [];
+    const failures = [];
+    let unknown = 0;
+    while (state.done < total) {
+      if (state.cancelled) break;
+      let res;
+      try { res = await serviceRequest("generate", { total: 1, provider: actualProvider }, 180000); }
+      catch {
+        unknown++; state.failed++; state.done++;
+        failures.push("Koneksi timeout. Bot tidak mencoba ulang otomatis karena akun mungkin tetap terproses.");
+        logAct(u, "generate", `${actualProvider} timeout pada akun ${state.done}/${total}`, false, { provider: actualProvider });
+        await showProgress();
+        break; // jangan tumpuk akun tak-pasti berikutnya
+      }
+      const parsed = parseBulk(res.status, res.data, actualProvider);
+      if (parsed.ok && parsed.accounts.length) {
+        const got = parsed.accounts.slice(0, total - accounts.length);
+        for (const a of got) {
+          accounts.push(a);
+          // Simpan + hitung limit SEGERA per akun: Stop/crash sesudah ini
+          // tidak menghilangkan akun yang sudah berhasil.
+          u.usedToday++; u.totalUsed++; u.generateCount = (u.generateCount || 0) + 1;
+          u.history = [{ ts: Date.now(), email: a.email, inbox: a.inbox_link || null,
+            provider: a.provider || actualProvider, premium: a.premium !== false }, ...u.history].slice(0, 200);
+        }
+        save();
+        state.success += got.length;
+        state.done += got.length;
+      } else {
+        state.failed++; state.done++;
+        failures.push(parsed.error || "Permintaan tidak bisa diproses. Coba lagi nanti.");
+      }
+      await showProgress();
+      // Error fatal: akun berikutnya hampir pasti gagal juga, berhenti.
+      if (!parsed.ok && [401, 402, 429, 503].includes(res.status)) break;
+      if (!parsed.ok && res.status >= 500) break;
+    }
+    const cancelled = state.cancelled && state.done < total;
+    const cancelledCount = cancelled ? total - state.done : 0;
+    const q2 = quotaOf(u);
+    if (!accounts.length) {
+      const error = failures[0] || "Permintaan tidak bisa diproses. Coba lagi nanti.";
+      logAct(u, "generate", `${actualProvider} x${total} ${cancelled ? "dibatalkan" : "gagal"}: ${error}`, false, { provider: actualProvider });
+      logGenerateConsole(cancelled ? "peringatan" : "gagal", u, { provider: actualProvider, total, successCount: 0,
+        durationMs: Date.now() - genStartedAt, remaining: remainingText(q2),
+        note: cancelled ? `Dibatalkan user, ${cancelledCount} akun tidak diproses` : error });
+      if (!cancelled && !isAdmin(u.id)) notifyAdminsBg(
+        richDoc(richTitle("Generate Gagal"), richKv([["Pengguna", `${u.name} (${u.id})`], ["Provider", actualProvider], ["Jumlah", String(total)], ["Error", error]])),
+        `<b>Generate gagal</b>\n${esc(u.name)} (${u.id})\n${esc(actualProvider)} x${total}: ${esc(error)}`);
+      const title = cancelled ? "Generate Dibatalkan" : "Generate Gagal";
+      return editRich(chatId, msgId,
+        richDoc(richTitle(title), richP(generateProgressBar(state.done, total)),
+          richQuote(error), richP("Limit bot tidak dipotong. Bot tidak retry otomatis."),
+          richKv([["Provider", actualProvider], ["Progress", `${state.done} dari ${total}`],
+            ["Berhasil", "0"], ["Gagal", String(state.failed)],
+            ...(cancelled ? [["Dibatalkan", `${cancelledCount} akun`]] : [])])),
+        `<b>${title}</b>\n${generateProgressBar(state.done, total)}\n${esc(error)}\nLimit bot tidak dipotong.`,
+        [[btn("Coba Lagi", `gen:${provider}:${total}`), btn("Provider Lain", "gen")], backRow()]);
+    }
+    logAct(u, "generate", `${actualProvider} ${accounts.length}/${total} berhasil${cancelled ? `, dibatalkan ${cancelledCount}` : ""}`, true, { provider: actualProvider, count: accounts.length });
+    logChannelBg(userEventLog("Generate Berhasil", u, [["Provider", actualProvider], ["Berhasil", `${accounts.length} dari ${total}`]]));
+    logGenerateConsole(accounts.length < total ? "sebagian" : "sukses", u, { provider: actualProvider, total,
+      successCount: accounts.length, durationMs: Date.now() - genStartedAt, remaining: remainingText(q2),
+      note: cancelled ? `Dibatalkan user setelah ${state.done} dari ${total}, ${cancelledCount} akun tidak diproses`
+        : accounts.length < total ? `Hanya ${accounts.length} dari ${total} akun berhasil` : undefined });
+    let text = `<b>${cancelled ? "Generate Dibatalkan" : "Selesai"}: ${accounts.length} Akun Premium Aktif</b>\n` +
+      `${generateProgressBar(state.done, total)}\nProvider ${esc(actualProvider)}. Simpan email di bawah, jangan dibagikan.\n`;
+    const rows = [];
+    accounts.forEach((a, i) => {
+      text += `\n<b>${i + 1}. ${esc(a.email)}</b>${a.password ? `\nKata sandi: <code>${esc(a.password)}</code>` : ""}`;
+      rows.push([copyBtn(`Salin Email ${i + 1}`, a.email), btn(`Buka Inbox di Bot ${i + 1}`, `inb:${i}:g`)]);
+      if (a.inbox_link) rows.push([urlBtn(`Buka di Provider ${i + 1}`, a.inbox_link), copyBtn(`Salin Link Inbox ${i + 1}`, a.inbox_link)]);
+    });
+    if (cancelled) text += `\n\nDibatalkan: <b>${cancelledCount} akun</b> tidak diproses dan limitnya tidak dipotong.`;
+    if (state.failed) text += `\nGagal: <b>${state.failed}</b>${unknown ? " (termasuk timeout, akun mungkin tetap terproses)" : ""}`;
+    text += `\nSisa limit hari ini: <b>${q2.unlimited ? "Tanpa batas" : q2.remaining}</b>`;
+    const logRow = channelLogRow();
+    if (logRow) rows.push(logRow);
+    rows.push([btn("Generate Lagi", "gen"), btn("Riwayat Saya", "history")], backRow());
+    const rich = richDoc(
+      richTitle(`${cancelled ? "Generate Dibatalkan" : "Selesai"}: ${accounts.length} Akun Premium Aktif`),
+      richP(generateProgressBar(state.done, total)),
+      richQuote("Simpan email di bawah, jangan dibagikan."),
+      richTable(["No", "Email", "Provider"], accounts.map((a, i) => [String(i + 1), a.email, a.provider || actualProvider]), "Hasil generate"),
+      accounts.some((a) => a.password) ? richDetails("Kata sandi akun", richCode(accounts.map((a) => `${a.email} | ${a.password || "-"}`).join("\n"))) : "",
+      richKv([["Provider", actualProvider], ["Progress", `${state.done} dari ${total}`],
+        ["Berhasil", `${accounts.length} dari ${total}`], ["Gagal", String(state.failed)],
+        ...(cancelled ? [["Dibatalkan", `${cancelledCount} akun`]] : []),
+        ["Sisa limit hari ini", q2.unlimited ? "Tanpa batas" : String(q2.remaining)]]),
+      richFooter(dashboardTimestampLabel()));
+    lastResult.set(u.id, { rich, text, rows });
+    return editRich(chatId, msgId, rich, text, rows);
+  } finally {
+    activeGenerations.delete(u.id);
   }
-  const charged = Math.min(total, Math.max(accounts.length, parsed.successCount));
-  u.usedToday += charged; u.totalUsed += charged; u.generateCount = (u.generateCount || 0) + charged;
-  u.history = [...accounts.map((a) => ({ ts: Date.now(), email: a.email, inbox: a.inbox_link || null, provider: a.provider || actualProvider, premium: a.premium !== false })), ...u.history].slice(0, 200); save();
-  logAct(u, "generate", `${actualProvider} ${accounts.length}/${total} berhasil`, true, { provider: actualProvider, count: charged });
-  logChannelBg(userEventLog("Generate Berhasil", u, [["Provider", actualProvider], ["Berhasil", `${accounts.length} dari ${total}`]]));
-  const q2 = quotaOf(u);
-  logGenerateConsole(accounts.length < total ? "sebagian" : "sukses", u, { provider: actualProvider, total,
-    successCount: parsed.successCount, durationMs: Date.now() - genStartedAt, remaining: remainingText(q2),
-    note: accounts.length < total ? `Hanya ${accounts.length} dari ${total} akun berhasil` : undefined });
-  let text = `<b>Selesai: ${accounts.length} Akun Premium Aktif</b>\nProvider ${esc(actualProvider)}. Simpan email di bawah, jangan dibagikan.\n`;
-  const rows = [];
-  accounts.forEach((a, i) => {
-    text += `\n<b>${i + 1}. ${esc(a.email)}</b>${a.password ? `\nKata sandi: <code>${esc(a.password)}</code>` : ""}`;
-    rows.push([copyBtn(`Salin Email ${i + 1}`, a.email), btn(`Buka Inbox di Bot ${i + 1}`, `inb:${i}:g`)]);
-    if (a.inbox_link) rows.push([urlBtn(`Buka di Provider ${i + 1}`, a.inbox_link), copyBtn(`Salin Link Inbox ${i + 1}`, a.inbox_link)]);
-  });
-  text += `\n\nSisa limit hari ini: <b>${q2.unlimited ? "Tanpa batas" : q2.remaining}</b>`;
-  const logRow = channelLogRow();
-  if (logRow) rows.push(logRow);
-  rows.push([btn("Generate Lagi", "gen"), btn("Riwayat Saya", "history")], backRow());
-  const rich = richDoc(
-    richTitle(`Selesai: ${accounts.length} Akun Premium Aktif`),
-    richQuote("Simpan email di bawah, jangan dibagikan."),
-    richTable(["No", "Email", "Provider"], accounts.map((a, i) => [String(i + 1), a.email, a.provider || actualProvider]), "Hasil generate"),
-    accounts.some((a) => a.password) ? richDetails("Kata sandi akun", richCode(accounts.map((a) => `${a.email} | ${a.password || "-"}`).join("\n"))) : "",
-    richKv([["Provider", actualProvider], ["Berhasil", `${accounts.length} dari ${total}`], ["Sisa limit hari ini", q2.unlimited ? "Tanpa batas" : String(q2.remaining)]]),
-    richFooter(nowWIB(Date.now())));
-  lastResult.set(u.id, { rich, text, rows });
-  return editRich(chatId, msgId, rich, text, rows);
 }
-
 
 // ---------- broadcast admin upgrade (v1.27) ----------
 // Pilihan Rich Message / Biasa (pesan asli) / Forward. Konten apa pun:
@@ -9768,6 +9952,13 @@ async function handleCallbackInner(cb, answer) {
       `<b>Provider: ${esc(p)}</b>\nPilih jumlah akun (maksimal ${MAX_BULK} sekali generate).`,
       [[1, 2, 3, 4, 5].map((n) => btn(String(n), `gen:${p}:${n}`)), [btn("Pilih Provider Lain", "gen")], backRow()]);
   }
+  if (data.startsWith("genstop:")) {
+    const stopped = requestGenerateStop(u.id, data.slice(8));
+    await answer(stopped
+      ? "Stop diterima. Akun yang sedang diproses tetap ditunggu, sisanya dibatalkan."
+      : "Generate sudah selesai.");
+    return;
+  }
   if (data.startsWith("gen:")) {
     const [, p, n] = data.split(":");
     await answer("Memproses...");
@@ -9825,9 +10016,9 @@ async function handleCallbackInner(cb, answer) {
         [[btn("Periksa Lagi", "status")], backRow("features")]);
     }
     const rows = [[btn("Periksa Lagi", "status")], backRow("features")];
-    const gagal = () => editRich(chatId, msgId,
+    const gagal = () => { setServiceHealth("gangguan"); return editRich(chatId, msgId,
       richDoc(richTitle("Status Server"), richKv([["Server", "gangguan"]]), richP("Coba lagi nanti.")),
-      `<b>Server gangguan</b>\nCoba lagi nanti.`, rows);
+      `<b>Server gangguan</b>\nCoba lagi nanti.`, rows); };
     if (!serviceConfigured()) return gagal();
     const mulai = Date.now();
     try {
@@ -10623,7 +10814,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   btn, urlBtn, copyBtn, buttonStyleFor, upstreamCallUsing, upstreamErrorMessage, parseBulk, limitText, inboxLinkFor,
   richTitle, richSub, richP, richQuote, richList, richTable, richKv, richDetails, richCode, richFooter, richDoc, richMessage, richFromPlainHtml,
   sendRichUsing, editRichUsing, editUsing, isNotModified, isNotEditable, handleCallback, handleText, showMenu, showAdmin,
-  START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, richBannerImg, bannerMediaBinding, bannerMediaSource, extractBannerFileId, cacheBannerFileId, clearBannerFileIdCache, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
+  START_LOADING_TEXT, START_LOADING_DELAY_MS, START_MENU_READY_TEXT, START_MENU_READY_DELAY_MS, startLoadingRich, DASHBOARD_BANNER_URL, dashboardFrame, dashboardRich, dashboardStatusBadge, dashboardTimestampLabel, limitProgressBar, _setServiceHealthForTest, LANG_FLAGS, richBannerImg, bannerMediaBinding, bannerMediaSource, extractBannerFileId, cacheBannerFileId, clearBannerFileIdCache, sendDashboard, adminMenuRows, dateLabelWIB, showStartAnimation, GUIDE, FAQ, _setTgForTest,
   BOT_VERSION, checkForUpdate, checkForUpdateUsing, validateBotFile, hashContent, validGithubRepo, restartSelf,
   parsePackageJson, dependenciesChanged, runNpmInstall, telegramPackagePresent, loadTelegramGramjs, mtprotoStatus, mtprotoAdminHint, startupSelfCheckLines, logStartupSelfCheck, _setTelegramRequireForTest,
   TELEGRAM_PACKAGE_SPEC, PREMIUM_INSTALL_MARKER_FILE, PREMIUM_INSTALL_LOCK_FILE, PREMIUM_INSTALL_COOLDOWN_MS,
@@ -10631,7 +10822,7 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   INSTANCE_LOCK_FILE, isPidAlive, acquireInstanceLock, releaseInstanceLock, waitForParentExit,
   detectPanelRuntime, restartModeFor, restartModeLabel, RESTART_EXIT_CODE, SUPERVISOR_ENV, createPollingController, waitForInflight, stopPollingCleanly,
   logRestartConsole, flushSaveSync,
-  dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate,
+  dispatchUpdate, activeOps, tryAcquireOp, releaseOp, MAX_CONCURRENT_OPS, doGenerate, generateProgressBar, generateProgressView, requestGenerateStop, activeGenerations,
   featureMenuRows, showFeatures, LANGS, LANG_NAMES, t, translateText, tr, curLang, langAls, langButtonLabel, showLanguage, deleteCommandMenu, COMMAND_MENU_SCOPES, COMMAND_MENU_LANGS, kb, translateRows, richButtonRows, richWithButtons, richScreenHtml, richScreenMessage, I18N_PHRASES, showId, showIdMenu, showIdOtherPrompt, showIdOther, showIdCard, parseIdLookupInput, resolveIdTarget,
   ID_PICKER_REQUESTS, idPickerKeyboard, showIdPicker, cancelIdPicker, handleSharedIdPick, showChatIdCard, chatIdCardInfo, rawChatId,
   rememberKnownUser, findKnownUserByUsername, rememberSeenUsers, extractIdTargetFromMessage, handleMessage,
