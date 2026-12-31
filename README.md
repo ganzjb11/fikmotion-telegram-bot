@@ -87,7 +87,7 @@ Isi `LOG_CHANNEL_ID` di `config.js` panel dengan ID channel kamu (contoh `-10012
 - `MINIAPP_QUEUE_SECRET`: rahasia antrean yang sama dengan `QUEUE_SECRET` di Environment Variables Vercel. Buat sendiri string acak panjang, isi langsung di panel + Vercel, jangan lewat chat.
 - `MINIAPP_QUEUE_URL`: opsional, bawaan `https://fikmotion-admin-miniapp-ebon.vercel.app`.
 - `MINIAPP_URL`: domain HTTPS publik Mini App Admin. Mode queue boleh kosong (bawaan URL Vercel di atas). Mode direct contoh `https://admin.example.com`. Tombol Menu Admin hanya tampil untuk admin; user biasa tidak melihatnya dan server menolak non-admin walau URL bocor (validasi initData Telegram + ADMIN_IDS).
-- `MINIAPP_PORT`: port HTTP internal proses bot untuk Mini App, contoh `3000`. Di VPS port ini dipublikasikan lewat reverse proxy HTTPS ke domain `MINIAPP_URL`. Tanpa domain HTTPS publik, Mini App tidak bisa dibuka Telegram; menu admin lama tetap jalan.
+- `MINIAPP_PORT`: port HTTP internal proses bot untuk Mini App, contoh `3000`. Di VPS port ini dipublikasikan lewat reverse proxy HTTPS ke domain `MINIAPP_URL`. Tanpa domain HTTPS publik, Mini App tidak bisa dibuka Telegram; Menu Admin hanya menampilkan layar setup singkat.
 - `MINIAPP_HOST`: alamat bind server Mini App, bawaan `127.0.0.1`. Di VPS biarkan begitu supaya hanya reverse proxy lokal (Caddy/Nginx) yang bisa menjangkau port Mini App. Isi `0.0.0.0` hanya bila panel/container memang mempublikasikan port dari luar.
 - `FORCE_JOIN`: daftar satpam join default, array `{id,url,title}`. Contoh: `[{ id: "-1001234567890", url: "https://t.me/namachannel", title: "Nama Channel" }]`. Bot harus jadi admin di channel/group itu. Kosong = tidak ada satpam dari config (admin tetap bisa menambah dari Menu Admin > Satpam Join).
 
@@ -107,6 +107,7 @@ MINIAPP_QUEUE_SECRET: "string-acak-yang-sama-dengan-QUEUE_SECRET",
 
 3. Restart bot panel. Console harus menampilkan `[miniapp-queue] polling antrean Vercel tiap 2 detik`. Tap Menu Admin dari akun admin; Mini App terbuka dengan data asli panel.
 4. Perintah antrean kedaluwarsa 60 detik, duplikat tidak dijalankan dua kali, non-admin ditolak di Vercel dan dicek ulang di bot. Snapshot tidak memuat token/kunci/email akun.
+5. Sejak v1.40 halaman Sistem Mini App memuat Pengaturan API & Token, Backup & Export, dan Cek Update GitHub / Restart. Nilai rahasia dienkripsi di browser admin ke kunci publik bot (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) sebelum request dikirim; Vercel/Neon hanya menyimpan envelope ciphertext, bukan plaintext. Kunci privat dibuat sekali oleh bot dan hanya tersimpan di `data.json` panel/VPS; snapshot hanya membawa kunci publik + fingerprint, UI hanya menampilkan hint 4 karakter terakhir. Backup dibuat bot lalu zip dikirim ke Telegram admin. Update GitHub dicek dulu dan hanya dipasang setelah konfirmasi; restart juga wajib konfirmasi.
 
 Nanti VPS kebeli: ganti `MINIAPP_MODE` jadi `"direct"`, isi `MINIAPP_URL` domain VPS + `MINIAPP_PORT: 3000`, antrean Vercel tidak dipakai lagi dan bot+Mini App satu database seperti bagian di bawah.
 

@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.39.0-admin-miniapp-only");
+    assert.strictEqual(bot.BOT_VERSION, "1.40.0-miniapp-system-actions");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3497,7 +3497,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // UI: sidebar lengkap + dark/light + clean reference.
     for (const label of ["Dashboard","Monitoring Lengkap","Pengguna","Permintaan Naik Role","Provider",
       "Maintenance","Satpam Join","Kode Redeem","Broadcast","Pengaturan","Log Aktivitas","Sistem","Aktivasi Email Sendiri","Top Generate","Top Aktivasi Email Sendiri","Generate per provider","Aktivitas terakhir",
-      "data-theme=\"dark\"","fikmotion-admin-theme","themeSwitch","colorScheme","#eef3f8","border-radius:20px"])
+      "Pengaturan API & Token","Backup & Export","Cek Update GitHub / Restart","Simpan terenkripsi","Backup Sekarang","Update Sekarang","Restart Bot","encryptSecret","ECDH-P256-HKDF-SHA256-AES256GCM","data-theme=\"dark\"","fikmotion-admin-theme","themeSwitch","colorScheme","#eef3f8","border-radius:20px"])
       assert.ok(bot.MINIAPP_HTML.includes(label), `Mini App UI wajib ${label}`);
     assert.ok(!/neon|gradient/i.test(bot.MINIAPP_HTML), "Mini App clean tanpa neon/gradient alay");
     // Aksi API admin: provider toggle + data tidak memuat rahasia.
@@ -3534,6 +3534,114 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.ok(!JSON.stringify(snap).includes("coba@gmail.com"), "snapshot email aktivasi tersamar");
       bot.db.logs = oldLogs;
     }
+
+    // --- Sistem Mini App v1.40: API/token terenkripsi, backup, update/restart ---
+    {
+      assert.ok(!bot.MINIAPP_HTML.includes("Tetap di bot") &&
+        !bot.MINIAPP_HTML.includes("Menu Admin di bot"), "tidak ada lagi pintu menu admin lama di Mini App");
+      const savedApi = JSON.parse(JSON.stringify(bot.db.settings.apiSettings || {}));
+      const savedCrypto = bot.db.settings.miniAppCrypto;
+      const savedNonces = bot.db.miniappSecretNonces;
+      const savedBackup = JSON.parse(JSON.stringify(bot.db.settings.backup || {}));
+      const encryptForBot = (field, value, forAdmin = adminId) => {
+        const info = bot.miniAppData({ id: adminId }).system.secretCrypto;
+        const botPub = cryptoT.createPublicKey({ key: Buffer.from(info.publicKey, "base64"), format: "der", type: "spki" });
+        const eph = cryptoT.generateKeyPairSync("ec", { namedCurve: "P-256" });
+        const epkDer = eph.publicKey.export({ format: "der", type: "spki" });
+        const shared = cryptoT.diffieHellman({ privateKey: eph.privateKey, publicKey: botPub });
+        const key = Buffer.from(cryptoT.hkdfSync("sha256", shared, epkDer,
+          Buffer.from("fikmotion-miniapp-secret-v1"), 32));
+        const ts = Date.now(), iv = cryptoT.randomBytes(12);
+        const cipher = cryptoT.createCipheriv("aes-256-gcm", key, iv);
+        cipher.setAAD(Buffer.from(JSON.stringify([field, String(forAdmin), ts])));
+        const ct = Buffer.concat([cipher.update(JSON.stringify(
+          { field, value, ts, nonce: cryptoT.randomBytes(16).toString("hex") }), "utf8"),
+          cipher.final(), cipher.getAuthTag()]);
+        return { v: 1, alg: bot.MINIAPP_SECRET_ALG, field,
+          epk: epkDer.toString("base64"), iv: iv.toString("base64"), ct: ct.toString("base64"), ts };
+      };
+      try {
+        const secretValue = "kunci-uji-miniapp-123456";
+        const envelope = encryptForBot("serviceKey", secretValue);
+        assert.ok(!JSON.stringify(envelope).includes(secretValue), "envelope antrean tanpa plaintext rahasia");
+        const setRes = await bot.miniAppAction({ id: adminId }, "api-secret-set", { field: "serviceKey", envelope });
+        assert.strictEqual(bot.apiSettings().serviceKey, secretValue, "bot mendekripsi dan menyimpan rahasia");
+        assert.strictEqual(setRes.actionResult.hint, "****3456", "hasil hanya hint rahasia");
+        assert.ok(!JSON.stringify(setRes).includes(secretValue), "snapshot/hasil Mini App tanpa plaintext rahasia");
+        assert.strictEqual(setRes.system.apiSettings.fields.find((f) => f.field === "serviceKey").hint, "****3456",
+          "snapshot API hanya hint");
+        assert.ok(setRes.system.secretCrypto.publicKey && setRes.system.secretCrypto.fingerprint,
+          "snapshot membawa kunci publik + fingerprint");
+        assert.ok(!JSON.stringify(setRes).includes(bot.db.settings.miniAppCrypto.privateKey),
+          "snapshot tanpa kunci privat bot");
+        await assert.rejects(() => bot.miniAppAction({ id: adminId }, "api-secret-set",
+          { field: "serviceKey", envelope }), /sudah pernah dipakai|gagal didekripsi/, "envelope replay ditolak");
+        const wrongAdminEnv = encryptForBot("githubToken", "token-uji-123456", 987654321);
+        await assert.rejects(() => bot.miniAppAction({ id: adminId }, "api-secret-set",
+          { field: "githubToken", envelope: wrongAdminEnv }), /gagal didekripsi/, "envelope admin lain ditolak AAD");
+        const modeRes = await bot.miniAppAction({ id: adminId }, "api-mode", { mode: "direct" });
+        assert.strictEqual(modeRes.actionResult.mode, "direct", "ganti mode API dari Mini App");
+        const delRes = await bot.miniAppAction({ id: adminId }, "api-secret-del", { field: "serviceKey" });
+        assert.strictEqual(delRes.actionResult.had, true, "hapus override rahasia dari Mini App");
+        assert.strictEqual(bot.apiSettings().serviceKey, "", "override rahasia terhapus");
+        const testRes = await bot.miniAppAction({ id: adminId }, "api-test", {});
+        assert.strictEqual(testRes.actionResult.ok, false, "tes koneksi tanpa kunci lapor jujur");
+
+        // Backup Mini App: buat zip temp lalu kirim dokumen ke admin.
+        const osT = require("os"), pathT = require("path");
+        const dir = fs.mkdtempSync(pathT.join(osT.tmpdir(), "fikmotion-miniapp-backup-"));
+        const realFetch = global.fetch;
+        const docCalls = [];
+        try {
+          for (const name of ["index.js", "test.js", "package.json", "config.js", "data.json", "README.md"])
+            fs.writeFileSync(pathT.join(dir, name), "// uji " + name);
+          bot._setBackupDirForTest(dir);
+          global.fetch = async (url, opts) => {
+            docCalls.push([String(url), opts]);
+            return { json: async () => ({ ok: true, result: { message_id: 99 } }) };
+          };
+          const backupRes = await bot.miniAppAction({ id: adminId }, "backup-now", { confirm: true });
+          assert.strictEqual(backupRes.actionResult.ok, true, "backup Mini App berhasil");
+          assert.ok(docCalls[0][0].includes("/sendDocument"), "backup dikirim sebagai dokumen Telegram");
+          assert.ok(bot.listBackups(dir).some((b) => b.name === backupRes.actionResult.file),
+            "zip backup tersimpan lokal");
+          const sendRes = await bot.miniAppAction({ id: adminId }, "backup-send",
+            { name: backupRes.actionResult.file });
+          assert.strictEqual(sendRes.actionResult.ok, true, "kirim backup tersimpan dari Mini App");
+          assert.strictEqual(docCalls.length, 2, "dua dokumen backup terkirim ke admin");
+          const toggleRes = await bot.miniAppAction({ id: adminId }, "backup-toggle", { on: false });
+          assert.strictEqual(toggleRes.actionResult.enabled, false, "toggle auto backup Mini App");
+        } finally {
+          global.fetch = realFetch;
+          bot.stopAutoBackupScheduler();
+          bot._setBackupDirForTest(null);
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+
+        // Update check tanpa repo = skipped jujur; restart wajib konfirmasi.
+        const updRes = await bot.miniAppAction({ id: adminId }, "update-check", {});
+        assert.strictEqual(updRes.actionResult.status, "skipped", "cek update Mini App tanpa repo");
+        await assert.rejects(() => bot.miniAppAction({ id: adminId }, "restart", {}),
+          /Konfirmasi restart/, "restart tanpa konfirmasi ditolak");
+        await assert.rejects(() => bot.miniAppAction({ id: adminId }, "update-apply", {}),
+          /Konfirmasi update/, "update tanpa konfirmasi ditolak");
+        let restartReason = "";
+        bot._setRestartForTest(async () => { restartReason = "uji"; });
+        const restartRes = await bot.miniAppAction({ id: adminId }, "restart", { confirm: true });
+        assert.strictEqual(restartRes.actionResult.restarting, true, "restart Mini App terjadwal");
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(restartReason, "uji", "restart Mini App menjalankan restartSelf");
+        bot._setRestartForTest(null);
+      } finally {
+        bot.db.settings.apiSettings = savedApi;
+        if (savedCrypto === undefined) delete bot.db.settings.miniAppCrypto;
+        else bot.db.settings.miniAppCrypto = savedCrypto;
+        bot.db.miniappSecretNonces = savedNonces;
+        bot.db.settings.backup = savedBackup;
+        bot.stopAutoBackupScheduler();
+      }
+    }
+
     await assert.rejects(() => bot.miniAppAction({ id: adminId }, "aksi-aneh", {}), /tidak dikenal/);
     // Siap VPS satu proses/satu data: config status + bind lokal saja.
     bot.cfg.miniAppUrl = "https://admin.example.com"; bot.cfg.miniAppPort = 3000; bot.cfg.miniAppHost = "127.0.0.1";
@@ -3613,7 +3721,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     !line.includes("/dsmotion/") && !line.includes(".replace(/") && !line.includes("api.telegram.org") &&
     !/\/api\/(limit|bulk|send|verif)/.test(line) &&
     !/(akunlama|inboxkitten|generator\.email|emailnator|tmailcloud|emailqu)\./.test(line) &&
-    !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes("/api/admin") && !line.includes("MINIAPP_HTML") && !line.includes("miniApp") && !line.includes("Mini App") && !line.includes("miniapp") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
+    !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes('"api-') && !line.includes("/api/admin") && !line.includes("MINIAPP_HTML") && !line.includes("miniApp") && !line.includes("Mini App") && !line.includes("miniapp") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
     !line.includes("FIKMOTION_API") && !/\/api\/v1\//.test(line) && !line.includes("/api/public/") &&
     !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line) &&
     !line.includes('require("telegram")') && !line.includes("Api.contacts") &&

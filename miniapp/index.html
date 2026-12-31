@@ -44,7 +44,7 @@ html[data-theme="dark"] .switch i{background:#33465e}
 .btn.small{padding:8px 13px;font-size:13px;border-radius:11px}
 .btn:disabled{opacity:.5}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;padding:14px 0}
-input[type=text],input[type=number],textarea,select{width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;padding:12px 14px;font-size:15px;font-family:inherit;outline:none}
+input[type=text],input[type=number],input[type=password],textarea,select{width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;padding:12px 14px;font-size:15px;font-family:inherit;outline:none}
 input:focus,textarea:focus{border-color:var(--accent)}
 .field{padding:12px 0;border-bottom:1px solid var(--line)}
 .field:last-child{border-bottom:none}
@@ -125,7 +125,7 @@ const NAV = [
   ["satpam","Satpam Join"],["redeem","Kode Redeem"],["broadcast","Broadcast"],
   ["settings","Pengaturan"],["logs","Log Aktivitas"],["system","Sistem"]
 ];
-let page = new URLSearchParams(location.search).get("page") || "dashboard", data = null, userQuery = "";
+let page = new URLSearchParams(location.search).get("page") || "dashboard", data = null, userQuery = "", lastResult = null;
 
 const esc = (s) => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 let toastTimer;
@@ -136,7 +136,7 @@ function toast(msg){
 }
 
 const DEMO = {
-  admin:{name:"dika",id:1}, version:"1.39.0-admin-miniapp-only", commit:"preview",
+  admin:{name:"dika",id:1}, version:"1.40.0-miniapp-system-actions", commit:"preview",
   stats:{users:128,banned:3,accounts:942,accountsToday:37,rate:96,genOk:310,genTotal:323,pendingReq:2,todayLogs:54,
     generate:{requests:240,okRequests:228,failRequests:12,accounts:700,todayAccounts:25,todayOk:20,todayFail:2,rate:95},
     aktivasi:{sent:95,sentOk:90,sentFail:5,todaySent:14,todaySentOk:13,requests:83,okRequests:82,failRequests:1,accounts:242,todayAccounts:12,todayOk:12,todayFail:0,rate:99},
@@ -155,7 +155,16 @@ const DEMO = {
   forceJoin:[{id:"-100123",url:"https://t.me/contoh",title:"Channel Contoh",source:"admin"}],
   redeem:[{code:"FIK10",reward:"5 poin",used:12,quota:100,status:"Aktif",expires:"7 hari lagi"}],
   logs:[{ts:Date.now()-600e3,ok:true,name:"Rofik",action:"generate",label:"Generate",detail:"5 akun"},{ts:Date.now()-900e3,ok:true,name:"Dika",action:"activate/verify",label:"Aktivasi Email Sendiri",detail:"d***@gmail.com"},{ts:Date.now()-1800e3,ok:false,name:"User A",action:"generate",label:"Generate",detail:"timeout"}],
-  system:{uptimeSec:86400,node:"v20",premiumPackage:true,logChannel:true,apiMode:"direct",backupCount:12,serviceHealth:"normal"}
+  system:{uptimeSec:86400,node:"v20",premiumPackage:true,logChannel:true,apiMode:"direct",backupCount:12,serviceHealth:"normal",restartMode:"Panel auto-restart",
+    apiSettings:{mode:"direct",modeLabel:"Langsung",configured:true,fields:[
+      {field:"githubToken",label:"Token GitHub",hint:"belum diisi",source:"-",hasOverride:false,configured:false},
+      {field:"serviceKey",label:"Kunci Layanan",hint:"****a1b2",source:"config",hasOverride:false,configured:true},
+      {field:"fikKey",label:"Kunci FIKMOTION API",hint:"belum diisi",source:"-",hasOverride:false,configured:false}],
+      fikBaseUrl:"https://fikmotion.my.id",fikBaseUrlSource:"config",fikBaseUrlHasOverride:false},
+    secretCrypto:{alg:"ECDH-P256-HKDF-SHA256-AES256GCM",publicKey:"",fingerprint:"preview"},
+    backup:{enabled:true,lastAt:Date.now()-3600e3,lastFile:"fikmotion-backup-preview.zip",lastSize:123456,lastError:"",nextAt:Date.now()+3600e3,count:12,
+      files:[{name:"fikmotion-backup-preview.zip",size:123456,mtime:Date.now()-3600e3}]},
+    update:{repo:"ganzjb11/fikmotion-telegram-bot",branch:"main",autoUpdate:true,currentCommit:"preview",checkedAt:Date.now(),updatedAt:0,status:"terbaru"}}
 };
 
 async function api(action, payload){
@@ -171,9 +180,39 @@ async function api(action, payload){
 async function act(action, payload, okMsg){
   try {
     data = await api(action, payload);
-    if (okMsg) toast(okMsg);
+    lastResult = data.actionResult || null;
+    const msg = (lastResult && lastResult.message) || okMsg;
+    if (msg) toast(msg);
     render();
-  } catch(e){ toast(e.message); }
+    return data;
+  } catch(e){ toast(e.message); return null; }
+}
+const b64 = (buf) => { let bin = ""; const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin); };
+const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+async function encryptSecret(field, value){
+  const cryptoInfo = data && data.system && data.system.secretCrypto;
+  if (!cryptoInfo || !cryptoInfo.publicKey)
+    throw new Error("Kunci publik bot belum ada. Update/restart panel ke v1.40, lalu muat ulang Mini App.");
+  if (!window.crypto || !crypto.subtle) throw new Error("Browser ini tidak mendukung enkripsi aman.");
+  const botPublic = await crypto.subtle.importKey("spki", unb64(cryptoInfo.publicKey),
+    {name:"ECDH",namedCurve:"P-256"}, false, []);
+  const eph = await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"}, true, ["deriveBits"]);
+  const epkDer = await crypto.subtle.exportKey("spki", eph.publicKey);
+  const shared = await crypto.subtle.deriveBits({name:"ECDH",public:botPublic}, eph.privateKey, 256);
+  const hkdfKey = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const aesKey = await crypto.subtle.deriveKey(
+    {name:"HKDF",hash:"SHA-256",salt:epkDer,info:new TextEncoder().encode("fikmotion-miniapp-secret-v1")},
+    hkdfKey, {name:"AES-GCM",length:256}, false, ["encrypt"]);
+  const ts = Date.now();
+  const nonceBytes = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = [...nonceBytes].map((x) => x.toString(16).padStart(2,"0")).join("");
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aad = new TextEncoder().encode(JSON.stringify([field, String(data.admin.id), ts]));
+  const plain = new TextEncoder().encode(JSON.stringify({field, value, ts, nonce}));
+  const ct = await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad}, aesKey, plain);
+  return {v:1, alg:"ECDH-P256-HKDF-SHA256-AES256GCM", field, epk:b64(epkDer), iv:b64(iv), ct:b64(ct), ts};
 }
 async function load(){
   document.getElementById("main").innerHTML = '<div class="state"><div class="spin"></div>Memuat panel admin...</div>';
@@ -277,7 +316,7 @@ const VIEWS = {
       '<div class="field"><label>PESAN MAINTENANCE</label><textarea id="maintMsg" rows="3" placeholder="Layanan sedang dirawat. Coba lagi nanti.">' + esc(st.maintenanceMsg||"") + '</textarea></div>' +
       '<div class="btnrow"><button class="btn" id="maintMsgSave">Simpan pesan</button></div>') +
       label("Jadwal") + card(row("Jadwal maintenance", esc(data.maintenanceSchedule || "Tidak ada"),
-        "Atur jadwal tetap dari Menu Admin di bot"));
+        "Jadwal maintenance belum tersedia di Mini App"));
   },
   satpam(){
     const items = (data.forceJoin||[]).map(x =>
@@ -310,7 +349,7 @@ const VIEWS = {
     return label("Broadcast teks") + card(
       '<div class="field"><label>ISI PENGUMUMAN</label><textarea id="bcText" rows="6" placeholder="Tulis pengumuman untuk semua pengguna..."></textarea></div>' +
       '<div class="btnrow"><button class="btn" id="bcSend">Kirim ke ' + data.stats.users + ' pengguna</button></div>' +
-      row("Broadcast media / forward","","Tetap dari Menu Admin di bot, preview dan entities premium terjaga di sana"));
+      row("Broadcast media / forward","","Broadcast teks tersedia di sini; media/forward belum tersedia di Mini App"));
   },
   settings(){
     const st = data.settings;
@@ -332,6 +371,22 @@ const VIEWS = {
   system(){
     const s = data.system || {};
     const up = s.uptimeSec ? Math.floor(s.uptimeSec/3600) + " jam " + Math.floor(s.uptimeSec%3600/60) + " menit" : "-";
+    const api = s.apiSettings || {mode:"direct",modeLabel:"Langsung",fields:[]};
+    const cryptoInfo = s.secretCrypto || {};
+    const backup = s.backup || {files:[]};
+    const upd = s.update || {};
+    const result = lastResult && ["api-mode","api-secret-set","api-secret-del","api-test","backup-toggle","backup-now","backup-send","update-check","update-apply","restart"].includes(lastResult.type)
+      ? label("Hasil terakhir") + card(row(lastResult.ok === false ? "Gagal" : "Berhasil", "", esc(lastResult.message || ""))) : "";
+    const secretFields = (api.fields || []).map((f) =>
+      row(esc(f.label), esc(f.hint || "belum diisi"), "sumber: " + esc(f.source || "-") + (f.hasOverride ? " • override Mini App/bot" : "")) +
+      '<div class="field"><label>GANTI ' + esc(f.label.toUpperCase()) + '</label>' +
+      '<input type="password" id="secret-' + esc(f.field) + '" autocomplete="new-password" placeholder="Nilai baru, terenkripsi di perangkat ini"></div>' +
+      '<div class="btnrow"><button class="btn small" data-secret-save="' + esc(f.field) + '">Simpan terenkripsi</button>' +
+      '<button class="btn ghost small" data-secret-del="' + esc(f.field) + '"' + (f.hasOverride ? "" : " disabled") + '>Hapus override</button></div>').join("");
+    const backupFiles = (backup.files || []).map((b) =>
+      '<div class="row"><div class="lab">' + esc(b.name) + '<div class="sub">' + Math.round((b.size||0)/1024) + ' KB • ' + fmtTs(b.mtime) + '</div></div>' +
+      '<div class="val"><button class="btn ghost small" data-backup-send="' + esc(b.name) + '">Kirim</button></div></div>').join("")
+      || row("Belum ada backup tersimpan","");
     return label("Sistem bot") + card(
       row("Versi bot", esc(data.version)) +
       row("Commit", esc(data.commit || "-")) +
@@ -339,12 +394,40 @@ const VIEWS = {
       row("Status layanan", badge(s.serviceHealth!=="gangguan", "Normal", "Gangguan")) +
       row("Paket Premium (MTProto)", badge(!!s.premiumPackage,"Terpasang","Belum")) +
       row("Channel log", badge(!!s.logChannel,"Aktif","Mati")) +
-      row("Mode layanan", esc(s.apiMode || "direct")) +
-      row("Backup tersimpan", s.backupCount ?? "-")) +
-      label("Tetap di bot") + card(
-      row("Pengaturan API & Token","","Nilai rahasia tidak pernah ditampilkan di Mini App") +
-      row("Backup & Export","","Kirim file tetap lewat Menu Admin di bot") +
-      row("Cek Update GitHub / Restart","","Tetap dari Menu Admin di bot supaya aman"));
+      row("Mode layanan", esc(api.modeLabel || s.apiMode || "Langsung")) +
+      row("Backup tersimpan", s.backupCount ?? backup.count ?? "-")) +
+      result +
+      label("Pengaturan API & Token") + card(
+      row("Mode aktif", esc(api.modeLabel || "Langsung"), api.configured ? "kunci mode ini terisi" : "kunci mode ini belum diisi") +
+      '<div class="btnrow"><button class="btn ' + (api.mode==="direct"?"green":"ghost") + '" data-api-mode="direct">Mode Langsung</button>' +
+      '<button class="btn ' + (api.mode==="fikmotion"?"green":"ghost") + '" data-api-mode="fikmotion">Mode FIKMOTION API</button>' +
+      '<button class="btn ghost" id="apiTest">Tes Koneksi</button></div>' +
+      secretFields +
+      row("Alamat FIKMOTION API", esc(api.fikBaseUrl || "-"), "sumber: " + esc(api.fikBaseUrlSource || "config")) +
+      '<div class="field"><label>GANTI ALAMAT FIKMOTION API</label><input type="text" id="secret-fikBaseUrl" value="' + esc(api.fikBaseUrl || "") + '" placeholder="https://fikmotion.my.id"></div>' +
+      '<div class="btnrow"><button class="btn small" data-secret-save="fikBaseUrl">Simpan terenkripsi</button>' +
+      '<button class="btn ghost small" data-secret-del="fikBaseUrl"' + (api.fikBaseUrlHasOverride ? "" : " disabled") + '>Reset ke config</button></div>' +
+      row("Enkripsi rahasia", esc(cryptoInfo.fingerprint || "-"),
+        "Nilai dienkripsi di perangkat ini ke kunci publik bot; antrean hanya menyimpan ciphertext. Yang tampil hanya hint.")) +
+      label("Backup & Export") + card(
+      '<div class="row"><div class="lab">Auto backup<div class="sub">Tiap 1 jam, zip dikirim hanya ke admin</div></div>' +
+      '<label class="switch"><input type="checkbox" id="backupToggle"' + (backup.enabled ? " checked" : "") + '><i></i></label></div>' +
+      row("Terakhir", backup.lastAt ? fmtTs(backup.lastAt) : "Belum pernah", esc(backup.lastFile || "")) +
+      row("Berikutnya", backup.enabled && backup.nextAt ? fmtTs(backup.nextAt) : "-") +
+      (backup.lastError ? row("Catatan terakhir", "", esc(backup.lastError)) : "") +
+      '<div class="btnrow"><button class="btn green" id="backupNow">Backup Sekarang &amp; Kirim</button></div>' +
+      row("Isi backup","","Termasuk config dan data bot. Simpan baik-baik, jangan diteruskan.")) +
+      label("Backup tersimpan") + card(backupFiles) +
+      label("Cek Update GitHub / Restart") + card(
+      row("Repo", esc(upd.repo || "-"), "branch " + esc(upd.branch || "main")) +
+      row("Commit sekarang", esc(upd.currentCommit || data.commit || "-")) +
+      row("Auto-update saat start", badge(!!upd.autoUpdate,"Aktif","Mati")) +
+      row("Mode restart", esc(s.restartMode || "-")) +
+      '<div class="btnrow"><button class="btn" id="updateCheck">Cek Update GitHub</button>' +
+      (lastResult && lastResult.type === "update-check" && lastResult.updateAvailable
+        ? '<button class="btn green" id="updateApply">Update Sekarang</button>' : '') +
+      '<button class="btn danger" id="restartBot">Restart Bot</button></div>' +
+      row("Update aman","","Cek dulu, pasang hanya setelah konfirmasi. Config dan data tidak ditimpa."));
   }
 };
 
@@ -398,6 +481,43 @@ function bind(){
     cooldownSec:Number(document.getElementById("cooldownInput").value)||0,
     announcement:document.getElementById("announceInput").value }, "Pengaturan disimpan"));
   on("resetAll","onclick",()=>{ if (confirm("Reset limit harian semua pengguna?")) act("reset-all", {}, "Semua limit direset"); });
+  document.querySelectorAll("[data-api-mode]").forEach(el => el.onclick = () =>
+    act("api-mode", {mode: el.dataset.apiMode}, "Mode layanan diganti"));
+  document.querySelectorAll("[data-secret-save]").forEach(el => el.onclick = async () => {
+    const field = el.dataset.secretSave;
+    const input = document.getElementById("secret-" + field);
+    const value = input ? input.value.trim() : "";
+    if (input && field !== "fikBaseUrl") input.value = "";
+    if (!value) return toast("Isi nilai barunya dulu");
+    if (demo) return toast("Preview: nilai tidak dikirim ke mana pun");
+    try {
+      el.disabled = true;
+      const envelope = await encryptSecret(field, value);
+      await act("api-secret-set", {field, envelope}, "Pengaturan tersimpan");
+    } catch(e){ toast(e.message); }
+    finally { el.disabled = false; }
+  });
+  document.querySelectorAll("[data-secret-del]").forEach(el => el.onclick = () => {
+    if (confirm("Hapus override ini dan kembali memakai config.js?"))
+      act("api-secret-del", {field: el.dataset.secretDel}, "Override dihapus");
+  });
+  on("apiTest","onclick",()=> act("api-test", {}, "Tes koneksi selesai"));
+  on("backupToggle","onchange",(e)=> act("backup-toggle", {on:e.target.checked}, e.target.checked ? "Auto backup aktif" : "Auto backup mati"));
+  on("backupNow","onclick",()=>{
+    if (confirm("Buat backup sekarang dan kirim zip-nya ke Telegram kamu?"))
+      act("backup-now", {confirm:true}, "Backup dikirim");
+  });
+  document.querySelectorAll("[data-backup-send]").forEach(el => el.onclick = () =>
+    act("backup-send", {name: el.dataset.backupSend}, "Backup dikirim"));
+  on("updateCheck","onclick",()=> act("update-check", {}, "Cek update selesai"));
+  on("updateApply","onclick",()=>{
+    if (confirm("Pasang update GitHub sekarang? Bot akan restart setelah update terpasang."))
+      act("update-apply", {confirm:true}, "Update diproses");
+  });
+  on("restartBot","onclick",()=>{
+    if (confirm("Restart bot sekarang? Bot berhenti bersih lalu jalan lagi satu instance."))
+      act("restart", {confirm:true}, "Bot restart");
+  });
 }
 
 function render(){
