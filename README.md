@@ -83,9 +83,135 @@ Isi `LOG_CHANNEL_ID` di `config.js` panel dengan ID channel kamu (contoh `-10012
 - `LOG_CHANNEL_ID`: ID channel log, contoh `-1001234567890`. Bot harus jadi admin channel. Kosong = log channel mati.
 - `LOG_CHANNEL_URL`: link publik channel log, contoh `https://t.me/fikmotionlog`. Bila diisi, tombol Channel Log tampil di menu utama dan hasil generate berhasil. Kosong = tombol tidak tampil.
 - `BOT_USERNAME`: opsional, username bot tanpa `@`. Kosongkan saja, bot mengambilnya otomatis untuk tombol Generate Sekarang di log channel dan link referral.
-- `MINIAPP_URL`: opsional, URL publik HTTPS panel bot untuk Mini App Admin (v1.36), contoh `https://panel.example.com`. Bila terisi, tombol Menu Admin (hanya tampil untuk admin) membuka Mini App; user biasa tidak melihat tombolnya dan server menolak non-admin walau URL bocor (validasi initData Telegram + ADMIN_IDS). Kosong = Menu Admin tetap menu lama di bot.
-- `MINIAPP_PORT`: port HTTP internal panel untuk server Mini App, contoh `3000`. Panel harus mempublikasikan port ini sebagai HTTPS publik yang sama dengan `MINIAPP_URL` (domain panel / reverse proxy / tunnel). Tanpa domain HTTPS publik, Mini App tidak bisa dibuka Telegram; menu admin lama tetap jalan.
+- `MINIAPP_MODE`: `"queue"` untuk testing Mini App lewat Vercel selagi bot di panel (v1.37), `"direct"` untuk VPS satu proses/satu data tanpa antrean. Kosong = otomatis (queue bila `MINIAPP_QUEUE_SECRET` terisi, direct bila `MINIAPP_PORT` terisi).
+- `MINIAPP_QUEUE_SECRET`: rahasia antrean yang sama dengan `QUEUE_SECRET` di Environment Variables Vercel. Buat sendiri string acak panjang, isi langsung di panel + Vercel, jangan lewat chat.
+- `MINIAPP_QUEUE_URL`: opsional, bawaan `https://fikmotion-admin-miniapp.vercel.app`.
+- `MINIAPP_URL`: domain HTTPS publik Mini App Admin. Mode queue boleh kosong (bawaan URL Vercel di atas). Mode direct contoh `https://admin.example.com`. Tombol Menu Admin hanya tampil untuk admin; user biasa tidak melihatnya dan server menolak non-admin walau URL bocor (validasi initData Telegram + ADMIN_IDS).
+- `MINIAPP_PORT`: port HTTP internal proses bot untuk Mini App, contoh `3000`. Di VPS port ini dipublikasikan lewat reverse proxy HTTPS ke domain `MINIAPP_URL`. Tanpa domain HTTPS publik, Mini App tidak bisa dibuka Telegram; menu admin lama tetap jalan.
+- `MINIAPP_HOST`: alamat bind server Mini App, bawaan `127.0.0.1`. Di VPS biarkan begitu supaya hanya reverse proxy lokal (Caddy/Nginx) yang bisa menjangkau port Mini App. Isi `0.0.0.0` hanya bila panel/container memang mempublikasikan port dari luar.
 - `FORCE_JOIN`: daftar satpam join default, array `{id,url,title}`. Contoh: `[{ id: "-1001234567890", url: "https://t.me/namachannel", title: "Nama Channel" }]`. Bot harus jadi admin di channel/group itu. Kosong = tidak ada satpam dari config (admin tetap bisa menambah dari Menu Admin > Satpam Join).
+
+## Mini App Admin Mode Queue Vercel: Testing Sebelum VPS (v1.37)
+
+Selagi bot masih di panel dan VPS belum kebeli, Mini App jalan lewat antrean: UI + API di Vercel (`https://fikmotion-admin-miniapp.vercel.app`), antrean perintah + snapshot admin di Neon Postgres gratis. Bot panel polling antrean tiap 2 detik, menjalankan perintah admin lewat jalur aksi yang sama dengan mode direct, lalu mengirim hasil + snapshot terbaru. Delay hanya di data/perintah admin sekitar 2-5 detik; bot untuk user tidak terpengaruh.
+
+Setup sekali:
+
+1. Di Vercel project `fikmotion-admin-miniapp` > Settings > Environment Variables, isi `BOT_TOKEN` (token bot yang sama), `ADMIN_IDS` (ID admin), dan `QUEUE_SECRET` (string acak panjang buatan sendiri). Redeploy setelah env diisi.
+2. Di `config.js` panel tambah:
+
+```js
+MINIAPP_MODE: "queue",
+MINIAPP_QUEUE_SECRET: "string-acak-yang-sama-dengan-QUEUE_SECRET",
+```
+
+3. Restart bot panel. Console harus menampilkan `[miniapp-queue] polling antrean Vercel tiap 2 detik`. Tap Menu Admin dari akun admin; Mini App terbuka dengan data asli panel.
+4. Perintah antrean kedaluwarsa 60 detik, duplikat tidak dijalankan dua kali, non-admin ditolak di Vercel dan dicek ulang di bot. Snapshot tidak memuat token/kunci/email akun.
+
+Nanti VPS kebeli: ganti `MINIAPP_MODE` jadi `"direct"`, isi `MINIAPP_URL` domain VPS + `MINIAPP_PORT: 3000`, antrean Vercel tidak dipakai lagi dan bot+Mini App satu database seperti bagian di bawah.
+
+## Mini App Admin Siap VPS: Satu Proses, Satu Data (mode direct)
+
+Arsitektur finalnya menunggu VPS: **bot Telegram dan Mini App Admin jalan di proses Node yang sama** (`node index.js`) dan membaca/menulis **`db`/`data.json` yang sama**. Tidak ada antrean Vercel, tidak ada database kedua, dan perubahan dari Mini App langsung terlihat bot (begitu juga sebaliknya) karena sumber datanya satu. Preview Vercel hanya untuk melihat tampilan/data contoh; data asli hanya dari server bot ini.
+
+Alur request: Telegram membuka `MINIAPP_URL` (HTTPS) -> reverse proxy VPS meneruskan ke `127.0.0.1:MINIAPP_PORT` -> proses bot menyajikan UI Mini App -> UI memanggil `POST /api/admin` di origin yang sama -> bot memvalidasi `initData` Telegram (HMAC token bot) + `ADMIN_IDS` -> aksi admin mengubah `db` yang sama lalu `save()` menulis `data.json`.
+
+### Config contoh di VPS
+
+Isi di `config.js` VPS (nilai rahasia lain tetap diisi sendiri, jangan lewat chat):
+
+```js
+MINIAPP_MODE: "direct",
+MINIAPP_URL: "https://admin.example.com",
+MINIAPP_PORT: 3000,
+MINIAPP_HOST: "127.0.0.1",
+```
+
+`MINIAPP_URL` harus HTTPS publik dan sama persis dengan domain reverse proxy. `MINIAPP_PORT` hanya port internal; jangan buka port 3000 ke internet di firewall. Bila `MINIAPP_URL` kosong, Menu Admin fallback ke menu admin lama. Bila URL terisi tapi port kosong/tidak valid, console memberi peringatan dan tombol Mini App tidak akan bisa dibuka.
+
+### Domain + reverse proxy HTTPS
+
+1. Arahkan DNS subdomain, contoh `admin.example.com`, record `A` ke IP publik VPS (tambah `AAAA` hanya bila IPv6 VPS benar-benar jalan).
+2. Firewall VPS: buka `80/tcp` dan `443/tcp` untuk reverse proxy/sertifikat, SSH sesuai kebutuhan. Port `3000` tidak dibuka publik.
+3. Pilihan paling simpel, Caddy (sertifikat HTTPS otomatis):
+
+```caddyfile
+admin.example.com {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+4. Alternatif Nginx + Certbot:
+
+```nginx
+server {
+    listen 80;
+    server_name admin.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Lalu jalankan Certbot untuk domain itu supaya Nginx mendapat HTTPS. Setelah bot jalan, cek `https://admin.example.com/health` harus membalas JSON `ok:true` dan versi bot. Membuka domain di browser biasa hanya menampilkan UI/preview; data admin tetap ditolak tanpa `initData` Telegram admin.
+
+### Menjalankan bot di VPS: systemd (disarankan) atau PM2
+
+Pakai salah satu saja, jangan dua-duanya. Keduanya menjalankan satu instance `node index.js`; lock single-instance bot tetap menjaga tidak ada dua polling untuk token yang sama.
+
+Contoh systemd `/etc/systemd/system/fikmotion-bot.service` (sesuaikan user/path/Node):
+
+```ini
+[Unit]
+Description=FIKMOTION Telegram Bot + Admin Mini App
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fikmotion
+WorkingDirectory=/opt/fikmotion-telegram-bot
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Aktifkan: `sudo systemctl daemon-reload && sudo systemctl enable --now fikmotion-bot`, lihat log: `journalctl -u fikmotion-bot -f`. Untuk auto-update/restart dari bot di VPS, systemd `Restart=always` menangani proses yang exit; jangan jalankan supervisor terminal bersamaan.
+
+Alternatif PM2:
+
+```bash
+cd /opt/fikmotion-telegram-bot
+pm2 start index.js --name fikmotion-bot
+pm2 save
+pm2 startup
+```
+
+Jalankan perintah yang dicetak `pm2 startup` sekali supaya bot bangun lagi setelah VPS reboot. Log: `pm2 logs fikmotion-bot`.
+
+### Checklist backup + migrasi panel ke VPS (swap)
+
+1. **Sebelum pindah:** dari Menu Admin > Backup buat backup sekarang, simpan zip-nya di tempat aman. Zip berisi `config.js` + `data.json`, jadi jangan diteruskan ke user/channel.
+2. Siapkan VPS: Node.js 20+, folder bot, user non-root untuk service, DNS subdomain Mini App, reverse proxy HTTPS, firewall 80/443.
+3. Upload source bot v1.37 ke VPS. Salin `config.js` dan `data.json` terakhir dari panel ke folder yang sama di VPS. Jangan upload keduanya ke GitHub.
+4. Di `config.js` VPS isi `MINIAPP_MODE: "direct"`, `MINIAPP_URL`, `MINIAPP_PORT: 3000`, `MINIAPP_HOST: "127.0.0.1"`. Periksa `ADMIN_IDS` tetap ID admin yang benar.
+5. **Cutover satu instance:** matikan bot di panel lama dulu, tunggu prosesnya benar-benar berhenti, baru start service di VPS. Dua instance polling token yang sama akan Conflict.
+6. Verifikasi console VPS: `Bot jalan: @...`, self-check versi v1.37, dan `[miniapp] panel admin HTTP di 127.0.0.1:3000 (satu proses bot, data.json sama)`.
+7. Verifikasi HTTPS: buka `https://admin.example.com/health`. Lalu dari Telegram akun admin tap Menu Admin; Mini App harus terbuka dengan data asli, sidebar lengkap, toggle hitam/putih jalan.
+8. Tes satu aksi aman dari Mini App (mis. toggle provider lalu kembalikan) dan pastikan perubahan yang sama terlihat dari bot. Tes akun user biasa: tidak ada tombol Menu Admin/Mini App.
+9. Tes fitur user: `/start`, Generate/Aktivasi sesuai kebutuhan, inbox, mini game, `/tt`. Pastikan tidak ada Conflict polling.
+10. Setelah stabil, backup lagi dari VPS dan simpan salinan `config.js` + `data.json` di luar VPS. Panel lama jangan distart lagi kecuali rollback terencana: matikan VPS dulu, salin `data.json` terbaru balik, baru start panel.
+
+Rollback cepat bila VPS bermasalah sebelum data baru banyak berubah: stop service VPS, start panel lama. Bila sudah ada data baru di VPS, salin `data.json` VPS terbaru ke panel sebelum panel distart supaya data tidak mundur.
 
 ## Auto-Update dari GitHub
 

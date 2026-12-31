@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.36.0-admin-miniapp");
+    assert.strictEqual(bot.BOT_VERSION, "1.37.0-miniapp-queue");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3472,7 +3472,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       params.set("hash", cryptoT.createHmac("sha256", secret).update(check).digest("hex"));
       return params.toString();
     };
-    const oldToken = bot.cfg.token, oldUrl = bot.cfg.miniAppUrl;
+    const oldToken = bot.cfg.token, oldUrl = bot.cfg.miniAppUrl, oldPort = bot.cfg.miniAppPort, oldHost = bot.cfg.miniAppHost;
     bot.cfg.token = "123456:test-token-miniapp";
     const adminId = bot.cfg.adminIds[0] || 111;
     const okInit = mkInit({ id: adminId, first_name: "Admin Uji" }, bot.cfg.token);
@@ -3510,8 +3510,17 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.ok(outData.stats && outData.users && outData.providers.length === 7, "data Mini App lengkap");
     assert.ok(!JSON.stringify(outData).includes(bot.cfg.token), "data Mini App tanpa token");
     await assert.rejects(() => bot.miniAppAction({ id: adminId }, "aksi-aneh", {}), /tidak dikenal/);
+    // Siap VPS satu proses/satu data: config status + bind lokal saja.
+    bot.cfg.miniAppUrl = "https://admin.example.com"; bot.cfg.miniAppPort = 3000; bot.cfg.miniAppHost = "127.0.0.1";
+    assert.deepStrictEqual(
+      (({ urlOk, portOk, ready, host, port }) => ({ urlOk, portOk, ready, host, port }))(bot.miniAppConfigStatus()),
+      { urlOk: true, portOk: true, ready: true, host: "127.0.0.1", port: 3000 },
+      "status config Mini App VPS siap");
+    bot.cfg.miniAppPort = 70000;
+    assert.strictEqual(bot.miniAppConfigStatus().ready, false, "port Mini App tidak valid tidak siap");
+    assert.strictEqual(bot.startMiniAppServer(70000), null, "server Mini App menolak port tidak valid");
     // Server HTTP: UI + health + API menolak tanpa initData admin.
-    const srv = bot.startMiniAppServer(0);
+    const srv = bot.startMiniAppServer(0, "127.0.0.1");
     await new Promise((r) => srv.once("listening", r));
     const port = srv.address().port;
     const home = await (await fetch(`http://127.0.0.1:${port}/`)).text();
@@ -3524,8 +3533,51 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ initData: okInit, action: "dashboard" }) });
     assert.strictEqual(allowed.status, 200, "API Mini App menerima admin");
+    assert.strictEqual(srv.address().address, "127.0.0.1", "Mini App bind lokal untuk reverse proxy VPS");
     await new Promise((r) => srv.close(r));
-    bot.cfg.token = oldToken; bot.cfg.miniAppUrl = oldUrl;
+    // Mode queue Vercel (testing sebelum VPS) + direct mematikan antrean.
+    const oldMode = bot.cfg.miniAppMode, oldQUrl = bot.cfg.miniAppQueueUrl, oldQSecret = bot.cfg.miniAppQueueSecret;
+    bot.cfg.miniAppMode = "queue"; bot.cfg.miniAppUrl = "";
+    bot.cfg.miniAppQueueUrl = "https://fikmotion-admin-miniapp.vercel.app";
+    bot.cfg.miniAppQueueSecret = "rahasia-antrean-uji";
+    assert.strictEqual(bot.miniAppMode(), "queue", "mode queue eksplisit");
+    assert.strictEqual(bot.effectiveMiniAppUrl(), "https://fikmotion-admin-miniapp.vercel.app", "queue default URL Vercel");
+    assert.ok(bot.miniAppConfigured(), "queue terkonfigurasi dengan secret");
+    assert.strictEqual(bot.MINIAPP_QUEUE_INTERVAL_MS, 2000, "polling antrean 2 detik");
+    const qBtn = bot.userMenuRows({ id: adminId, role: "admin", lang: "id" }).flat().find((b) => b.text === "Menu Admin");
+    assert.strictEqual(qBtn.web_app.url, "https://fikmotion-admin-miniapp.vercel.app", "tombol admin queue ke Vercel");
+    // Perintah antrean: admin jalan, duplikat idempotent, non-admin ditolak.
+    const provBeforeQ = bot.db.settings.providers.generator !== false;
+    const qRes = await bot.processQueueCommands([
+      { id: "cmd-uji-1", adminId, action: "provider-toggle", payload: { provider: "generator" } },
+      { id: "cmd-uji-1", adminId, action: "provider-toggle", payload: { provider: "generator" } },
+      { id: "cmd-uji-2", adminId: 987654321, action: "maintenance", payload: { on: true } },
+      { id: "cmd-uji-3", adminId, action: "dashboard", payload: {}, expiresAt: Date.now() - 1000 },
+    ]);
+    assert.strictEqual(qRes[0].ok, true, "perintah antrean admin jalan");
+    assert.notStrictEqual(bot.db.settings.providers.generator !== false, provBeforeQ, "provider berubah sekali saja");
+    assert.strictEqual(qRes[1].ok, true, "duplikat perintah dari cache");
+    assert.strictEqual(bot.db.settings.providers.generator !== false, !provBeforeQ, "duplikat tidak toggle dua kali");
+    assert.strictEqual(qRes[2].ok, false, "perintah non-admin ditolak bot");
+    assert.strictEqual(qRes[3].ok, false, "perintah kedaluwarsa ditolak");
+    await bot.miniAppAction({ id: adminId }, "provider-toggle", { provider: "generator" });
+    bot.db.miniappResults = (bot.db.miniappResults || []).filter((r) => !String(r.id).startsWith("cmd-uji-"));
+    // Sync: kirim snapshot tersanitasi + secret header, terima perintah.
+    let syncSeen = null;
+    const fakeFetch = async (url, opts) => {
+      syncSeen = { url, secret: opts.headers["x-queue-secret"], body: JSON.parse(opts.body) };
+      return { ok: true, status: 200, json: async () => ({ ok: true, commands: [] }) };
+    };
+    await bot.miniAppQueueSync(fakeFetch, []);
+    assert.strictEqual(syncSeen.url, "https://fikmotion-admin-miniapp.vercel.app/api/bot", "endpoint antrean bot");
+    assert.strictEqual(syncSeen.secret, "rahasia-antrean-uji", "secret antrean di header");
+    assert.ok(syncSeen.body.snapshot.stats && syncSeen.body.snapshot.users, "snapshot admin terkirim");
+    assert.ok(!JSON.stringify(syncSeen.body).includes(bot.cfg.token), "snapshot tanpa token bot");
+    bot.cfg.miniAppMode = "direct";
+    assert.strictEqual(bot.miniAppMode(), "direct", "mode direct VPS mematikan antrean");
+    assert.strictEqual(bot.startMiniAppQueue(), null, "queue tidak jalan di mode direct");
+    bot.cfg.miniAppMode = oldMode; bot.cfg.miniAppQueueUrl = oldQUrl; bot.cfg.miniAppQueueSecret = oldQSecret;
+    bot.cfg.token = oldToken; bot.cfg.miniAppUrl = oldUrl; bot.cfg.miniAppPort = oldPort; bot.cfg.miniAppHost = oldHost;
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host

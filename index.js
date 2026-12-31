@@ -16,7 +16,7 @@ const os = require("os");
 const http = require("http");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.36.0-admin-miniapp";
+const BOT_VERSION = "1.37.0-miniapp-queue";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -71,11 +71,26 @@ const cfg = {
   telegramApiId: Number(fileCfg.TELEGRAM_API_ID || 0) || 0,
   telegramApiHash: cleanSecret(fileCfg.TELEGRAM_API_HASH),
   telegramSession: cleanSecret(fileCfg.TELEGRAM_SESSION),
-  // Mini App admin (opsional): URL publik HTTPS panel bot, contoh
-  // https://panel.example.com. Kosong = tombol Menu Admin tetap menu
-  // admin lama di bot. MINIAPP_PORT = port HTTP internal panel.
+  // Mini App admin (opsional, arsitektur VPS satu proses/satu data):
+  // proses bot yang sama menyajikan UI + layanan admin dari db/data.json
+  // yang sama, tanpa antrean dan tanpa database kedua. MINIAPP_URL =
+  // domain HTTPS publik hasil reverse proxy, contoh
+  // https://admin.example.com. Kosong = tombol Menu Admin tetap menu
+  // admin lama. MINIAPP_PORT = port HTTP internal di VPS, contoh 3000.
+  // MINIAPP_HOST bawaan 127.0.0.1 supaya hanya reverse proxy lokal yang
+  // bisa menjangkau port itu; isi 0.0.0.0 hanya bila host/panel memang
+  // mempublikasikan port dari luar container.
   miniAppUrl: String(fileCfg.MINIAPP_URL || "").trim().replace(/\/$/, ""),
   miniAppPort: Number(fileCfg.MINIAPP_PORT || process.env.PORT || 0) || 0,
+  miniAppHost: String(fileCfg.MINIAPP_HOST || "127.0.0.1").trim() || "127.0.0.1",
+  // Mode Mini App: "queue" = UI+antrean perintah di Vercel untuk
+  // testing selagi bot di panel (delay admin 2-5 detik, bot user
+  // tidak terpengaruh). "direct" = bot+VPS satu proses/satu data,
+  // tanpa antrean. Kosong = otomatis: queue bila MINIAPP_QUEUE_SECRET
+  // terisi, direct bila MINIAPP_PORT terisi.
+  miniAppMode: String(fileCfg.MINIAPP_MODE || "").trim().toLowerCase(),
+  miniAppQueueUrl: String(fileCfg.MINIAPP_QUEUE_URL || "https://fikmotion-admin-miniapp.vercel.app").trim().replace(/\/$/, ""),
+  miniAppQueueSecret: cleanSecret(fileCfg.MINIAPP_QUEUE_SECRET),
 };
 // Normalisasi daftar satpam join: terima array objek {id,url,title}
 // atau string "id | url | judul". ID boleh -1001234567890 atau @username.
@@ -5216,7 +5231,16 @@ const btn = (text, data, style) => ({ text: cleanDisplay(text), callback_data: d
 const urlBtn = (text, url, style = "primary") => ({ text: cleanDisplay(text), url, style });
 const copyBtn = (text, copy) => ({ text: cleanDisplay(text), copy_text: { text: String(copy).slice(0, 256) }, style: "success" });
 const webAppBtn = (text, url, style = "danger") => ({ text: cleanDisplay(text), web_app: { url }, style });
-const miniAppConfigured = () => /^https:\/\/[^\s]+$/.test(cfg.miniAppUrl);
+const MINIAPP_DEFAULT_URL = "https://fikmotion-admin-miniapp.vercel.app";
+function miniAppMode() {
+  if (cfg.miniAppMode === "queue" || cfg.miniAppMode === "direct") return cfg.miniAppMode;
+  if (cfg.miniAppQueueSecret) return "queue";
+  if (cfg.miniAppPort) return "direct";
+  return "";
+}
+const effectiveMiniAppUrl = () => cfg.miniAppUrl || (miniAppMode() === "queue" ? MINIAPP_DEFAULT_URL : "");
+const miniAppConfigured = () => /^https:\/\/[^\s]+$/.test(effectiveMiniAppUrl()) &&
+  (miniAppMode() !== "queue" || !!cfg.miniAppQueueSecret);
 const kb = (rows) => ({ inline_keyboard: translateRows(rows) });
 // Tombol DI DALAM Rich Message (Bot 10.3): pill tg-button di dalam
 // tg-button-row, bukan inline keyboard persegi di bawah pesan. Callback
@@ -6596,7 +6620,7 @@ function userMenuRows(u) {
     // Mini App hanya untuk admin: user biasa tidak pernah melihat
     // tombol ini, dan server tetap menolak non-admin (initData).
     rows.push([miniAppConfigured()
-      ? webAppBtn("Menu Admin", cfg.miniAppUrl, "danger")
+      ? webAppBtn("Menu Admin", effectiveMiniAppUrl(), "danger")
       : btn("Menu Admin", "adm", "danger")]);
     // Baris sendiri full-width supaya tidak kepotong panah scroll.
     rows.push([btn("Monitoring Lengkap", "adm:monitor", "primary")]);
@@ -10930,8 +10954,18 @@ async function miniAppAction(adminUser, action, p = {}) {
   }
   return miniAppData(adminUser);
 }
-function startMiniAppServer(port = cfg.miniAppPort) {
+function miniAppConfigStatus() {
+  const urlOk = miniAppConfigured();
+  const portOk = Number.isInteger(cfg.miniAppPort) && cfg.miniAppPort > 0 && cfg.miniAppPort <= 65535;
+  return { urlOk, portOk, ready: urlOk && portOk,
+    host: cfg.miniAppHost || "127.0.0.1", port: cfg.miniAppPort || 0, url: cfg.miniAppUrl || "" };
+}
+function startMiniAppServer(port = cfg.miniAppPort, host = cfg.miniAppHost || "127.0.0.1") {
   if (!port && port !== 0) return null;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    console.error("[miniapp] MINIAPP_PORT tidak valid: " + port + " (isi 1-65535, contoh 3000)");
+    return null;
+  }
   const server = http.createServer((req, res) => {
     const sendJson = (code, obj) => {
       res.writeHead(code, { "Content-Type": "application/json; charset=utf-8",
@@ -10947,9 +10981,14 @@ function startMiniAppServer(port = cfg.miniAppPort) {
     if (req.method === "GET" && url.pathname === "/health")
       return sendJson(200, { ok: true, version: BOT_VERSION });
     if (req.method === "POST" && url.pathname === "/api/admin") {
-      let body = "";
-      req.on("data", (c) => { body += c; if (body.length > 65536) req.destroy(); });
+      let body = "", tooLarge = false;
+      req.on("data", (c) => {
+        if (tooLarge) return;
+        body += c;
+        if (body.length > 65536) { tooLarge = true; sendJson(413, { ok: false, error: "Permintaan terlalu besar" }); req.destroy(); }
+      });
       req.on("end", async () => {
+        if (tooLarge) return;
         try {
           const parsed = JSON.parse(body || "{}");
           const adminUser = miniAppAdmin(parsed.initData);
@@ -10963,9 +11002,91 @@ function startMiniAppServer(port = cfg.miniAppPort) {
     sendJson(404, { ok: false, error: "Tidak ditemukan" });
   });
   server.on("error", (e) => console.error("[miniapp] server gagal: " + e.message));
-  server.listen(port, () => console.log(`[miniapp] panel admin HTTP di port ${port}`));
+  server.listen(port, host, () => {
+    const addr = server.address();
+    console.log(`[miniapp] panel admin HTTP di ${host}:${addr && addr.port ? addr.port : port} (satu proses bot, data.json sama)`);
+    const st = miniAppConfigStatus();
+    if (st.urlOk && !st.portOk) console.error("[miniapp] MINIAPP_URL terisi tapi MINIAPP_PORT kosong/tidak valid; tombol Mini App akan gagal dibuka.");
+    if (!st.urlOk && st.portOk) console.log("[miniapp] server lokal jalan, tapi MINIAPP_URL kosong; Menu Admin tetap menu lama sampai domain HTTPS diisi.");
+  });
   server.unref?.();
   return server;
+}
+
+
+// ---------- Mini App mode queue (Vercel, testing sebelum VPS) ----------
+// UI + antrean perintah di Vercel/Neon. Bot panel polling tiap 2 detik:
+// kirim snapshot admin tersanitasi + hasil perintah, terima perintah
+// baru, jalankan lewat miniAppAction yang sama dengan mode direct.
+// Di VPS nanti MINIAPP_MODE=direct mematikan antrean ini total.
+const MINIAPP_QUEUE_INTERVAL_MS = 2000;
+let miniAppQueueTimer = null, miniAppQueueBusy = false;
+const miniAppQueueEndpoint = () => cfg.miniAppQueueUrl.endsWith("/api/bot")
+  ? cfg.miniAppQueueUrl : cfg.miniAppQueueUrl + "/api/bot";
+function miniAppSnapshot() {
+  const id = cfg.adminIds[0] || 0;
+  const u = db.users[String(id)];
+  return miniAppData({ id, first_name: u?.name || "admin", username: u?.username || "" });
+}
+async function processQueueCommands(commands) {
+  const results = [];
+  if (!Array.isArray(db.miniappResults)) db.miniappResults = [];
+  for (const cmd of Array.isArray(commands) ? commands : []) {
+    const id = String(cmd?.id || "");
+    if (!id) continue;
+    const cached = db.miniappResults.find((r) => r.id === id);
+    if (cached) { results.push(cached); continue; }
+    let result;
+    try {
+      if (cmd.expiresAt && Date.now() > Number(cmd.expiresAt)) throw new Error("Perintah kedaluwarsa");
+      if (!isAdmin(cmd.adminId)) throw new Error("Bukan admin");
+      const data = await miniAppAction(
+        { id: Number(cmd.adminId), first_name: cmd.adminName || "admin" },
+        String(cmd.action || "dashboard"), cmd.payload || {});
+      result = { id, ok: true, data };
+    } catch (e) { result = { id, ok: false, error: String(e?.message || e) }; }
+    db.miniappResults.push({ id: result.id, ok: result.ok, error: result.error || "" });
+    db.miniappResults = db.miniappResults.slice(-200);
+    save();
+    results.push(result);
+  }
+  return results;
+}
+async function miniAppQueueSync(fetchImpl = fetch, pendingResults = []) {
+  const res = await fetchImpl(miniAppQueueEndpoint(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-queue-secret": cfg.miniAppQueueSecret },
+    body: JSON.stringify({ snapshot: miniAppSnapshot(), results: pendingResults }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.ok === false) throw new Error(out.error || ("Antrean Mini App gagal (" + res.status + ")"));
+  const results = await processQueueCommands(out.commands || []);
+  return { commands: (out.commands || []).length, results };
+}
+async function miniAppQueueTick(fetchImpl = fetch) {
+  if (miniAppQueueBusy) return;
+  miniAppQueueBusy = true;
+  try {
+    let { results } = await miniAppQueueSync(fetchImpl, []);
+    // Hasil perintah langsung dikirim balik tanpa menunggu interval
+    // berikutnya, supaya delay admin tetap 2-5 detik.
+    if (results.length) await miniAppQueueSync(fetchImpl, results);
+  } catch (e) {
+    console.error("[miniapp-queue] " + String(e?.message || e));
+  } finally { miniAppQueueBusy = false; }
+}
+function startMiniAppQueue() {
+  if (miniAppMode() !== "queue") return null;
+  if (!cfg.miniAppQueueSecret) {
+    console.error("[miniapp-queue] MINIAPP_MODE=queue tapi MINIAPP_QUEUE_SECRET kosong; antrean mati, Menu Admin fallback.");
+    return null;
+  }
+  console.log("[miniapp-queue] polling antrean Vercel tiap 2 detik (mode testing, direct di VPS nanti)");
+  miniAppQueueTick();
+  miniAppQueueTimer = setInterval(() => miniAppQueueTick(), MINIAPP_QUEUE_INTERVAL_MS);
+  miniAppQueueTimer.unref?.();
+  return miniAppQueueTimer;
 }
 
 async function main() {
@@ -11041,7 +11162,7 @@ async function main() {
   setBotIdentity(me);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
   startAutoBackupScheduler();
-  startMiniAppServer();
+  if (miniAppMode() === "queue") startMiniAppQueue(); else startMiniAppServer();
   checkMaintenanceTransition();
   setInterval(() => checkMaintenanceTransition(), 30000).unref?.();
   // Update manual dari admin: kirim pesan sukses/gagal sekali setelah
@@ -11091,5 +11212,5 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   logBackupConsole, runAutoBackup, scheduleNextBackup, startAutoBackupScheduler, stopAutoBackupScheduler,
   showAdminBackup, sendDocument, _setBackupDirForTest,
   isTikTokUrl, extractTikTokUrl, isPublicHttpsUrl, resolveTikTok, ttNormalize, ttChoiceRows, ttChoiceView, ttResolutionRows, ttPreview, ttUpload, ttSessions, startTtDownload, showTtPrompt, ttDeliver, _setTtResolverForTest, inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
-  validateInitData, miniAppAdmin, miniAppData, miniAppAction, startMiniAppServer, MINIAPP_HTML, webAppBtn, miniAppConfigured,
+  validateInitData, miniAppAdmin, miniAppData, miniAppAction, startMiniAppServer, miniAppConfigStatus, MINIAPP_HTML, webAppBtn, miniAppConfigured, miniAppMode, effectiveMiniAppUrl, miniAppSnapshot, processQueueCommands, miniAppQueueSync, miniAppQueueTick, startMiniAppQueue, MINIAPP_QUEUE_INTERVAL_MS,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };
