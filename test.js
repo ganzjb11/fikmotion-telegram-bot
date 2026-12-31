@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.40.0-miniapp-system-actions");
+    assert.strictEqual(bot.BOT_VERSION, "1.41.0-broadcast-progress-redeem-form");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1655,8 +1655,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
 
 
 
-  // --- Broadcast kode redeem: auto rich message + button Redeem Sekarang ---
-  // --- Log channel Kode Redeem Baru: button deep link langsung redeem ---
+  // --- Broadcast kode redeem manual: Copy Kode + Redeem input manual ---
+  // --- Log channel Kode Redeem Baru: Copy Kode + Redeem, tanpa deeplink ---
   {
     const calls = [];
     const FAIL_ID = 779003, BANNED_ID = 779004;
@@ -1685,21 +1685,27 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     };
     bot.cfg.logChannelId = "-100999888";
     try {
-      // Deep link redeem: URL persis https://t.me/<bot>?start=redeem_<KODE>.
-      assert.strictEqual(bot.redeemDeepLink("bcst10"),
-        "https://t.me/fikmotionbot?start=redeem_BCST10", "deep link redeem persis");
-      const dlBtn = bot.redeemNowRows("BCST10")[0][0];
-      assert.strictEqual(dlBtn.text, "Redeem Sekarang");
-      assert.strictEqual(dlBtn.url, "https://t.me/fikmotionbot?start=redeem_BCST10");
-      assert.strictEqual(dlBtn.style, "success", "button deep link redeem hijau");
+      // v1.41 manual: tidak ada deeplink auto-redeem. Baris log channel
+      // hanya Copy Kode (copy_text) + Redeem membuka bot untuk input manual.
+      assert.strictEqual(bot.redeemDeepLink("bcst10"), "", "deeplink auto-redeem dihapus");
+      const dlBtns = bot.redeemNowRows("BCST10")[0];
+      assert.strictEqual(dlBtns[0].text, "Copy Kode");
+      assert.strictEqual(dlBtns[0].copy_text.text, "BCST10", "Copy Kode menyalin kode persis");
+      assert.strictEqual(dlBtns[1].text, "Redeem");
+      assert.strictEqual(dlBtns[1].url, "https://t.me/fikmotionbot", "Redeem log channel membuka bot, bukan deeplink kode");
+      assert.strictEqual(dlBtns[1].style, "success", "button Redeem hijau");
+      assert.ok(!JSON.stringify(dlBtns).includes("start=redeem_"), "tanpa start=redeem_ di baris log");
       // Builder pesan: kode tap-copy, hadiah, kuota, tanpa kedaluwarsa, button hijau.
       const noExpiry = bot.redeemBroadcastMessage({ code: "TANPABATAS", rewardType: "limit", amount: 5, quota: 50, expiresAt: 0 });
       assert.ok(noExpiry.rich.includes("<code>TANPABATAS</code>"), "broadcast kode tap-copy");
       assert.ok(noExpiry.rich.includes("5 bonus limit hari ini") && noExpiry.rich.includes("50 user") &&
         noExpiry.rich.includes("Tanpa batas"), "broadcast hadiah/kuota/kedaluwarsa");
-      assert.strictEqual(noExpiry.rows[0][0].text, "Redeem Sekarang");
-      assert.strictEqual(noExpiry.rows[0][0].callback_data, "redeem:use:TANPABATAS");
-      assert.strictEqual(noExpiry.rows[0][0].style, "success", "button Redeem Sekarang hijau");
+      assert.strictEqual(noExpiry.rows[0][0].text, "Copy Kode");
+      assert.strictEqual(noExpiry.rows[0][0].copy_text.text, "TANPABATAS", "Copy Kode broadcast menyalin kode");
+      assert.strictEqual(noExpiry.rows[0][1].text, "Redeem");
+      assert.strictEqual(noExpiry.rows[0][1].callback_data, "redeem", "Redeem membuka input manual");
+      assert.strictEqual(noExpiry.rows[0][1].style, "success", "button Redeem hijau");
+      assert.ok(!JSON.stringify(noExpiry.rows).includes("redeem:use"), "tanpa callback auto-redeem");
       assert.ok(!/dsmotion|(?<![\w@.-])api(?![\w@])/i.test(noExpiry.rich + noExpiry.text), "broadcast bersih dari istilah upstream");
       // Admin buat kode -> konfirmasi langsung + broadcast latar ke semua
       // user terdaftar tidak diblokir (admin ikut), yang gagal dicatat.
@@ -1714,17 +1720,22 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       for (const id of [111, 779001, 779002, FAIL_ID])
         assert.strictEqual(broadcastTo(id).length, 1, `broadcast terkirim ke ${id}`);
       assert.strictEqual(broadcastTo(BANNED_ID).length, 0, "user diblokir tidak menerima broadcast");
-      // Log channel Kode Redeem Baru: button Redeem Sekarang deep link
-      // langsung redeem, BUKAN Generate Sekarang ke bot polos.
+      // Log channel Kode Redeem Baru: Copy Kode + Redeem manual,
+      // BUKAN deeplink auto-redeem dan bukan Generate Sekarang.
       await new Promise((r) => setTimeout(r, 30));
       const logBaru = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
         String(b.rich_message?.html || "").includes("Kode Redeem Baru") &&
         String(b.rich_message?.html || "").includes("BCST10"));
       assert.ok(logBaru, "log channel Kode Redeem Baru terkirim rich");
       const logBaruBtns = richBtns(logBaru[1]);
-      assert.ok(logBaruBtns.some((b) => b.text === "Redeem Sekarang" &&
-        b.url === "https://t.me/fikmotionbot?start=redeem_BCST10" && b.style === "success"),
-        "log Kode Redeem Baru button deep link langsung redeem");
+      assert.ok(logBaruBtns.some((b) => b.text === "Copy Kode" &&
+        b.copy_text && b.copy_text.text === "BCST10"),
+        "log Kode Redeem Baru button Copy Kode");
+      assert.ok(logBaruBtns.some((b) => b.text === "Redeem" &&
+        b.url === "https://t.me/fikmotionbot" && b.style === "success"),
+        "log Kode Redeem Baru button Redeem manual membuka bot");
+      assert.ok(!JSON.stringify(logBaruBtns).includes("start=redeem_"),
+        "log Kode Redeem Baru tanpa deeplink auto-redeem");
       assert.ok(!logBaruBtns.some((b) => b.text === "Generate Sekarang"),
         "log Kode Redeem Baru tidak ada button Generate Sekarang");
       const sample = broadcastTo(779001)[0][1];
@@ -1732,10 +1743,14 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.ok(sample.rich_message.html.includes("3 poin") && sample.rich_message.html.includes("10 user") &&
         sample.rich_message.html.includes("WIB"), "broadcast hadiah/kuota/kedaluwarsa tampil");
       const flatBtns = richBtns(sample);
-      const redeemBtn = flatBtns.find((b) => b.text === "Redeem Sekarang");
-      assert.ok(redeemBtn && redeemBtn.callback_data === "redeem:use:BCST10" && redeemBtn.style === "success",
-        "button Redeem Sekarang berwarna langsung redeem");
-      assert.ok(flatBtns.some((b) => b.copy_text && b.copy_text.text === "BCST10"), "button Salin Kode");
+      const redeemBtn = flatBtns.find((b) => b.text === "Redeem");
+      assert.ok(redeemBtn && redeemBtn.callback_data === "redeem" && redeemBtn.style === "success",
+        "button Redeem membuka input manual");
+      assert.ok(flatBtns.some((b) => b.text === "Copy Kode" && b.copy_text && b.copy_text.text === "BCST10"),
+        "button Copy Kode");
+      assert.ok(!JSON.stringify(flatBtns).includes("redeem:use"), "broadcast tanpa auto-redeem");
+      assert.ok(!sample.rich_message.html.includes("tg://photo?id=banner") && !sample.rich_message.media,
+        "broadcast redeem tanpa banner");
       // Ringkasan terkirim/gagal menyusul ke admin (broadcast latar).
       let summary = null;
       for (let i = 0; i < 50 && !summary; i++) {
@@ -1748,58 +1763,77 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       assert.ok(summary[1].rich_message.html.includes("Terkirim") && summary[1].rich_message.html.includes(">3<") &&
         summary[1].rich_message.html.includes("Gagal") && summary[1].rich_message.html.includes(">1<"),
         "ringkasan broadcast terkirim 3 gagal 1");
-      // Button satu tap langsung menukar untuk user itu; tap kedua ditolak.
+      // Manual: tombol Redeem hanya membuka input; poin baru masuk
+      // setelah user menempel/mengetik kode sendiri.
       const aFrom = { id: 779001, first_name: "Target A" };
-      await clickAs("redeem:use:BCST10", aFrom);
-      assert.strictEqual(bot.db.users["779001"].refPoints, 3, "button Redeem Sekarang langsung menukar poin");
       calls.length = 0;
-      await clickAs("redeem:use:BCST10", aFrom);
-      assert.strictEqual(bot.db.users["779001"].refPoints, 3, "redeem satu tap dobel ditolak");
-      assert.ok(JSON.stringify(calls).includes("Kode Sudah Dipakai"), "dobel tampil rich sudah dipakai");
-      // Deep link /start redeem_<KODE>: user baru langsung menukar,
-      // hasil rich, dobel ditolak, log Ditukar tetap Generate Sekarang.
-      const dlFrom = { id: 779005, first_name: "Deep Link" };
-      calls.length = 0;
-      await textAs("/start redeem_BCST10", dlFrom);
-      await new Promise((r) => setTimeout(r, 30));
-      assert.strictEqual(bot.db.users["779005"].refPoints, 3, "deep link /start langsung redeem poin");
-      assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 779005 &&
-        b.rich_message.html.includes("Redeem Berhasil")), "hasil deep link redeem rich");
-      assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
-        String(b.rich_message?.html || "").includes("Pengguna Baru")),
-        "user baru deep link tidak masuk log channel");
-      assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
-        b.rich_message.html.includes("Pengguna Baru")),
-        "admin tetap dapat notif user baru deep link");
+      await clickAs("redeem", aFrom);
+      assert.strictEqual(bot.db.users["779001"].refPoints, 0, "tombol Redeem tidak auto-menukar");
+      assert.ok(JSON.stringify(calls).includes("Kirim kode redeem"), "Redeem membuka prompt input manual");
+      await textAs("BCST10", aFrom);
+      assert.strictEqual(bot.db.users["779001"].refPoints, 3, "input manual menukar poin");
+      assert.ok(JSON.stringify(calls).includes("Redeem Berhasil"), "hasil redeem manual rich");
       const logDitukar = calls.find(([m, b]) => m === "sendRichMessage" && b.chat_id === "-100999888" &&
         String(b.rich_message?.html || "").includes("Kode Redeem Ditukar"));
       assert.ok(logDitukar, "log Kode Redeem Ditukar terkirim");
       assert.ok(richBtns(logDitukar[1])
         .some((b) => b.text === "Generate Sekarang" && b.url === "https://t.me/fikmotionbot"),
         "log Kode Redeem Ditukar tetap button Generate Sekarang");
+      calls.length = 0;
+      await clickAs("redeem", aFrom);
+      await textAs("BCST10", aFrom);
+      assert.strictEqual(bot.db.users["779001"].refPoints, 3, "redeem manual dobel ditolak");
+      assert.ok(JSON.stringify(calls).includes("Kode Sudah Dipakai"), "dobel tampil rich sudah dipakai");
+      // Callback lama redeem:use:<KODE> juga hanya membuka input manual.
+      const bFrom = { id: 779002, first_name: "Target B" };
+      calls.length = 0;
+      await clickAs("redeem:use:BCST10", bFrom);
+      assert.strictEqual(bot.db.users["779002"].refPoints, 0, "callback lama tidak auto-redeem");
+      assert.ok(JSON.stringify(calls).includes("Kirim kode redeem"), "callback lama membuka input manual");
+      await textAs("BCST10", bFrom);
+      assert.strictEqual(bot.db.users["779002"].refPoints, 3, "target B redeem manual berhasil");
+      // Payload lama /start redeem_<KODE>: user baru TIDAK langsung
+      // menukar; harus Copy Kode lalu input manual di menu Redeem.
+      const dlFrom = { id: 779005, first_name: "Payload Lama" };
+      calls.length = 0;
       await textAs("/start redeem_BCST10", dlFrom);
-      assert.strictEqual(bot.db.users["779005"].refPoints, 3, "deep link redeem dobel ditolak");
-      // Deep link tertahan satpam: belum join tidak redeem; setelah join
-      // + Cek Lagi, kode pending langsung ditukar tanpa tap link lagi.
+      await new Promise((r) => setTimeout(r, 30));
+      assert.strictEqual(bot.db.users["779005"].refPoints || 0, 0, "payload /start redeem_ tidak auto-redeem");
+      assert.ok(!calls.some(([m, b]) => b.chat_id === 779005 &&
+        String(b.rich_message?.html || "").includes("Redeem Berhasil")), "payload lama tanpa hasil redeem otomatis");
+      assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
+        String(b.rich_message?.html || "").includes("Pengguna Baru")),
+        "user baru payload lama tidak masuk log channel");
+      assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
+        b.rich_message.html.includes("Pengguna Baru")),
+        "admin tetap dapat notif user baru payload lama");
+      await clickAs("redeem", dlFrom);
+      await textAs("BCST10", dlFrom);
+      assert.strictEqual(bot.db.users["779005"].refPoints, 3, "user payload lama redeem manual berhasil");
+      // Satpam: payload lama tertahan; setelah join + Cek Lagi tetap
+      // tidak auto-redeem, user input manual sendiri.
       bot.cfg.forceJoin = [{ id: "-100111", url: "https://t.me/chanuji", title: "Channel Uji" }];
       memberStatus = "left";
       const fjFrom = { id: 779006, first_name: "Satpam Redeem" };
       calls.length = 0;
       await textAs("/start redeem_BCST10", fjFrom);
-      assert.ok(JSON.stringify(calls).includes("Satpam Join"), "deep link redeem tertahan satpam");
-      assert.strictEqual(bot.db.users["779006"].refPoints || 0, 0, "belum join deep link belum redeem");
+      assert.ok(JSON.stringify(calls).includes("Satpam Join"), "payload lama tertahan satpam");
+      assert.strictEqual(bot.db.users["779006"].refPoints || 0, 0, "belum join belum redeem");
       memberStatus = "member";
       calls.length = 0;
       await clickAs("fj:check", fjFrom);
       await new Promise((r) => setTimeout(r, 30));
-      assert.strictEqual(bot.db.users["779006"].refPoints, 3, "lolos satpam kode pending langsung redeem");
-      assert.ok(JSON.stringify(calls).includes("Redeem Berhasil"), "redeem setelah satpam hasil rich");
+      assert.strictEqual(bot.db.users["779006"].refPoints || 0, 0, "lolos satpam tidak auto-redeem");
+      assert.ok(!JSON.stringify(calls).includes("Redeem Berhasil"), "setelah satpam tanpa redeem otomatis");
       assert.ok(!calls.some(([m, b]) => b.chat_id === "-100999888" &&
         String(b.rich_message?.html || "").includes("Pengguna Bergabung")),
-        "pengguna bergabung deep link tidak masuk log channel");
+        "pengguna bergabung tidak masuk log channel");
       assert.ok(calls.some(([m, b]) => m === "sendRichMessage" && b.chat_id === 111 &&
         b.rich_message.html.includes("Pengguna Bergabung")),
-        "admin tetap dapat notif pengguna bergabung deep link");
+        "admin tetap dapat notif pengguna bergabung");
+      await clickAs("redeem", fjFrom);
+      await textAs("BCST10", fjFrom);
+      assert.strictEqual(bot.db.users["779006"].refPoints, 3, "setelah satpam redeem manual berhasil");
     } finally {
       bot.cfg.forceJoin = [];
       bot.cfg.logChannelId = "";
@@ -3711,6 +3745,67 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.startMiniAppQueue(), null, "queue tidak jalan di mode direct");
     bot.cfg.miniAppMode = oldMode; bot.cfg.miniAppQueueUrl = oldQUrl; bot.cfg.miniAppQueueSecret = oldQSecret;
     bot.cfg.token = oldToken; bot.cfg.miniAppUrl = oldUrl; bot.cfg.miniAppPort = oldPort; bot.cfg.miniAppHost = oldHost;
+  }
+
+  // --- v1.41 broadcast progress + redeem form + manual redeem ---
+  {
+    const adminId = bot.cfg.adminIds[0] || 111;
+    // Form terstruktur: chip poin/limit, jumlah, kuota, kalender.
+    const exp = Date.now() + 7 * 86400e3;
+    const parsed = bot.parseRedeemStructured({ code: "uji141", rewardType: "points", amount: 20, quota: 50, expiresAt: exp });
+    assert.strictEqual(parsed.code, "UJI141"); assert.strictEqual(parsed.amount, 20);
+    assert.strictEqual(parsed.quota, 50); assert.strictEqual(parsed.expiresAt, exp);
+    assert.ok(bot.parseRedeemStructured({ code: "UJI141B", rewardType: "limit", amount: 10, quota: 10, noExpiry: true }).expiresAt === 0);
+    assert.strictEqual(bot.parseRedeemStructured({ code: "x", rewardType: "points", amount: 10, quota: 10 }), null, "kode pendek ditolak");
+    assert.strictEqual(bot.parseRedeemStructured({ code: "UJI141C", rewardType: "points", amount: 0, quota: 10 }), null, "jumlah 0 ditolak");
+    assert.strictEqual(bot.parseRedeemStructured({ code: "UJI141D", rewardType: "points", amount: 10, quota: 10, expiresAt: Date.now() - 1000 }), null, "tanggal lewat ditolak");
+    for (const label of ["Progress broadcast","Terkirim ke","Berhasil","Gagal","Menunggu","data-chip",
+      "JUMLAH PENERIMA (KUOTA)","Custom","Pilih tanggal","Tanpa batas",'type="date"',"redeemDate",
+      "Memproses","Membuat kode redeem","Ringkasan","Tanpa banner","Copy Kode"])
+      assert.ok(bot.MINIAPP_HTML.includes(label), "UI v1.41 wajib " + label);
+    // Progress broadcast live di snapshot.
+    const bcRes = await bot.runBroadcast(null,
+      { mode: "plain", messages: [{ message_id: 9, chat: { id: 111 }, text: "halo" }], greet: false },
+      { targets: [{ id: 1, name: "A" }, { id: 2, name: "B" }, { id: 3, name: "C" }],
+        apiFn: async (m, b) => { if (b.chat_id === 3) throw new Error("blocked"); return { message_id: 1 }; } });
+    assert.strictEqual(bcRes.ok, 2); assert.strictEqual(bcRes.fail, 1);
+    const prog = bot.broadcastProgressPublic();
+    assert.strictEqual(prog.total, 3); assert.strictEqual(prog.done, 3);
+    assert.strictEqual(prog.ok, 2); assert.strictEqual(prog.fail, 1);
+    assert.strictEqual(prog.pending, 0); assert.strictEqual(prog.percent, 100);
+    assert.strictEqual(prog.status, "done");
+    assert.strictEqual(bot.miniAppData({ id: adminId }).broadcast.percent, 100, "snapshot bawa progress broadcast");
+    // Broadcast rich tanpa banner.
+    const bcCalls = [];
+    await bot.broadcastSendOne(async (m, b) => { bcCalls.push([m, b]); return {}; },
+      { mode: "rich", messages: [{ message_id: 3, chat: { id: 111 }, text: "Pengumuman uji" }], greet: false },
+      { id: 222, name: "Uji", lang: "id" });
+    assert.ok(!JSON.stringify(bcCalls).includes("tg://photo?id=banner"), "broadcast rich tanpa banner");
+    assert.ok(!bcCalls[0][1].rich_message.media, "broadcast tanpa media banner");
+    // Pengumuman kode redeem: manual Copy Kode + Redeem, tanpa banner/auto.
+    const ann = bot.redeemBroadcastMessage({ code: "UJI141", rewardType: "points", amount: 20, quota: 50, expiresAt: exp });
+    const annRows = JSON.stringify(ann.rows);
+    assert.ok(annRows.includes("Copy Kode") && annRows.includes("copy_text"), "tombol Copy Kode copy_text");
+    assert.ok(annRows.includes('"text":"Redeem"') && annRows.includes('"callback_data":"redeem"'), "tombol Redeem buka input manual");
+    assert.ok(!annRows.includes("redeem:use") && !annRows.includes("start=redeem_"), "tanpa auto-redeem/deeplink");
+    assert.ok(ann.text.includes("Copy Kode") && ann.text.includes("tempel"), "teks manual tempel kode");
+    const sentAnn = [];
+    await bot.broadcastRedeemCode({ code: "UJI141", rewardType: "points", amount: 20, quota: 50, expiresAt: exp }, null,
+      { targets: [{ id: 1, name: "A" }], sendRichFn: async (id, rich, text, rows, opts) => { sentAnn.push({ id, rich, rows, opts }); return {}; } });
+    assert.strictEqual(sentAnn[0].opts.noBanner, true, "broadcast redeem tanpa banner");
+    // Log channel rows manual juga.
+    bot.setBotUsername("freeampremfikbot");
+    const logRows = JSON.stringify(bot.redeemNowRows("UJI141"));
+    assert.ok(logRows.includes("Copy Kode") && logRows.includes("copy_text"), "log channel Copy Kode");
+    assert.ok(!logRows.includes("start=redeem_"), "log channel tanpa deeplink auto-redeem");
+    // redeem-create terstruktur via Mini App + hasil sukses.
+    bot.db.redeemCodes = (bot.db.redeemCodes || []).filter((c) => c.code !== "UJI141X");
+    const created = await bot.miniAppAction({ id: adminId, first_name: "Admin Uji" }, "redeem-create",
+      { code: "UJI141X", rewardType: "limit", amount: 15, quota: 30, noExpiry: true });
+    assert.strictEqual(created.actionResult.type, "redeem-create");
+    assert.strictEqual(created.actionResult.code, "UJI141X");
+    assert.ok(bot.db.redeemCodes.some((c) => c.code === "UJI141X" && c.amount === 15 && c.quota === 30));
+    bot.db.redeemCodes = bot.db.redeemCodes.filter((c) => c.code !== "UJI141X");
   }
 
   // Scan tampilan: baris source di luar config internal, sanitizer, host

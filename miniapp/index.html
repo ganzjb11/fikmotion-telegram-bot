@@ -44,7 +44,7 @@ html[data-theme="dark"] .switch i{background:#33465e}
 .btn.small{padding:8px 13px;font-size:13px;border-radius:11px}
 .btn:disabled{opacity:.5}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap;padding:14px 0}
-input[type=text],input[type=number],input[type=password],textarea,select{width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;padding:12px 14px;font-size:15px;font-family:inherit;outline:none}
+input[type=text],input[type=number],input[type=password],input[type=date],textarea,select{width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;padding:12px 14px;font-size:15px;font-family:inherit;outline:none}
 input:focus,textarea:focus{border-color:var(--accent)}
 .field{padding:12px 0;border-bottom:1px solid var(--line)}
 .field:last-child{border-bottom:none}
@@ -71,6 +71,19 @@ input:focus,textarea:focus{border-color:var(--accent)}
 .logrow{padding:13px 0;border-bottom:1px solid var(--line);font-size:13.5px}
 .logrow:last-child{border-bottom:none}
 .logrow .lt{color:var(--muted);font-size:12px;margin-bottom:3px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}
+.chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.progress{height:14px;border-radius:999px;background:var(--line);overflow:hidden;margin:14px 0 6px}
+.progress i{display:block;height:100%;border-radius:999px;background:var(--green);transition:width .6s ease;position:relative}
+.progress.running i{animation:progressPulse 1s ease-in-out infinite}
+@keyframes progressPulse{0%,100%{opacity:1}50%{opacity:.72}}
+.procing{text-align:center;padding:26px 16px}
+.procing .spin{margin-bottom:12px}
+.procing b{font-size:16px;display:block;margin-bottom:5px}
+.procing span{color:var(--muted);font-size:13.5px}
+.dots:after{content:"";animation:dots 1.2s steps(4) infinite}
+@keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
 </style>
 </head>
 <body>
@@ -126,6 +139,9 @@ const NAV = [
   ["settings","Pengaturan"],["logs","Log Aktivitas"],["system","Sistem"]
 ];
 let page = new URLSearchParams(location.search).get("page") || "dashboard", data = null, userQuery = "", lastResult = null;
+let bcDraft = "", bcPollTimer = null, redeemProcessing = false, redeemSuccess = null;
+const redeemForm = { code:"", type:"points", amount:10, amountCustom:"", quota:10, quotaCustom:"",
+  expiryMode:"date", date:"" };
 
 const esc = (s) => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 let toastTimer;
@@ -136,7 +152,7 @@ function toast(msg){
 }
 
 const DEMO = {
-  admin:{name:"dika",id:1}, version:"1.40.0-miniapp-system-actions", commit:"preview",
+  admin:{name:"dika",id:1}, version:"1.41.0-broadcast-progress-redeem-form", commit:"preview",
   stats:{users:128,banned:3,accounts:942,accountsToday:37,rate:96,genOk:310,genTotal:323,pendingReq:2,todayLogs:54,
     generate:{requests:240,okRequests:228,failRequests:12,accounts:700,todayAccounts:25,todayOk:20,todayFail:2,rate:95},
     aktivasi:{sent:95,sentOk:90,sentFail:5,todaySent:14,todaySentOk:13,requests:83,okRequests:82,failRequests:1,accounts:242,todayAccounts:12,todayOk:12,todayFail:0,rate:99},
@@ -154,6 +170,7 @@ const DEMO = {
   requests:[{id:"r1",name:"Dika",username:"dika",userId:222,from:"reseller",to:"partner",ts:Date.now()-7200e3}],
   forceJoin:[{id:"-100123",url:"https://t.me/contoh",title:"Channel Contoh",source:"admin"}],
   redeem:[{code:"FIK10",reward:"5 poin",used:12,quota:100,status:"Aktif",expires:"7 hari lagi"}],
+  broadcast:{kind:"broadcast",label:"Broadcast pengumuman",total:128,ok:96,fail:3,done:99,pending:29,percent:77,status:"running",startedAt:Date.now()-60000,updatedAt:Date.now()},
   logs:[{ts:Date.now()-600e3,ok:true,name:"Rofik",action:"generate",label:"Generate",detail:"5 akun"},{ts:Date.now()-900e3,ok:true,name:"Dika",action:"activate/verify",label:"Aktivasi Email Sendiri",detail:"d***@gmail.com"},{ts:Date.now()-1800e3,ok:false,name:"User A",action:"generate",label:"Generate",detail:"timeout"}],
   system:{uptimeSec:86400,node:"v20",premiumPackage:true,logChannel:true,apiMode:"direct",backupCount:12,serviceHealth:"normal",restartMode:"Panel auto-restart",
     apiSettings:{mode:"direct",modeLabel:"Langsung",configured:true,fields:[
@@ -240,6 +257,34 @@ const label = (t) => '<div class="section-label">' + t + '</div>';
 const card = (inner) => '<div class="card">' + inner + '</div>';
 const badge = (on, onT, offT) => '<span class="badge ' + (on?"on":"off") + '">' + (on?onT:offT) + '</span>';
 const fmtTs = (ts) => new Date(ts).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+
+const chipRow = (group, values, current) => '<div class="chips">' + values.map(v =>
+  '<button type="button" class="chip' + (String(current)===String(v)?" active":"") + '" data-chip="' + group + '" data-value="' + v + '">' +
+  (v==="custom" ? "Custom" : v) + '</button>').join("") + '</div>';
+function broadcastProgressCard(){
+  const b = data.broadcast;
+  if (!b) return label("Progress broadcast") + card(row("Belum ada broadcast","","Bar progress muncul di sini saat broadcast berjalan"));
+  const running = b.status === "running";
+  return label("Progress broadcast") + card(
+    row(esc(b.label || "Broadcast"), '<span class="badge ' + (running?"mid":"on") + '">' + (running?"Mengirim":"Selesai") + '</span>',
+      "mulai " + fmtTs(b.startedAt) + (b.finishedAt ? " • selesai " + fmtTs(b.finishedAt) : "")) +
+    '<div class="progress' + (running?" running":"") + '"><i style="width:' + Math.min(100,b.percent||0) + '%"></i></div>' +
+    row("Terkirim ke", (b.done||0) + " / " + (b.total||0) + " user", (b.percent||0) + "%") +
+    row("Berhasil", b.ok||0) + row("Gagal", b.fail||0) + row("Menunggu", b.pending||0));
+}
+function redeemSummary(){
+  const amount = redeemForm.amount === "custom" ? Number(redeemForm.amountCustom)||0 : redeemForm.amount;
+  const quota = redeemForm.quota === "custom" ? Number(redeemForm.quotaCustom)||0 : redeemForm.quota;
+  let expiresAt = 0, expiryLabel = "tanpa batas", days = 0;
+  if (redeemForm.expiryMode === "date" && redeemForm.date) {
+    expiresAt = new Date(redeemForm.date + "T23:59:59+07:00").getTime();
+    days = Math.max(0, Math.ceil((expiresAt - Date.now()) / 86400e3));
+    expiryLabel = new Date(expiresAt).toLocaleDateString("id-ID",{day:"numeric",month:"long",year:"numeric"}) + " (" + days + " hari lagi)";
+  }
+  return { code: redeemForm.code.trim().toUpperCase().replace(/\s+/g,""),
+    rewardType: redeemForm.type, amount, quota, expiresAt, expiryLabel, days,
+    rewardLabel: amount + (redeemForm.type === "points" ? " poin" : " bonus limit") };
+}
 
 const VIEWS = {
   dashboard(){
@@ -339,16 +384,40 @@ const VIEWS = {
       '<div class="val"><span class="badge ' + (c.status==="Aktif"?"on":"off") + '">' + esc(c.status) + '</span> ' +
       '<button class="btn danger small" data-redeem-del="' + esc(c.code) + '">Hapus</button></div></div>').join("")
       || row("Belum ada kode redeem","");
-    return label("Kode redeem") + card(items) +
+    if (redeemProcessing) return label("Kode redeem") + card(items) +
+      label("Memproses") + card('<div class="procing"><div class="spin"></div><b>Membuat kode redeem<span class="dots"></span></b>' +
+      '<span>Menyimpan kode dan mulai broadcast ke semua user. Tunggu sebentar.</span></div>');
+    const sum = redeemSummary();
+    const today = new Date(Date.now() + 7*3600e3).toISOString().slice(0,10);
+    const success = redeemSuccess ? label("Kode berhasil dibuat") + card(
+      row(esc(redeemSuccess.code), esc(redeemSuccess.reward), "kuota " + redeemSuccess.quota + " penerima • kedaluwarsa " + esc(redeemSuccess.expires)) +
+      row("Broadcast pengumuman", redeemSuccess.broadcastTargets + " user", "tanpa banner, tombol Copy Kode + Redeem manual. Pantau bar di halaman Broadcast")) : "";
+    return label("Kode redeem") + card(items) + success +
       label("Buat kode baru") + card(
-      '<div class="field"><label>FORMAT</label><input type="text" id="redeemInput" placeholder="FIK10 | poin | 5 | 100 | 7"></div>' +
-      '<div class="btnrow"><button class="btn" id="redeemAdd">Buat kode</button></div>' +
-      row("Otomatis broadcast","","Kode baru diumumkan ke semua user dengan tombol Redeem Sekarang"));
+      '<div class="field"><label>KODE</label><input type="text" id="redeemCode" placeholder="Contoh: FIKMOTION10" maxlength="32" value="' + esc(redeemForm.code) + '"></div>' +
+      '<div class="field"><label>HADIAH</label><div class="chips">' +
+      '<button type="button" class="chip' + (redeemForm.type==="points"?" active":"") + '" data-chip="type" data-value="points">Poin</button>' +
+      '<button type="button" class="chip' + (redeemForm.type==="limit"?" active":"") + '" data-chip="type" data-value="limit">Limit</button></div></div>' +
+      '<div class="field"><label>JUMLAH</label>' + chipRow("amount",[10,15,20,50,"custom"],redeemForm.amount) +
+      (redeemForm.amount==="custom" ? '<div style="margin-top:10px"><input type="number" id="redeemAmountCustom" min="1" max="100000" placeholder="Jumlah custom" value="' + esc(redeemForm.amountCustom) + '"></div>' : '') + '</div>' +
+      '<div class="field"><label>JUMLAH PENERIMA (KUOTA)</label>' + chipRow("quota",[10,15,20,30,50,"custom"],redeemForm.quota) +
+      (redeemForm.quota==="custom" ? '<div style="margin-top:10px"><input type="number" id="redeemQuotaCustom" min="1" max="1000000" placeholder="Kuota custom" value="' + esc(redeemForm.quotaCustom) + '"></div>' : '') + '</div>' +
+      '<div class="field"><label>KEDALUWARSA</label><div class="chips">' +
+      '<button type="button" class="chip' + (redeemForm.expiryMode==="date"?" active":"") + '" data-chip="expiry" data-value="date">Pilih tanggal</button>' +
+      '<button type="button" class="chip' + (redeemForm.expiryMode==="none"?" active":"") + '" data-chip="expiry" data-value="none">Tanpa batas</button></div>' +
+      (redeemForm.expiryMode==="date" ? '<div style="margin-top:10px"><input type="date" id="redeemDate" min="' + today + '" value="' + esc(redeemForm.date) + '"></div>' : '') + '</div>' +
+      row("Ringkasan", esc(sum.rewardLabel), (sum.code||"KODE") + " • kuota " + sum.quota + " penerima • kedaluwarsa " + esc(sum.expiryLabel)) +
+      '<div class="btnrow"><button class="btn green" id="redeemAdd">Buat Kode Redeem</button></div>' +
+      row("Otomatis broadcast","","Kode baru diumumkan ke semua user tanpa banner, tombol Copy Kode + Redeem manual (user tempel kode sendiri)"));
   },
   broadcast(){
-    return label("Broadcast teks") + card(
-      '<div class="field"><label>ISI PENGUMUMAN</label><textarea id="bcText" rows="6" placeholder="Tulis pengumuman untuk semua pengguna..."></textarea></div>' +
-      '<div class="btnrow"><button class="btn" id="bcSend">Kirim ke ' + data.stats.users + ' pengguna</button></div>' +
+    const running = data.broadcast && data.broadcast.status === "running";
+    return broadcastProgressCard() +
+      label("Broadcast teks") + card(
+      '<div class="field"><label>ISI PENGUMUMAN</label><textarea id="bcText" rows="6" placeholder="Tulis pengumuman untuk semua pengguna...">' + esc(bcDraft) + '</textarea></div>' +
+      '<div class="btnrow"><button class="btn" id="bcSend"' + (running?" disabled":"") + '>' +
+      (running ? "Broadcast sedang berjalan" : "Kirim ke " + data.stats.users + " pengguna") + '</button></div>' +
+      row("Tanpa banner","","Pesan broadcast dikirim bersih tanpa banner dashboard") +
       row("Broadcast media / forward","","Broadcast teks tersedia di sini; media/forward belum tersedia di Mini App"));
   },
   settings(){
@@ -469,12 +538,49 @@ function bind(){
   on("fjAdd","onclick",()=> act("satpam-add", {
     id:document.getElementById("fjId").value, url:document.getElementById("fjUrl").value,
     title:document.getElementById("fjTitle").value }, "Satpam join ditambah"));
-  on("redeemAdd","onclick",()=> act("redeem-create", {text:document.getElementById("redeemInput").value}, "Kode redeem dibuat"));
-  on("bcSend","onclick",()=>{
+  document.querySelectorAll("[data-chip]").forEach(el => el.onclick = () => {
+    const g = el.dataset.chip, v = el.dataset.value;
+    if (g === "type") redeemForm.type = v;
+    else if (g === "expiry") redeemForm.expiryMode = v;
+    else if (g === "amount") redeemForm.amount = v === "custom" ? "custom" : Number(v);
+    else if (g === "quota") redeemForm.quota = v === "custom" ? "custom" : Number(v);
+    render(true);
+  });
+  on("redeemCode","oninput",(e)=>{ redeemForm.code = e.target.value; });
+  on("redeemAmountCustom","oninput",(e)=>{ redeemForm.amountCustom = e.target.value; });
+  on("redeemQuotaCustom","oninput",(e)=>{ redeemForm.quotaCustom = e.target.value; });
+  on("redeemDate","onchange",(e)=>{ redeemForm.date = e.target.value; render(true); });
+  on("redeemAdd","onclick", async () => {
+    const sum = redeemSummary();
+    if (!/^[A-Z0-9_-]{3,32}$/.test(sum.code)) return toast("Kode wajib 3-32 huruf/angka");
+    if (sum.amount < 1) return toast("Jumlah hadiah belum valid");
+    if (sum.quota < 1) return toast("Kuota penerima belum valid");
+    if (redeemForm.expiryMode === "date" && (!sum.expiresAt || sum.expiresAt <= Date.now()))
+      return toast("Pilih tanggal kedaluwarsa di kalender dulu");
+    if (!confirm("Buat kode " + sum.code + "?\nHadiah: " + sum.rewardLabel + "\nKuota: " + sum.quota +
+      " penerima\nKedaluwarsa: " + sum.expiryLabel + "\nKode langsung di-broadcast ke semua user."))
+      return;
+    redeemProcessing = true; redeemSuccess = null; render(true);
+    const started = Date.now();
+    const out = await act("redeem-create", { code: sum.code, rewardType: sum.rewardType,
+      amount: sum.amount, quota: sum.quota,
+      expiresAt: redeemForm.expiryMode === "date" ? sum.expiresAt : 0,
+      noExpiry: redeemForm.expiryMode === "none" }, "Kode redeem dibuat");
+    const wait = Math.max(0, 900 - (Date.now() - started));
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    redeemProcessing = false;
+    if (out && lastResult && lastResult.type === "redeem-create") redeemSuccess = lastResult;
+    render(true);
+    startBroadcastPoll();
+  });
+  on("bcText","oninput",(e)=>{ bcDraft = e.target.value; });
+  on("bcSend","onclick", async ()=>{
     const text = document.getElementById("bcText").value.trim();
     if (!text) return toast("Isi pengumumannya dulu");
-    if (confirm("Kirim broadcast ke " + data.stats.users + " pengguna?"))
-      act("broadcast-text", {text}, "Broadcast mulai dikirim");
+    if (confirm("Kirim broadcast ke " + data.stats.users + " pengguna?")) {
+      const out = await act("broadcast-text", {text}, "Broadcast mulai dikirim");
+      if (out) { bcDraft = ""; startBroadcastPoll(); }
+    }
   });
   on("regSwitch","onchange",(e)=> act("registration", {on:e.target.checked}, e.target.checked ? "Pendaftaran dibuka" : "Pendaftaran ditutup"));
   on("settingsSave","onclick",()=> act("settings", {
@@ -520,7 +626,20 @@ function bind(){
   });
 }
 
-function render(){
+function startBroadcastPoll(){
+  if (bcPollTimer || demo) return;
+  bcPollTimer = setInterval(async () => {
+    try {
+      data = await api("dashboard");
+      if (page === "broadcast" || page === "redeem") render(true);
+      if (!data.broadcast || data.broadcast.status !== "running") {
+        clearInterval(bcPollTimer); bcPollTimer = null;
+        if (page === "broadcast") toast("Broadcast selesai: " + data.broadcast.ok + " berhasil, " + data.broadcast.fail + " gagal");
+      }
+    } catch(e){ clearInterval(bcPollTimer); bcPollTimer = null; }
+  }, 2000);
+}
+function render(keepScroll){
   if (!data) return;
   document.getElementById("userName").textContent = (data.admin && data.admin.name) || "admin";
   document.getElementById("pageTitle").textContent = (NAV.find(n => n[0]===page) || NAV[0])[1];
@@ -529,7 +648,8 @@ function render(){
     (demo ? label("Preview tampilan") + card(row("Mode preview","", "Buka dari tombol Menu Admin di Telegram untuk data asli. User biasa tidak punya tombol ini.")) : "") +
     VIEWS[page]();
   bind();
-  window.scrollTo(0,0);
+  if (!keepScroll) window.scrollTo(0,0);
+  if (data.broadcast && data.broadcast.status === "running") startBroadcastPoll();
 }
 
 document.getElementById("burger").onclick = () => document.getElementById("drawer").classList.add("open");
