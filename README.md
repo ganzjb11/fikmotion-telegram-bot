@@ -12,7 +12,7 @@ Generate dan aktivasi tidak pernah dicoba ulang otomatis oleh bot, supaya limit 
 
 ## Broadcast Admin
 
-Menu Admin > Broadcast: pilih tipe **Rich Message**, **Biasa** (pesan asli), atau **Forward**, lalu kirim konten apa pun — teks dengan entities premium/custom emoji dan format (bold/italic/link/spoiler/code/blockquote/quote), foto, video, file/dokumen, audio, voice, animasi/GIF, stiker, video note, album/media group, caption, atau forward pesan dari mana pun. Biasa memakai `copyMessage` sehingga entities/media/caption utuh, Forward memakai `forwardMessage`, Rich memakai `sendRichMessage` untuk teks dan salinan utuh untuk media, lengkap tombol Menu Utama (kecuali Forward). Bot menampilkan preview salinan persis + ringkasan tipe/konten/target, opsi sapaan sesuai bahasa user, lalu konfirmasi Kirim Broadcast. Pengiriman batch 20 dengan progress, hitung terkirim/gagal, dan retry otomatis sekali saat kena rate limit 429.
+Broadcast admin sekarang dari Mini App (backend broadcast lama tetap dipertahankan untuk kompatibilitas): pilih tipe **Rich Message**, **Biasa** (pesan asli), atau **Forward**, lalu kirim konten apa pun — teks dengan entities premium/custom emoji dan format (bold/italic/link/spoiler/code/blockquote/quote), foto, video, file/dokumen, audio, voice, animasi/GIF, stiker, video note, album/media group, caption, atau forward pesan dari mana pun. Biasa memakai `copyMessage` sehingga entities/media/caption utuh, Forward memakai `forwardMessage`, Rich memakai `sendRichMessage` untuk teks dan salinan utuh untuk media, lengkap tombol Menu Utama (kecuali Forward). Bot menampilkan preview salinan persis + ringkasan tipe/konten/target, opsi sapaan sesuai bahasa user, lalu konfirmasi Kirim Broadcast. Pengiriman batch 20 dengan progress, hitung terkirim/gagal, dan retry otomatis sekali saat kena rate limit 429.
 
 ## Bahasa
 
@@ -85,7 +85,7 @@ Isi `LOG_CHANNEL_ID` di `config.js` panel dengan ID channel kamu (contoh `-10012
 - `BOT_USERNAME`: opsional, username bot tanpa `@`. Kosongkan saja, bot mengambilnya otomatis untuk tombol Generate Sekarang di log channel dan link referral.
 - `MINIAPP_MODE`: `"queue"` untuk testing Mini App lewat Vercel selagi bot di panel (v1.37), `"direct"` untuk VPS satu proses/satu data tanpa antrean. Kosong = otomatis (queue bila `MINIAPP_QUEUE_SECRET` terisi, direct bila `MINIAPP_PORT` terisi).
 - `MINIAPP_QUEUE_SECRET`: rahasia antrean yang sama dengan `QUEUE_SECRET` di Environment Variables Vercel. Buat sendiri string acak panjang, isi langsung di panel + Vercel, jangan lewat chat.
-- `MINIAPP_QUEUE_URL`: opsional, bawaan `https://fikmotion-admin-miniapp.vercel.app`.
+- `MINIAPP_QUEUE_URL`: opsional, bawaan `https://fikmotion-admin-miniapp-ebon.vercel.app`.
 - `MINIAPP_URL`: domain HTTPS publik Mini App Admin. Mode queue boleh kosong (bawaan URL Vercel di atas). Mode direct contoh `https://admin.example.com`. Tombol Menu Admin hanya tampil untuk admin; user biasa tidak melihatnya dan server menolak non-admin walau URL bocor (validasi initData Telegram + ADMIN_IDS).
 - `MINIAPP_PORT`: port HTTP internal proses bot untuk Mini App, contoh `3000`. Di VPS port ini dipublikasikan lewat reverse proxy HTTPS ke domain `MINIAPP_URL`. Tanpa domain HTTPS publik, Mini App tidak bisa dibuka Telegram; menu admin lama tetap jalan.
 - `MINIAPP_HOST`: alamat bind server Mini App, bawaan `127.0.0.1`. Di VPS biarkan begitu supaya hanya reverse proxy lokal (Caddy/Nginx) yang bisa menjangkau port Mini App. Isi `0.0.0.0` hanya bila panel/container memang mempublikasikan port dari luar.
@@ -93,7 +93,7 @@ Isi `LOG_CHANNEL_ID` di `config.js` panel dengan ID channel kamu (contoh `-10012
 
 ## Mini App Admin Mode Queue Vercel: Testing Sebelum VPS (v1.37)
 
-Selagi bot masih di panel dan VPS belum kebeli, Mini App jalan lewat antrean: UI + API di Vercel (`https://fikmotion-admin-miniapp.vercel.app`), antrean perintah + snapshot admin di Neon Postgres gratis. Bot panel polling antrean tiap 2 detik, menjalankan perintah admin lewat jalur aksi yang sama dengan mode direct, lalu mengirim hasil + snapshot terbaru. Delay hanya di data/perintah admin sekitar 2-5 detik; bot untuk user tidak terpengaruh.
+Selagi bot masih di panel dan VPS belum kebeli, Mini App jalan lewat antrean: UI + API di Vercel (`https://fikmotion-admin-miniapp-ebon.vercel.app`), antrean perintah + snapshot admin di Neon Postgres gratis. Bot panel polling antrean tiap 2 detik, menjalankan perintah admin lewat jalur aksi yang sama dengan mode direct, lalu mengirim hasil + snapshot terbaru. Delay hanya di data/perintah admin sekitar 2-5 detik; bot untuk user tidak terpengaruh.
 
 Setup sekali:
 
@@ -127,7 +127,7 @@ MINIAPP_PORT: 3000,
 MINIAPP_HOST: "127.0.0.1",
 ```
 
-`MINIAPP_URL` harus HTTPS publik dan sama persis dengan domain reverse proxy. `MINIAPP_PORT` hanya port internal; jangan buka port 3000 ke internet di firewall. Bila `MINIAPP_URL` kosong, Menu Admin fallback ke menu admin lama. Bila URL terisi tapi port kosong/tidak valid, console memberi peringatan dan tombol Mini App tidak akan bisa dibuka.
+`MINIAPP_URL` harus HTTPS publik dan sama persis dengan domain reverse proxy. `MINIAPP_PORT` hanya port internal; jangan buka port 3000 ke internet di firewall. Bila config Mini App belum lengkap, Menu Admin hanya menampilkan layar setup Mini App singkat; menu admin lama sudah dihapus di v1.39. Bila URL terisi tapi port kosong/tidak valid, console memberi peringatan dan tombol Mini App tidak akan bisa dibuka.
 
 ### Domain + reverse proxy HTTPS
 

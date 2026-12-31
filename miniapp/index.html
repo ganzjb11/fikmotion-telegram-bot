@@ -125,7 +125,7 @@ const NAV = [
   ["satpam","Satpam Join"],["redeem","Kode Redeem"],["broadcast","Broadcast"],
   ["settings","Pengaturan"],["logs","Log Aktivitas"],["system","Sistem"]
 ];
-let page = "dashboard", data = null, userQuery = "";
+let page = new URLSearchParams(location.search).get("page") || "dashboard", data = null, userQuery = "";
 
 const esc = (s) => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 let toastTimer;
@@ -136,7 +136,7 @@ function toast(msg){
 }
 
 const DEMO = {
-  admin:{name:"dika",id:1}, version:"1.38.0-monitoring-aktivasi", commit:"preview",
+  admin:{name:"dika",id:1}, version:"1.39.0-admin-miniapp-only", commit:"preview",
   stats:{users:128,banned:3,accounts:942,accountsToday:37,rate:96,genOk:310,genTotal:323,pendingReq:2,todayLogs:54,
     generate:{requests:240,okRequests:228,failRequests:12,accounts:700,todayAccounts:25,todayOk:20,todayFail:2,rate:95},
     aktivasi:{sent:95,sentOk:90,sentFail:5,todaySent:14,todaySentOk:13,requests:83,okRequests:82,failRequests:1,accounts:242,todayAccounts:12,todayOk:12,todayFail:0,rate:99},

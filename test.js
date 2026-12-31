@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.38.0-monitoring-aktivasi");
+    assert.strictEqual(bot.BOT_VERSION, "1.39.0-admin-miniapp-only");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -1000,8 +1000,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       from, message: { chat: { id: from.id }, message_id: 54 }, data });
     await clickRole("adm", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
     let roleHtml = JSON.stringify(roleCalls);
-    assert.ok(roleHtml.includes("Menu Admin FIKMOTION"), "klik Menu Admin membuka menu admin");
-    assert.ok(roleHtml.includes("adm:users"), "menu admin lengkap setelah klik");
+    assert.ok(roleHtml.includes("Menu Admin") && roleHtml.includes("Mini App"), "klik Menu Admin membuka layar Mini App");
+    assert.ok(!roleHtml.includes("adm:users"), "menu admin lama sudah dihapus");
     roleCalls.length = 0;
     await clickRole("menu", { id: bot.cfg.adminIds[0], first_name: "Admin Uji" });
     roleHtml = JSON.stringify(roleCalls);
@@ -1012,7 +1012,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     roleCalls.length = 0;
     await clickRole("adm", { id: 444, first_name: "Bukan Admin" });
     roleHtml = JSON.stringify(roleCalls);
-    assert.ok(!roleHtml.includes("Menu Admin FIKMOTION"), "non-admin callback admin ditolak diam-diam");
+    assert.ok(!roleHtml.includes("Buka Admin Mini App"), "non-admin callback admin ditolak diam-diam");
     bot._setTgForTest(null);
 
     // Draft ditolak (mis. bukan chat private): dashboard tetap tampil.
@@ -1491,11 +1491,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart Bot manual admin: button danger, konfirmasi, batal,
   // non-admin ditolak diam-diam, konfirmasi memanggil restart hook ---
   {
-    const rowsJson = JSON.stringify(bot.adminMenuRows());
-    assert.ok(rowsJson.includes("Restart Bot") && rowsJson.includes("adm:restart"),
-      "menu admin ada button Restart Bot");
-    const restartBtn = bot.adminMenuRows().flat().find((b) => b.callback_data === "adm:restart");
-    assert.strictEqual(restartBtn.style, "danger", "button Restart Bot style danger");
+    const rowsJson = JSON.stringify(bot.userMenuRows({ id: 111, role: "admin", lang: "id" }));
+    assert.ok(rowsJson.includes("Menu Admin") && !rowsJson.includes("adm:restart"),
+      "dashboard admin hanya pintu Mini App, tanpa menu lama");
     const calls = [];
     bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 910 }; });
     let restarts = 0;
@@ -1520,7 +1518,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await click("adm:restart:no", 111, "Admin");
     await new Promise((r) => setTimeout(r, 20));
     assert.strictEqual(restarts, 0, "batal tidak restart");
-    assert.ok(JSON.stringify(calls).includes("Menu Admin FIKMOTION"), "batal balik ke menu admin");
+    assert.ok(JSON.stringify(calls).includes("Mini App"), "batal balik ke layar Mini App");
     // Ya: pesan Bot Restart lalu restart hook dipanggil sekali.
     calls.length = 0;
     await click("adm:restart:yes", 111, "Admin");
@@ -1535,9 +1533,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     const missingErr = () => { const e = new Error("Cannot find module 'telegram'");
       e.code = "MODULE_NOT_FOUND"; throw e; };
     bot._setTelegramRequireForTest(missingErr);
-    let rowsJson = JSON.stringify(bot.adminMenuRows());
-    assert.ok(rowsJson.includes("Pasang Paket Premium") && rowsJson.includes("adm:premiumpkg"),
-      "paket hilang: menu admin ada Pasang Paket Premium");
+    let rowsJson = JSON.stringify(bot.userMenuRows({ id: 111, role: "admin", lang: "id" }));
+    assert.ok(!rowsJson.includes("Pasang Paket Premium"), "paket hilang: dashboard tetap hanya Mini App");
     const calls = [];
     bot._setTgForTest(async (method, body) => { calls.push([method, body]); return { message_id: 911 }; });
     let installCalls = 0, restarts = 0;
@@ -1558,9 +1555,8 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await click("adm:premiumpkg:yes", 111, "Admin");
     assert.strictEqual(installCalls, 1, "konfirmasi install sekali");
     assert.strictEqual(restarts, 1, "terpasang lalu restart sekali");
-    rowsJson = JSON.stringify(bot.adminMenuRows());
-    assert.ok(!rowsJson.includes("Pasang Paket Premium"),
-      "paket terpasang: button Pasang Paket Premium hilang");
+    rowsJson = JSON.stringify(bot.userMenuRows({ id: 111, role: "admin", lang: "id" }));
+    assert.ok(!rowsJson.includes("Pasang Paket Premium"), "paket terpasang: dashboard tetap hanya Mini App");
     bot._setPremiumInstallForTest(null); bot._setRestartForTest(null);
     bot._setTelegramRequireForTest(null); bot._setTgForTest(null);
     try { fs.unlinkSync(pathMod.join(__dirname, bot.PREMIUM_INSTALL_MARKER_FILE)); } catch {}
@@ -1942,7 +1938,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       bot.db.settings.apiSettings = {};
       bot.cfg.githubToken = "ghp_CONFIGGH1111"; bot.cfg.serviceKey = "svc_CONFIGSVC2222";
       bot.cfg.fikKey = ""; bot.cfg.fikBaseUrl = "https://fikmotion.my.id";
-      assert.ok(JSON.stringify(bot.adminMenuRows()).includes("Pengaturan API & Token"), "menu admin ada Pengaturan API & Token");
+      assert.ok(!JSON.stringify(bot.userMenuRows({ id: 111, role: "admin", lang: "id" })).includes("Pengaturan API & Token"), "dashboard tanpa menu API lama");
       // Non-admin senyap: tidak ada pesan menu yang terkirim.
       calls.length = 0;
       await clickAs("adm:api", userFrom);
@@ -3485,17 +3481,19 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(bot.validateInitData(mkInit({ id: adminId }, "token-lain")), null, "token salah ditolak");
     assert.strictEqual(bot.validateInitData(mkInit({ id: adminId }, bot.cfg.token, 1000000000)), null, "initData kedaluwarsa ditolak");
     // Tombol: admin dapat web_app bila URL terisi, user tidak pernah.
-    bot.cfg.miniAppUrl = "https://panel.example.com";
+    bot.cfg.miniAppUrl = "https://panel.example.com"; bot.cfg.miniAppMode = "direct";
     const admBtns = bot.userMenuRows({ id: adminId, role: "admin", lang: "id" }).flat();
     const maBtn = admBtns.find((b) => b.text === "Menu Admin");
     assert.ok(maBtn.web_app && maBtn.web_app.url === "https://panel.example.com", "Menu Admin admin = web_app Mini App");
+    const monBtn = admBtns.find((b) => b.text === "Monitoring Lengkap");
+    assert.ok(monBtn.web_app && monBtn.web_app.url === "https://panel.example.com?page=monitoring", "Monitoring admin = Mini App monitoring");
     assert.ok(bot.richButtonRows([[maBtn]]).includes('type="web_app"'), "pill rich web_app di dalam bubble");
     const usrBtns = bot.userMenuRows({ id: 987654321, role: "user", lang: "id" }).flat();
     assert.ok(!usrBtns.some((b) => b.text === "Menu Admin" || b.web_app), "user biasa tanpa tombol Menu Admin/Mini App");
-    bot.cfg.miniAppUrl = "";
+    bot.cfg.miniAppUrl = ""; bot.cfg.miniAppMode = "";
     const fallbackBtn = bot.userMenuRows({ id: adminId, role: "admin", lang: "id" }).flat()
       .find((b) => b.text === "Menu Admin");
-    assert.strictEqual(fallbackBtn.callback_data, "adm", "tanpa MINIAPP_URL fallback menu admin lama");
+    assert.strictEqual(fallbackBtn.callback_data, "adm", "tanpa config Mini App tombol membuka layar setup, bukan menu lama");
     // UI: sidebar lengkap + dark/light + clean reference.
     for (const label of ["Dashboard","Monitoring Lengkap","Pengguna","Permintaan Naik Role","Provider",
       "Maintenance","Satpam Join","Kode Redeem","Broadcast","Pengaturan","Log Aktivitas","Sistem","Aktivasi Email Sendiri","Top Generate","Top Aktivasi Email Sendiri","Generate per provider","Aktivitas terakhir",
@@ -3565,14 +3563,14 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     // Mode queue Vercel (testing sebelum VPS) + direct mematikan antrean.
     const oldMode = bot.cfg.miniAppMode, oldQUrl = bot.cfg.miniAppQueueUrl, oldQSecret = bot.cfg.miniAppQueueSecret;
     bot.cfg.miniAppMode = "queue"; bot.cfg.miniAppUrl = "";
-    bot.cfg.miniAppQueueUrl = "https://fikmotion-admin-miniapp.vercel.app";
+    bot.cfg.miniAppQueueUrl = "https://fikmotion-admin-miniapp-ebon.vercel.app";
     bot.cfg.miniAppQueueSecret = "rahasia-antrean-uji";
     assert.strictEqual(bot.miniAppMode(), "queue", "mode queue eksplisit");
-    assert.strictEqual(bot.effectiveMiniAppUrl(), "https://fikmotion-admin-miniapp.vercel.app", "queue default URL Vercel");
+    assert.strictEqual(bot.effectiveMiniAppUrl(), "https://fikmotion-admin-miniapp-ebon.vercel.app", "queue default URL Vercel");
     assert.ok(bot.miniAppConfigured(), "queue terkonfigurasi dengan secret");
     assert.strictEqual(bot.MINIAPP_QUEUE_INTERVAL_MS, 2000, "polling antrean 2 detik");
     const qBtn = bot.userMenuRows({ id: adminId, role: "admin", lang: "id" }).flat().find((b) => b.text === "Menu Admin");
-    assert.strictEqual(qBtn.web_app.url, "https://fikmotion-admin-miniapp.vercel.app", "tombol admin queue ke Vercel");
+    assert.strictEqual(qBtn.web_app.url, "https://fikmotion-admin-miniapp-ebon.vercel.app", "tombol admin queue ke Vercel");
     // Perintah antrean: admin jalan, duplikat idempotent, non-admin ditolak.
     const provBeforeQ = bot.db.settings.providers.generator !== false;
     const qRes = await bot.processQueueCommands([
@@ -3596,7 +3594,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
       return { ok: true, status: 200, json: async () => ({ ok: true, commands: [] }) };
     };
     await bot.miniAppQueueSync(fakeFetch, []);
-    assert.strictEqual(syncSeen.url, "https://fikmotion-admin-miniapp.vercel.app/api/bot", "endpoint antrean bot");
+    assert.strictEqual(syncSeen.url, "https://fikmotion-admin-miniapp-ebon.vercel.app/api/bot", "endpoint antrean bot");
     assert.strictEqual(syncSeen.secret, "rahasia-antrean-uji", "secret antrean di header");
     assert.ok(syncSeen.body.snapshot.stats && syncSeen.body.snapshot.users, "snapshot admin terkirim");
     assert.ok(!JSON.stringify(syncSeen.body).includes(bot.cfg.token), "snapshot tanpa token bot");
