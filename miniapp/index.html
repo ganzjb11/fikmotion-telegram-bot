@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FIKMOTION Admin</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#eef3f8;--card:#ffffff;--text:#16283d;--muted:#71879c;--line:#e7edf3;--accent:#2f7fd0;--green:#1f9d63;--red:#d64545;--pill:#ffffff;--shadow:0 2px 14px rgba(35,70,110,.07)}
+html[data-theme="dark"]{--bg:#0f1722;--card:#182435;--text:#e8f0f8;--muted:#93a7bb;--line:#26364a;--accent:#5aa7e8;--green:#3ecf8e;--red:#ff7a7a;--pill:#182435;--shadow:0 2px 14px rgba(0,0,0,.35)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+header{position:sticky;top:0;z-index:20;background:var(--bg);padding:14px 16px 10px;display:flex;align-items:center;gap:10px}
+.iconbtn{width:42px;height:42px;border:none;border-radius:50%;background:var(--card);color:var(--text);font-size:19px;cursor:pointer;box-shadow:var(--shadow);flex:none}
+.titlebox{flex:1;min-width:0}
+.titlebox b{font-size:17px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.titlebox span{font-size:12px;color:var(--muted);letter-spacing:.4px}
+.userpill{display:flex;align-items:center;gap:7px;background:var(--pill);border-radius:999px;padding:9px 14px;font-size:14px;font-weight:600;box-shadow:var(--shadow);max-width:38vw;white-space:nowrap;overflow:hidden}
+main{padding:6px 16px 40px;max-width:640px;margin:0 auto}
+.section-label{font-size:12px;font-weight:700;letter-spacing:1.2px;color:var(--muted);text-transform:uppercase;margin:22px 4px 10px}
+.card{background:var(--card);border-radius:20px;box-shadow:var(--shadow);padding:6px 18px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:none}
+.row .lab{font-size:15px;font-weight:600;min-width:0}
+.row .sub{font-size:12.5px;color:var(--muted);margin-top:3px;font-weight:400;word-break:break-word}
+.row .val{font-size:15px;font-weight:700;text-align:right;flex:none}
+.val .old{color:var(--muted);text-decoration:line-through;font-weight:500;margin-right:8px;font-size:13.5px}
+.badge{display:inline-block;padding:4px 11px;border-radius:999px;font-size:12px;font-weight:700}
+.badge.on{background:rgba(31,157,99,.14);color:var(--green)}
+.badge.off{background:rgba(214,69,69,.13);color:var(--red)}
+.badge.mid{background:rgba(217,164,32,.16);color:#c79412}
+html[data-theme="dark"] .badge.mid{color:#f2c94c}
+.switch{position:relative;width:50px;height:29px;flex:none;cursor:pointer}
+.switch input{display:none}
+.switch i{position:absolute;inset:0;background:#c7d3df;border-radius:999px;transition:.2s}
+html[data-theme="dark"] .switch i{background:#33465e}
+.switch i:before{content:"";position:absolute;width:23px;height:23px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.2s;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.switch input:checked+i{background:var(--green)}
+.switch input:checked+i:before{transform:translateX(21px)}
+.btn{border:none;border-radius:13px;padding:11px 16px;font-size:14px;font-weight:700;cursor:pointer;background:var(--accent);color:#fff}
+.btn.ghost{background:transparent;color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.btn.danger{background:var(--red)}
+.btn.green{background:var(--green)}
+.btn.small{padding:8px 13px;font-size:13px;border-radius:11px}
+.btn:disabled{opacity:.5}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;padding:14px 0}
+input[type=text],input[type=number],textarea,select{width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;padding:12px 14px;font-size:15px;font-family:inherit;outline:none}
+input:focus,textarea:focus{border-color:var(--accent)}
+.field{padding:12px 0;border-bottom:1px solid var(--line)}
+.field:last-child{border-bottom:none}
+.field label{font-size:12.5px;font-weight:700;color:var(--muted);display:block;margin-bottom:8px;letter-spacing:.4px}
+#drawer{position:fixed;inset:0;z-index:40;pointer-events:none}
+#scrim{position:absolute;inset:0;background:rgba(10,22,36,.45);opacity:0;transition:.25s}
+#panel{position:absolute;top:0;left:0;bottom:0;width:min(300px,84vw);background:var(--card);transform:translateX(-105%);transition:.28s;padding:22px 16px;overflow-y:auto;border-radius:0 22px 22px 0}
+#drawer.open{pointer-events:auto}
+#drawer.open #scrim{opacity:1}
+#drawer.open #panel{transform:none}
+#panel h2{font-size:18px;margin:2px 8px 2px}
+#panel .psub{font-size:12px;color:var(--muted);margin:0 8px 18px;letter-spacing:.5px}
+.navitem{display:flex;align-items:center;justify-content:space-between;width:100%;border:none;background:transparent;color:var(--text);font-size:15px;font-weight:600;text-align:left;padding:14px 12px;border-radius:14px;cursor:pointer;font-family:inherit}
+.navitem.active{background:var(--bg);color:var(--accent)}
+.navitem .cnt{background:var(--red);color:#fff;font-size:11.5px;font-weight:800;border-radius:999px;padding:2px 8px}
+#toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#16283d;color:#fff;padding:13px 20px;border-radius:14px;font-size:14px;font-weight:600;z-index:60;transition:.3s;max-width:88vw;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+#toast.show{transform:translate(-50%,0)}
+.state{text-align:center;padding:70px 24px;color:var(--muted)}
+.state b{color:var(--text);font-size:18px;display:block;margin-bottom:8px}
+.spin{width:38px;height:38px;border:4px solid var(--line);border-top-color:var(--accent);border-radius:50%;margin:0 auto 16px;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.searchwrap{margin-top:14px}
+.hidden{display:none!important}
+.logrow{padding:13px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.logrow:last-child{border-bottom:none}
+.logrow .lt{color:var(--muted);font-size:12px;margin-bottom:3px}
+</style>
+</head>
+<body>
+<header>
+  <button class="iconbtn" id="burger" aria-label="Menu">&#9776;</button>
+  <div class="titlebox"><b id="pageTitle">Dashboard</b><span>FIKMOTION ADMIN</span></div>
+  <button class="iconbtn" id="themeBtn" aria-label="Tema">&#9789;</button>
+  <button class="iconbtn" id="refreshBtn" aria-label="Muat ulang">&#8635;</button>
+  <div class="userpill"><span>&#128100;</span><span id="userName">admin</span></div>
+</header>
+
+<div id="drawer">
+  <div id="scrim"></div>
+  <nav id="panel">
+    <h2>FIKMOTION</h2>
+    <div class="psub">PANEL ADMIN</div>
+    <div id="navList"></div>
+    <div class="section-label">Tampilan</div>
+    <div class="card">
+      <div class="row"><div class="lab">Tema gelap<div class="sub">Tersimpan di perangkat ini</div></div>
+      <label class="switch"><input type="checkbox" id="themeSwitch"><i></i></label></div>
+    </div>
+  </nav>
+</div>
+
+<main id="main"><div class="state"><div class="spin"></div>Memuat panel admin...</div></main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const initData = tg ? tg.initData : "";
+const demo = !initData;
+
+/* tema: pilihan tersimpan > tema Telegram > terang */
+function applyTheme(t){
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem("fikmotion-admin-theme", t);
+  document.getElementById("themeSwitch").checked = t === "dark";
+  document.getElementById("themeBtn").innerHTML = t === "dark" ? "&#9728;" : "&#9789;";
+  if (tg && tg.setHeaderColor) try{ tg.setHeaderColor(t === "dark" ? "#0f1722" : "#eef3f8"); }catch(e){}
+}
+applyTheme(localStorage.getItem("fikmotion-admin-theme") || (tg && tg.colorScheme === "dark" ? "dark" : "light"));
+const toggleTheme = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+document.getElementById("themeBtn").onclick = toggleTheme;
+document.getElementById("themeSwitch").onchange = (e) => applyTheme(e.target.checked ? "dark" : "light");
+
+const NAV = [
+  ["dashboard","Dashboard"],["monitoring","Monitoring Lengkap"],["users","Pengguna"],
+  ["requests","Permintaan Naik Role"],["providers","Provider"],["maintenance","Maintenance"],
+  ["satpam","Satpam Join"],["redeem","Kode Redeem"],["broadcast","Broadcast"],
+  ["settings","Pengaturan"],["logs","Log Aktivitas"],["system","Sistem"]
+];
+let page = "dashboard", data = null, userQuery = "";
+
+const esc = (s) => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+let toastTimer;
+function toast(msg){
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+const DEMO = {
+  admin:{name:"dika",id:1}, version:"1.36.0-admin-miniapp", commit:"preview",
+  stats:{users:128,banned:3,accounts:942,accountsToday:37,rate:96,genOk:310,genTotal:323,pendingReq:2,todayLogs:54,
+    byProvider:{akunlama:420,generator:310,emailnator:212},
+    top:[{name:"Rofik",username:"rofikk",totalUsed:88,role:"partner"},{name:"Dika",username:"dika",totalUsed:64,role:"reseller"}],
+    recentFail:[{name:"User A",detail:"provider timeout",ts:Date.now()-3600e3}]},
+  settings:{maintenance:false,maintenanceMsg:"",registrationOpen:true,cooldownSec:30,announcement:""},
+  providers:["akunlama","generator","emailnator","inboxkitten","tmailcloud","emailqu","random"].map(n=>({name:n,on:true})),
+  users:[{id:111,name:"Rofik",username:"rofikk",role:"partner",banned:false,totalUsed:88,usedToday:12,bonus:0,history:40},
+         {id:222,name:"Dika",username:"dika",role:"reseller",banned:false,totalUsed:64,usedToday:5,bonus:10,history:31},
+         {id:333,name:"User Biasa",username:"",role:"user",banned:true,totalUsed:9,usedToday:9,bonus:0,history:9}],
+  requests:[{id:"r1",name:"Dika",username:"dika",userId:222,from:"reseller",to:"partner",ts:Date.now()-7200e3}],
+  forceJoin:[{id:"-100123",url:"https://t.me/contoh",title:"Channel Contoh",source:"admin"}],
+  redeem:[{code:"FIK10",reward:"5 poin",used:12,quota:100,status:"Aktif",expires:"7 hari lagi"}],
+  logs:[{ts:Date.now()-600e3,ok:true,name:"Rofik",action:"generate",detail:"5 akun"},{ts:Date.now()-1800e3,ok:false,name:"User A",action:"generate",detail:"timeout"}],
+  system:{uptimeSec:86400,node:"v20",premiumPackage:true,logChannel:true,apiMode:"direct",backupCount:12,serviceHealth:"normal"}
+};
+
+async function api(action, payload){
+  if (demo) { await new Promise(r=>setTimeout(r,250)); return JSON.parse(JSON.stringify(DEMO)); }
+  const res = await fetch("/api/admin", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ initData, action, payload: payload || {} })
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.ok === false) throw new Error(out.error || ("Gagal (" + res.status + ")"));
+  return out.data;
+}
+async function act(action, payload, okMsg){
+  try {
+    data = await api(action, payload);
+    if (okMsg) toast(okMsg);
+    render();
+  } catch(e){ toast(e.message); }
+}
+async function load(){
+  document.getElementById("main").innerHTML = '<div class="state"><div class="spin"></div>Memuat panel admin...</div>';
+  try { data = await api("dashboard"); render(); }
+  catch(e){
+    document.getElementById("main").innerHTML =
+      '<div class="state"><b>Akses ditolak</b>' + esc(e.message) +
+      '<br><br>Panel ini hanya untuk admin FIKMOTION.</div>';
+  }
+}
+
+function navRender(){
+  const pending = data && data.stats ? data.stats.pendingReq : 0;
+  document.getElementById("navList").innerHTML = NAV.map(([id,label]) =>
+    '<button class="navitem' + (page===id?" active":"") + '" data-nav="' + id + '"><span>' + label + '</span>' +
+    (id==="requests" && pending ? '<span class="cnt">' + pending + '</span>' : '') + '</button>').join("");
+  document.querySelectorAll("[data-nav]").forEach(b => b.onclick = () => {
+    page = b.dataset.nav;
+    document.getElementById("drawer").classList.remove("open");
+    render();
+  });
+}
+const row = (lab, val, sub) => '<div class="row"><div class="lab">' + lab + (sub?'<div class="sub">'+sub+'</div>':'') + '</div><div class="val">' + val + '</div></div>';
+const label = (t) => '<div class="section-label">' + t + '</div>';
+const card = (inner) => '<div class="card">' + inner + '</div>';
+const badge = (on, onT, offT) => '<span class="badge ' + (on?"on":"off") + '">' + (on?onT:offT) + '</span>';
+const fmtTs = (ts) => new Date(ts).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+
+const VIEWS = {
+  dashboard(){
+    const s = data.stats, st = data.settings;
+    return label("Ringkasan hari ini") + card(
+      row("Pengguna", s.users, s.banned + " diblokir") +
+      row("Akun ter-generate", s.accounts, "hari ini " + s.accountsToday) +
+      row("Keberhasilan", s.rate + "%", s.genOk + " dari " + s.genTotal + " permintaan") +
+      row("Permintaan naik role", s.pendingReq, "menunggu keputusan") +
+      row("Aktivitas hari ini", s.todayLogs + " catatan")) +
+      label("Status layanan") + card(
+      row("Maintenance", badge(!st.maintenance,"Normal","Maintenance")) +
+      row("Pendaftaran baru", badge(st.registrationOpen,"Terbuka","Ditutup")) +
+      row("Versi bot", esc(data.version), data.commit ? "commit " + esc(data.commit) : ""));
+  },
+  monitoring(){
+    const s = data.stats;
+    const prov = Object.entries(s.byProvider||{}).sort((a,b)=>b[1]-a[1])
+      .map(([k,v]) => row(esc(k), v + " akun")).join("") || row("Belum ada data","");
+    const top = (s.top||[]).map((u,i) => row((i+1)+". "+esc(u.name), u.totalUsed, u.username?"@"+esc(u.username):esc(u.role))).join("");
+    const fail = (s.recentFail||[]).map(f => row(esc(f.name), '<span class="badge off">Gagal</span>', esc(f.detail)+" • "+fmtTs(f.ts))).join("") || row("Tidak ada kegagalan","");
+    return label("Monitoring lengkap") + card(
+      row("Pengguna bot", s.users, s.banned + " diblokir") +
+      row("Akun ter-generate", s.accounts, "hari ini " + s.accountsToday) +
+      row("Permintaan", s.genTotal, "sukses " + s.genOk + " • gagal " + (s.genTotal - s.genOk) + " • " + s.rate + "%")) +
+      label("Per provider") + card(prov) +
+      label("Pengguna teratas") + card(top) +
+      label("Kegagalan terakhir") + card(fail);
+  },
+  users(){
+    const q = userQuery.toLowerCase();
+    const list = (data.users||[]).filter(u => !q || (u.name+" "+(u.username||"")+" "+u.id).toLowerCase().includes(q));
+    const items = list.map(u =>
+      '<div class="row"><div class="lab">' + esc(u.name) + (u.banned?' <span class="badge off">Blokir</span>':'') +
+      '<div class="sub">' + (u.username?"@"+esc(u.username)+" • ":"") + "ID " + u.id + " • " + esc(u.role) +
+      " • generate " + u.totalUsed + " • hari ini " + u.usedToday + "</div></div>" +
+      '<div class="val"><button class="btn ghost small" data-user="' + u.id + '">Kelola</button></div></div>').join("")
+      || row("Tidak ada pengguna cocok","");
+    return '<div class="searchwrap"><input type="text" id="userSearch" placeholder="Cari nama, username, atau ID" value="' + esc(userQuery) + '"></div>' +
+      label("Pengguna (" + list.length + ")") + card(items) +
+      '<div id="userDetail"></div>';
+  },
+  requests(){
+    const items = (data.requests||[]).map(r =>
+      '<div class="row"><div class="lab">' + esc(r.name) +
+      '<div class="sub">' + esc(r.from) + " menjadi " + esc(r.to) + " • " + fmtTs(r.ts) + "</div></div>" +
+      '<div class="val"><button class="btn green small" data-req-ok="' + esc(r.id) + '">Setujui</button> ' +
+      '<button class="btn danger small" data-req-no="' + esc(r.id) + '">Tolak</button></div></div>').join("")
+      || row("Tidak ada yang menunggu","");
+    return label("Permintaan naik role") + card(items);
+  },
+  providers(){
+    const items = data.providers.map(p =>
+      '<div class="row"><div class="lab">' + esc(p.name) + '</div>' +
+      '<label class="switch"><input type="checkbox" data-provider="' + esc(p.name) + '"' + (p.on?" checked":"") + '><i></i></label></div>').join("");
+    return label("Provider on / off") + card(items) +
+      label("Catatan") + card(row("Provider mati tidak dipakai generate","", "Pilihan random juga melewati provider yang mati"));
+  },
+  maintenance(){
+    const st = data.settings;
+    return label("Maintenance") + card(
+      '<div class="row"><div class="lab">Maintenance manual<div class="sub">User biasa diblokir total, admin tetap bisa masuk</div></div>' +
+      '<label class="switch"><input type="checkbox" id="maintSwitch"' + (st.maintenance?" checked":"") + '><i></i></label></div>' +
+      '<div class="field"><label>PESAN MAINTENANCE</label><textarea id="maintMsg" rows="3" placeholder="Layanan sedang dirawat. Coba lagi nanti.">' + esc(st.maintenanceMsg||"") + '</textarea></div>' +
+      '<div class="btnrow"><button class="btn" id="maintMsgSave">Simpan pesan</button></div>') +
+      label("Jadwal") + card(row("Jadwal maintenance", esc(data.maintenanceSchedule || "Tidak ada"),
+        "Atur jadwal tetap dari Menu Admin di bot"));
+  },
+  satpam(){
+    const items = (data.forceJoin||[]).map(x =>
+      '<div class="row"><div class="lab">' + esc(x.title) + '<div class="sub">' + esc(String(x.id)) + " • " +
+      (x.source==="config"?"config":"menu admin") + '</div></div>' +
+      (x.source==="admin" ? '<div class="val"><button class="btn danger small" data-fj-del="' + esc(String(x.id)) + '">Hapus</button></div>' : '') +
+      '</div>').join("") || row("Belum ada satpam join","");
+    return label("Wajib join") + card(items) +
+      label("Tambah satpam join") + card(
+      '<div class="field"><label>ID CHANNEL / GROUP</label><input type="text" id="fjId" placeholder="-1001234567890 atau @username"></div>' +
+      '<div class="field"><label>LINK JOIN</label><input type="text" id="fjUrl" placeholder="https://t.me/namachannel"></div>' +
+      '<div class="field"><label>NAMA</label><input type="text" id="fjTitle" placeholder="Nama Channel"></div>' +
+      '<div class="btnrow"><button class="btn" id="fjAdd">Tambah</button></div>' +
+      row("Bot harus jadi admin","","Supaya bot bisa mengecek member channel/group itu"));
+  },
+  redeem(){
+    const items = (data.redeem||[]).map(c =>
+      '<div class="row"><div class="lab">' + esc(c.code) + '<div class="sub">' + esc(c.reward) + " • terpakai " +
+      c.used + "/" + c.quota + " • " + esc(c.expires||"tanpa batas") + '</div></div>' +
+      '<div class="val"><span class="badge ' + (c.status==="Aktif"?"on":"off") + '">' + esc(c.status) + '</span> ' +
+      '<button class="btn danger small" data-redeem-del="' + esc(c.code) + '">Hapus</button></div></div>').join("")
+      || row("Belum ada kode redeem","");
+    return label("Kode redeem") + card(items) +
+      label("Buat kode baru") + card(
+      '<div class="field"><label>FORMAT</label><input type="text" id="redeemInput" placeholder="FIK10 | poin | 5 | 100 | 7"></div>' +
+      '<div class="btnrow"><button class="btn" id="redeemAdd">Buat kode</button></div>' +
+      row("Otomatis broadcast","","Kode baru diumumkan ke semua user dengan tombol Redeem Sekarang"));
+  },
+  broadcast(){
+    return label("Broadcast teks") + card(
+      '<div class="field"><label>ISI PENGUMUMAN</label><textarea id="bcText" rows="6" placeholder="Tulis pengumuman untuk semua pengguna..."></textarea></div>' +
+      '<div class="btnrow"><button class="btn" id="bcSend">Kirim ke ' + data.stats.users + ' pengguna</button></div>' +
+      row("Broadcast media / forward","","Tetap dari Menu Admin di bot, preview dan entities premium terjaga di sana"));
+  },
+  settings(){
+    const st = data.settings;
+    return label("Pengaturan bot") + card(
+      '<div class="row"><div class="lab">Pendaftaran baru</div>' +
+      '<label class="switch"><input type="checkbox" id="regSwitch"' + (st.registrationOpen?" checked":"") + '><i></i></label></div>' +
+      '<div class="field"><label>JEDA GENERATE (DETIK)</label><input type="number" id="cooldownInput" min="0" max="3600" value="' + st.cooldownSec + '"></div>' +
+      '<div class="field"><label>PENGUMUMAN MENU</label><textarea id="announceInput" rows="3" placeholder="Kosongkan untuk menghapus">' + esc(st.announcement||"") + '</textarea></div>' +
+      '<div class="btnrow"><button class="btn" id="settingsSave">Simpan pengaturan</button>' +
+      '<button class="btn ghost" id="resetAll">Reset semua limit</button></div>');
+  },
+  logs(){
+    const items = (data.logs||[]).map(l =>
+      '<div class="logrow"><div class="lt">' + fmtTs(l.ts) + ' • ' + (l.ok?"OK":"GAGAL") + '</div>' +
+      '<b>' + esc(l.name) + '</b> • ' + esc(l.action) + (l.detail ? '<div class="sub" style="color:var(--muted)">' + esc(l.detail) + '</div>' : '') + '</div>').join("")
+      || row("Belum ada log","");
+    return label("Log aktivitas terakhir") + card(items);
+  },
+  system(){
+    const s = data.system || {};
+    const up = s.uptimeSec ? Math.floor(s.uptimeSec/3600) + " jam " + Math.floor(s.uptimeSec%3600/60) + " menit" : "-";
+    return label("Sistem bot") + card(
+      row("Versi bot", esc(data.version)) +
+      row("Commit", esc(data.commit || "-")) +
+      row("Uptime", up) +
+      row("Status layanan", badge(s.serviceHealth!=="gangguan", "Normal", "Gangguan")) +
+      row("Paket Premium (MTProto)", badge(!!s.premiumPackage,"Terpasang","Belum")) +
+      row("Channel log", badge(!!s.logChannel,"Aktif","Mati")) +
+      row("Mode layanan", esc(s.apiMode || "direct")) +
+      row("Backup tersimpan", s.backupCount ?? "-")) +
+      label("Tetap di bot") + card(
+      row("Pengaturan API & Token","","Nilai rahasia tidak pernah ditampilkan di Mini App") +
+      row("Backup & Export","","Kirim file tetap lewat Menu Admin di bot") +
+      row("Cek Update GitHub / Restart","","Tetap dari Menu Admin di bot supaya aman"));
+  }
+};
+
+function userDetail(u){
+  const el = document.getElementById("userDetail");
+  if (!el || !u) return;
+  el.innerHTML = label("Kelola: " + esc(u.name)) + card(
+    row("ID Telegram", u.id, u.username ? "@"+esc(u.username) : "") +
+    row("Role", esc(u.role)) +
+    row("Generate total", u.totalUsed, "hari ini " + u.usedToday + " • riwayat " + u.history + " akun") +
+    '<div class="field"><label>UBAH ROLE</label><select id="roleSelect">' +
+    ["user","reseller","partner"].map(r => '<option value="' + r + '"' + (u.role===r?" selected":"") + '>' + r + '</option>').join("") +
+    '</select></div>' +
+    '<div class="field"><label>BONUS LIMIT HARIAN</label><input type="number" id="bonusInput" min="0" value="' + (u.bonus||0) + '"></div>' +
+    '<div class="btnrow"><button class="btn" id="userSave">Simpan</button>' +
+    '<button class="btn ghost" id="userReset">Reset limit</button>' +
+    '<button class="btn ' + (u.banned?"green":"danger") + '" id="userBan">' + (u.banned?"Buka blokir":"Blokir") + '</button></div>');
+  el.scrollIntoView({behavior:"smooth"});
+  document.getElementById("userSave").onclick = () => act("user-update",
+    {id:u.id, role:document.getElementById("roleSelect").value, bonus:Number(document.getElementById("bonusInput").value)||0}, "Pengguna disimpan");
+  document.getElementById("userReset").onclick = () => act("user-reset", {id:u.id}, "Limit direset");
+  document.getElementById("userBan").onclick = () => act("user-ban", {id:u.id}, u.banned ? "Blokir dibuka" : "Pengguna diblokir");
+}
+
+function bind(){
+  const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
+  document.querySelectorAll("[data-provider]").forEach(el => el.onchange = () =>
+    act("provider-toggle", {provider: el.dataset.provider}, el.dataset.provider + (el.checked ? " ON" : " OFF")));
+  document.querySelectorAll("[data-req-ok]").forEach(el => el.onclick = () => act("request-decide", {id:el.dataset.reqOk, verdict:"ok"}, "Permintaan disetujui"));
+  document.querySelectorAll("[data-req-no]").forEach(el => el.onclick = () => act("request-decide", {id:el.dataset.reqNo, verdict:"no"}, "Permintaan ditolak"));
+  document.querySelectorAll("[data-fj-del]").forEach(el => el.onclick = () => act("satpam-del", {id:el.dataset.fjDel}, "Satpam join dihapus"));
+  document.querySelectorAll("[data-redeem-del]").forEach(el => el.onclick = () => act("redeem-del", {code:el.dataset.redeemDel}, "Kode redeem dihapus"));
+  document.querySelectorAll("[data-user]").forEach(el => el.onclick = () =>
+    userDetail((data.users||[]).find(u => String(u.id) === el.dataset.user)));
+  on("userSearch","oninput",(e)=>{ userQuery = e.target.value; const pos = e.target.selectionStart; render();
+    const s = document.getElementById("userSearch"); s.focus(); s.setSelectionRange(pos,pos); });
+  on("maintSwitch","onchange",(e)=> act("maintenance", {on:e.target.checked}, e.target.checked ? "Maintenance aktif" : "Maintenance mati"));
+  on("maintMsgSave","onclick",()=> act("maintenance-msg", {msg:document.getElementById("maintMsg").value}, "Pesan disimpan"));
+  on("fjAdd","onclick",()=> act("satpam-add", {
+    id:document.getElementById("fjId").value, url:document.getElementById("fjUrl").value,
+    title:document.getElementById("fjTitle").value }, "Satpam join ditambah"));
+  on("redeemAdd","onclick",()=> act("redeem-create", {text:document.getElementById("redeemInput").value}, "Kode redeem dibuat"));
+  on("bcSend","onclick",()=>{
+    const text = document.getElementById("bcText").value.trim();
+    if (!text) return toast("Isi pengumumannya dulu");
+    if (confirm("Kirim broadcast ke " + data.stats.users + " pengguna?"))
+      act("broadcast-text", {text}, "Broadcast mulai dikirim");
+  });
+  on("regSwitch","onchange",(e)=> act("registration", {on:e.target.checked}, e.target.checked ? "Pendaftaran dibuka" : "Pendaftaran ditutup"));
+  on("settingsSave","onclick",()=> act("settings", {
+    cooldownSec:Number(document.getElementById("cooldownInput").value)||0,
+    announcement:document.getElementById("announceInput").value }, "Pengaturan disimpan"));
+  on("resetAll","onclick",()=>{ if (confirm("Reset limit harian semua pengguna?")) act("reset-all", {}, "Semua limit direset"); });
+}
+
+function render(){
+  if (!data) return;
+  document.getElementById("userName").textContent = (data.admin && data.admin.name) || "admin";
+  document.getElementById("pageTitle").textContent = (NAV.find(n => n[0]===page) || NAV[0])[1];
+  navRender();
+  document.getElementById("main").innerHTML =
+    (demo ? label("Preview tampilan") + card(row("Mode preview","", "Buka dari tombol Menu Admin di Telegram untuk data asli. User biasa tidak punya tombol ini.")) : "") +
+    VIEWS[page]();
+  bind();
+  window.scrollTo(0,0);
+}
+
+document.getElementById("burger").onclick = () => document.getElementById("drawer").classList.add("open");
+document.getElementById("scrim").onclick = () => document.getElementById("drawer").classList.remove("open");
+document.getElementById("refreshBtn").onclick = load;
+load();
+</script>
+</body>
+</html>

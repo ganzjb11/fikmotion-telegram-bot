@@ -13,9 +13,10 @@ const crypto = require("crypto");
 const vm = require("vm");
 const zlib = require("zlib");
 const os = require("os");
+const http = require("http");
 const { spawn, spawnSync } = require("child_process");
 const { AsyncLocalStorage } = require("async_hooks");
-const BOT_VERSION = "1.35.0-dashboard-visual";
+const BOT_VERSION = "1.36.0-admin-miniapp";
 
 // ---------- config: config.js saja ----------
 const fileCfg = require("./config.js");
@@ -70,6 +71,11 @@ const cfg = {
   telegramApiId: Number(fileCfg.TELEGRAM_API_ID || 0) || 0,
   telegramApiHash: cleanSecret(fileCfg.TELEGRAM_API_HASH),
   telegramSession: cleanSecret(fileCfg.TELEGRAM_SESSION),
+  // Mini App admin (opsional): URL publik HTTPS panel bot, contoh
+  // https://panel.example.com. Kosong = tombol Menu Admin tetap menu
+  // admin lama di bot. MINIAPP_PORT = port HTTP internal panel.
+  miniAppUrl: String(fileCfg.MINIAPP_URL || "").trim().replace(/\/$/, ""),
+  miniAppPort: Number(fileCfg.MINIAPP_PORT || process.env.PORT || 0) || 0,
 };
 // Normalisasi daftar satpam join: terima array objek {id,url,title}
 // atau string "id | url | judul". ID boleh -1001234567890 atau @username.
@@ -5209,6 +5215,8 @@ function buttonStyleFor(text, data = "") {
 const btn = (text, data, style) => ({ text: cleanDisplay(text), callback_data: data, style: style || buttonStyleFor(text, data) });
 const urlBtn = (text, url, style = "primary") => ({ text: cleanDisplay(text), url, style });
 const copyBtn = (text, copy) => ({ text: cleanDisplay(text), copy_text: { text: String(copy).slice(0, 256) }, style: "success" });
+const webAppBtn = (text, url, style = "danger") => ({ text: cleanDisplay(text), web_app: { url }, style });
+const miniAppConfigured = () => /^https:\/\/[^\s]+$/.test(cfg.miniAppUrl);
 const kb = (rows) => ({ inline_keyboard: translateRows(rows) });
 // Tombol DI DALAM Rich Message (Bot 10.3): pill tg-button di dalam
 // tg-button-row, bukan inline keyboard persegi di bawah pesan. Callback
@@ -5223,6 +5231,8 @@ function richButtonRows(rows) {
       const label = esc(b.text || "");
       if (b.callback_data != null)
         return `<tg-button type="callback_data" style="${style}" data="${escAttr(b.callback_data)}">${label}</tg-button>`;
+      if (b.web_app?.url)
+        return `<tg-button type="web_app" style="${style}" url="${escAttr(b.web_app.url)}">${label}</tg-button>`;
       if (b.url)
         return `<tg-button type="url" style="${style}" url="${escAttr(b.url)}">${label}</tg-button>`;
       if (b.copy_text?.text != null)
@@ -6583,7 +6593,11 @@ function userMenuRows(u) {
   if (logRow) rows.push([{ ...logRow[0], style: "success" }]);
   else rows.push([btn("Cek Status Premium", "check", "success")]);
   if (isAdmin(u.id)) {
-    rows.push([btn("Menu Admin", "adm", "danger")]);
+    // Mini App hanya untuk admin: user biasa tidak pernah melihat
+    // tombol ini, dan server tetap menolak non-admin (initData).
+    rows.push([miniAppConfigured()
+      ? webAppBtn("Menu Admin", cfg.miniAppUrl, "danger")
+      : btn("Menu Admin", "adm", "danger")]);
     // Baris sendiri full-width supaya tidak kepotong panah scroll.
     rows.push([btn("Monitoring Lengkap", "adm:monitor", "primary")]);
   }
@@ -10728,6 +10742,232 @@ function installShutdownHandlers() {
     });
   }
 }
+
+// ---------- Mini App Admin (v1.36, khusus admin) ----------
+// UI clean gaya referensi (sidebar, kartu putih, dark/light) tertanam
+// di index.js supaya auto-update panel (index/test/package) tetap
+// membawa Mini App. Server HTTP bot menyajikan UI + layanan admin.
+// Keamanan: setiap request wajib initData Telegram yang lolos
+// HMAC bot token DAN id-nya admin; URL bocor tidak memberi akses.
+const MINIAPP_HTML = "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<title>FIKMOTION Admin</title>\n<script src=\"https://telegram.org/js/telegram-web-app.js\"></script>\n<style>\n:root{--bg:#eef3f8;--card:#ffffff;--text:#16283d;--muted:#71879c;--line:#e7edf3;--accent:#2f7fd0;--green:#1f9d63;--red:#d64545;--pill:#ffffff;--shadow:0 2px 14px rgba(35,70,110,.07)}\nhtml[data-theme=\"dark\"]{--bg:#0f1722;--card:#182435;--text:#e8f0f8;--muted:#93a7bb;--line:#26364a;--accent:#5aa7e8;--green:#3ecf8e;--red:#ff7a7a;--pill:#182435;--shadow:0 2px 14px rgba(0,0,0,.35)}\n*{box-sizing:border-box;margin:0;padding:0}\nbody{font-family:-apple-system,\"Segoe UI\",Roboto,Inter,Arial,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}\nheader{position:sticky;top:0;z-index:20;background:var(--bg);padding:14px 16px 10px;display:flex;align-items:center;gap:10px}\n.iconbtn{width:42px;height:42px;border:none;border-radius:50%;background:var(--card);color:var(--text);font-size:19px;cursor:pointer;box-shadow:var(--shadow);flex:none}\n.titlebox{flex:1;min-width:0}\n.titlebox b{font-size:17px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.titlebox span{font-size:12px;color:var(--muted);letter-spacing:.4px}\n.userpill{display:flex;align-items:center;gap:7px;background:var(--pill);border-radius:999px;padding:9px 14px;font-size:14px;font-weight:600;box-shadow:var(--shadow);max-width:38vw;white-space:nowrap;overflow:hidden}\nmain{padding:6px 16px 40px;max-width:640px;margin:0 auto}\n.section-label{font-size:12px;font-weight:700;letter-spacing:1.2px;color:var(--muted);text-transform:uppercase;margin:22px 4px 10px}\n.card{background:var(--card);border-radius:20px;box-shadow:var(--shadow);padding:6px 18px}\n.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 0;border-bottom:1px solid var(--line)}\n.row:last-child{border-bottom:none}\n.row .lab{font-size:15px;font-weight:600;min-width:0}\n.row .sub{font-size:12.5px;color:var(--muted);margin-top:3px;font-weight:400;word-break:break-word}\n.row .val{font-size:15px;font-weight:700;text-align:right;flex:none}\n.val .old{color:var(--muted);text-decoration:line-through;font-weight:500;margin-right:8px;font-size:13.5px}\n.badge{display:inline-block;padding:4px 11px;border-radius:999px;font-size:12px;font-weight:700}\n.badge.on{background:rgba(31,157,99,.14);color:var(--green)}\n.badge.off{background:rgba(214,69,69,.13);color:var(--red)}\n.badge.mid{background:rgba(217,164,32,.16);color:#c79412}\nhtml[data-theme=\"dark\"] .badge.mid{color:#f2c94c}\n.switch{position:relative;width:50px;height:29px;flex:none;cursor:pointer}\n.switch input{display:none}\n.switch i{position:absolute;inset:0;background:#c7d3df;border-radius:999px;transition:.2s}\nhtml[data-theme=\"dark\"] .switch i{background:#33465e}\n.switch i:before{content:\"\";position:absolute;width:23px;height:23px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.2s;box-shadow:0 1px 4px rgba(0,0,0,.25)}\n.switch input:checked+i{background:var(--green)}\n.switch input:checked+i:before{transform:translateX(21px)}\n.btn{border:none;border-radius:13px;padding:11px 16px;font-size:14px;font-weight:700;cursor:pointer;background:var(--accent);color:#fff}\n.btn.ghost{background:transparent;color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}\n.btn.danger{background:var(--red)}\n.btn.green{background:var(--green)}\n.btn.small{padding:8px 13px;font-size:13px;border-radius:11px}\n.btn:disabled{opacity:.5}\n.btnrow{display:flex;gap:10px;flex-wrap:wrap;padding:14px 0}\ninput[type=text],input[type=number],textarea,select{width:100%;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;padding:12px 14px;font-size:15px;font-family:inherit;outline:none}\ninput:focus,textarea:focus{border-color:var(--accent)}\n.field{padding:12px 0;border-bottom:1px solid var(--line)}\n.field:last-child{border-bottom:none}\n.field label{font-size:12.5px;font-weight:700;color:var(--muted);display:block;margin-bottom:8px;letter-spacing:.4px}\n#drawer{position:fixed;inset:0;z-index:40;pointer-events:none}\n#scrim{position:absolute;inset:0;background:rgba(10,22,36,.45);opacity:0;transition:.25s}\n#panel{position:absolute;top:0;left:0;bottom:0;width:min(300px,84vw);background:var(--card);transform:translateX(-105%);transition:.28s;padding:22px 16px;overflow-y:auto;border-radius:0 22px 22px 0}\n#drawer.open{pointer-events:auto}\n#drawer.open #scrim{opacity:1}\n#drawer.open #panel{transform:none}\n#panel h2{font-size:18px;margin:2px 8px 2px}\n#panel .psub{font-size:12px;color:var(--muted);margin:0 8px 18px;letter-spacing:.5px}\n.navitem{display:flex;align-items:center;justify-content:space-between;width:100%;border:none;background:transparent;color:var(--text);font-size:15px;font-weight:600;text-align:left;padding:14px 12px;border-radius:14px;cursor:pointer;font-family:inherit}\n.navitem.active{background:var(--bg);color:var(--accent)}\n.navitem .cnt{background:var(--red);color:#fff;font-size:11.5px;font-weight:800;border-radius:999px;padding:2px 8px}\n#toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#16283d;color:#fff;padding:13px 20px;border-radius:14px;font-size:14px;font-weight:600;z-index:60;transition:.3s;max-width:88vw;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.3)}\n#toast.show{transform:translate(-50%,0)}\n.state{text-align:center;padding:70px 24px;color:var(--muted)}\n.state b{color:var(--text);font-size:18px;display:block;margin-bottom:8px}\n.spin{width:38px;height:38px;border:4px solid var(--line);border-top-color:var(--accent);border-radius:50%;margin:0 auto 16px;animation:sp .8s linear infinite}\n@keyframes sp{to{transform:rotate(360deg)}}\n.searchwrap{margin-top:14px}\n.hidden{display:none!important}\n.logrow{padding:13px 0;border-bottom:1px solid var(--line);font-size:13.5px}\n.logrow:last-child{border-bottom:none}\n.logrow .lt{color:var(--muted);font-size:12px;margin-bottom:3px}\n</style>\n</head>\n<body>\n<header>\n  <button class=\"iconbtn\" id=\"burger\" aria-label=\"Menu\">&#9776;</button>\n  <div class=\"titlebox\"><b id=\"pageTitle\">Dashboard</b><span>FIKMOTION ADMIN</span></div>\n  <button class=\"iconbtn\" id=\"themeBtn\" aria-label=\"Tema\">&#9789;</button>\n  <button class=\"iconbtn\" id=\"refreshBtn\" aria-label=\"Muat ulang\">&#8635;</button>\n  <div class=\"userpill\"><span>&#128100;</span><span id=\"userName\">admin</span></div>\n</header>\n\n<div id=\"drawer\">\n  <div id=\"scrim\"></div>\n  <nav id=\"panel\">\n    <h2>FIKMOTION</h2>\n    <div class=\"psub\">PANEL ADMIN</div>\n    <div id=\"navList\"></div>\n    <div class=\"section-label\">Tampilan</div>\n    <div class=\"card\">\n      <div class=\"row\"><div class=\"lab\">Tema gelap<div class=\"sub\">Tersimpan di perangkat ini</div></div>\n      <label class=\"switch\"><input type=\"checkbox\" id=\"themeSwitch\"><i></i></label></div>\n    </div>\n  </nav>\n</div>\n\n<main id=\"main\"><div class=\"state\"><div class=\"spin\"></div>Memuat panel admin...</div></main>\n<div id=\"toast\"></div>\n\n<script>\n\"use strict\";\nconst tg = window.Telegram && window.Telegram.WebApp;\nif (tg) { tg.ready(); tg.expand(); }\nconst initData = tg ? tg.initData : \"\";\nconst demo = !initData;\n\n/* tema: pilihan tersimpan > tema Telegram > terang */\nfunction applyTheme(t){\n  document.documentElement.dataset.theme = t;\n  localStorage.setItem(\"fikmotion-admin-theme\", t);\n  document.getElementById(\"themeSwitch\").checked = t === \"dark\";\n  document.getElementById(\"themeBtn\").innerHTML = t === \"dark\" ? \"&#9728;\" : \"&#9789;\";\n  if (tg && tg.setHeaderColor) try{ tg.setHeaderColor(t === \"dark\" ? \"#0f1722\" : \"#eef3f8\"); }catch(e){}\n}\napplyTheme(localStorage.getItem(\"fikmotion-admin-theme\") || (tg && tg.colorScheme === \"dark\" ? \"dark\" : \"light\"));\nconst toggleTheme = () => applyTheme(document.documentElement.dataset.theme === \"dark\" ? \"light\" : \"dark\");\ndocument.getElementById(\"themeBtn\").onclick = toggleTheme;\ndocument.getElementById(\"themeSwitch\").onchange = (e) => applyTheme(e.target.checked ? \"dark\" : \"light\");\n\nconst NAV = [\n  [\"dashboard\",\"Dashboard\"],[\"monitoring\",\"Monitoring Lengkap\"],[\"users\",\"Pengguna\"],\n  [\"requests\",\"Permintaan Naik Role\"],[\"providers\",\"Provider\"],[\"maintenance\",\"Maintenance\"],\n  [\"satpam\",\"Satpam Join\"],[\"redeem\",\"Kode Redeem\"],[\"broadcast\",\"Broadcast\"],\n  [\"settings\",\"Pengaturan\"],[\"logs\",\"Log Aktivitas\"],[\"system\",\"Sistem\"]\n];\nlet page = \"dashboard\", data = null, userQuery = \"\";\n\nconst esc = (s) => String(s ?? \"\").replace(/&/g,\"&amp;\").replace(/</g,\"&lt;\").replace(/>/g,\"&gt;\").replace(/\"/g,\"&quot;\");\nlet toastTimer;\nfunction toast(msg){\n  const el = document.getElementById(\"toast\");\n  el.textContent = msg; el.classList.add(\"show\");\n  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove(\"show\"), 2600);\n}\n\nconst DEMO = {\n  admin:{name:\"dika\",id:1}, version:\"1.36.0-admin-miniapp\", commit:\"preview\",\n  stats:{users:128,banned:3,accounts:942,accountsToday:37,rate:96,genOk:310,genTotal:323,pendingReq:2,todayLogs:54,\n    byProvider:{akunlama:420,generator:310,emailnator:212},\n    top:[{name:\"Rofik\",username:\"rofikk\",totalUsed:88,role:\"partner\"},{name:\"Dika\",username:\"dika\",totalUsed:64,role:\"reseller\"}],\n    recentFail:[{name:\"User A\",detail:\"provider timeout\",ts:Date.now()-3600e3}]},\n  settings:{maintenance:false,maintenanceMsg:\"\",registrationOpen:true,cooldownSec:30,announcement:\"\"},\n  providers:[\"akunlama\",\"generator\",\"emailnator\",\"inboxkitten\",\"tmailcloud\",\"emailqu\",\"random\"].map(n=>({name:n,on:true})),\n  users:[{id:111,name:\"Rofik\",username:\"rofikk\",role:\"partner\",banned:false,totalUsed:88,usedToday:12,bonus:0,history:40},\n         {id:222,name:\"Dika\",username:\"dika\",role:\"reseller\",banned:false,totalUsed:64,usedToday:5,bonus:10,history:31},\n         {id:333,name:\"User Biasa\",username:\"\",role:\"user\",banned:true,totalUsed:9,usedToday:9,bonus:0,history:9}],\n  requests:[{id:\"r1\",name:\"Dika\",username:\"dika\",userId:222,from:\"reseller\",to:\"partner\",ts:Date.now()-7200e3}],\n  forceJoin:[{id:\"-100123\",url:\"https://t.me/contoh\",title:\"Channel Contoh\",source:\"admin\"}],\n  redeem:[{code:\"FIK10\",reward:\"5 poin\",used:12,quota:100,status:\"Aktif\",expires:\"7 hari lagi\"}],\n  logs:[{ts:Date.now()-600e3,ok:true,name:\"Rofik\",action:\"generate\",detail:\"5 akun\"},{ts:Date.now()-1800e3,ok:false,name:\"User A\",action:\"generate\",detail:\"timeout\"}],\n  system:{uptimeSec:86400,node:\"v20\",premiumPackage:true,logChannel:true,apiMode:\"direct\",backupCount:12,serviceHealth:\"normal\"}\n};\n\nasync function api(action, payload){\n  if (demo) { await new Promise(r=>setTimeout(r,250)); return JSON.parse(JSON.stringify(DEMO)); }\n  const res = await fetch(\"/api/admin\", {\n    method:\"POST\", headers:{\"Content-Type\":\"application/json\"},\n    body: JSON.stringify({ initData, action, payload: payload || {} })\n  });\n  const out = await res.json().catch(() => ({}));\n  if (!res.ok || out.ok === false) throw new Error(out.error || (\"Gagal (\" + res.status + \")\"));\n  return out.data;\n}\nasync function act(action, payload, okMsg){\n  try {\n    data = await api(action, payload);\n    if (okMsg) toast(okMsg);\n    render();\n  } catch(e){ toast(e.message); }\n}\nasync function load(){\n  document.getElementById(\"main\").innerHTML = '<div class=\"state\"><div class=\"spin\"></div>Memuat panel admin...</div>';\n  try { data = await api(\"dashboard\"); render(); }\n  catch(e){\n    document.getElementById(\"main\").innerHTML =\n      '<div class=\"state\"><b>Akses ditolak</b>' + esc(e.message) +\n      '<br><br>Panel ini hanya untuk admin FIKMOTION.</div>';\n  }\n}\n\nfunction navRender(){\n  const pending = data && data.stats ? data.stats.pendingReq : 0;\n  document.getElementById(\"navList\").innerHTML = NAV.map(([id,label]) =>\n    '<button class=\"navitem' + (page===id?\" active\":\"\") + '\" data-nav=\"' + id + '\"><span>' + label + '</span>' +\n    (id===\"requests\" && pending ? '<span class=\"cnt\">' + pending + '</span>' : '') + '</button>').join(\"\");\n  document.querySelectorAll(\"[data-nav]\").forEach(b => b.onclick = () => {\n    page = b.dataset.nav;\n    document.getElementById(\"drawer\").classList.remove(\"open\");\n    render();\n  });\n}\nconst row = (lab, val, sub) => '<div class=\"row\"><div class=\"lab\">' + lab + (sub?'<div class=\"sub\">'+sub+'</div>':'') + '</div><div class=\"val\">' + val + '</div></div>';\nconst label = (t) => '<div class=\"section-label\">' + t + '</div>';\nconst card = (inner) => '<div class=\"card\">' + inner + '</div>';\nconst badge = (on, onT, offT) => '<span class=\"badge ' + (on?\"on\":\"off\") + '\">' + (on?onT:offT) + '</span>';\nconst fmtTs = (ts) => new Date(ts).toLocaleString(\"id-ID\",{day:\"numeric\",month:\"short\",hour:\"2-digit\",minute:\"2-digit\"});\n\nconst VIEWS = {\n  dashboard(){\n    const s = data.stats, st = data.settings;\n    return label(\"Ringkasan hari ini\") + card(\n      row(\"Pengguna\", s.users, s.banned + \" diblokir\") +\n      row(\"Akun ter-generate\", s.accounts, \"hari ini \" + s.accountsToday) +\n      row(\"Keberhasilan\", s.rate + \"%\", s.genOk + \" dari \" + s.genTotal + \" permintaan\") +\n      row(\"Permintaan naik role\", s.pendingReq, \"menunggu keputusan\") +\n      row(\"Aktivitas hari ini\", s.todayLogs + \" catatan\")) +\n      label(\"Status layanan\") + card(\n      row(\"Maintenance\", badge(!st.maintenance,\"Normal\",\"Maintenance\")) +\n      row(\"Pendaftaran baru\", badge(st.registrationOpen,\"Terbuka\",\"Ditutup\")) +\n      row(\"Versi bot\", esc(data.version), data.commit ? \"commit \" + esc(data.commit) : \"\"));\n  },\n  monitoring(){\n    const s = data.stats;\n    const prov = Object.entries(s.byProvider||{}).sort((a,b)=>b[1]-a[1])\n      .map(([k,v]) => row(esc(k), v + \" akun\")).join(\"\") || row(\"Belum ada data\",\"\");\n    const top = (s.top||[]).map((u,i) => row((i+1)+\". \"+esc(u.name), u.totalUsed, u.username?\"@\"+esc(u.username):esc(u.role))).join(\"\");\n    const fail = (s.recentFail||[]).map(f => row(esc(f.name), '<span class=\"badge off\">Gagal</span>', esc(f.detail)+\" \u2022 \"+fmtTs(f.ts))).join(\"\") || row(\"Tidak ada kegagalan\",\"\");\n    return label(\"Monitoring lengkap\") + card(\n      row(\"Pengguna bot\", s.users, s.banned + \" diblokir\") +\n      row(\"Akun ter-generate\", s.accounts, \"hari ini \" + s.accountsToday) +\n      row(\"Permintaan\", s.genTotal, \"sukses \" + s.genOk + \" \u2022 gagal \" + (s.genTotal - s.genOk) + \" \u2022 \" + s.rate + \"%\")) +\n      label(\"Per provider\") + card(prov) +\n      label(\"Pengguna teratas\") + card(top) +\n      label(\"Kegagalan terakhir\") + card(fail);\n  },\n  users(){\n    const q = userQuery.toLowerCase();\n    const list = (data.users||[]).filter(u => !q || (u.name+\" \"+(u.username||\"\")+\" \"+u.id).toLowerCase().includes(q));\n    const items = list.map(u =>\n      '<div class=\"row\"><div class=\"lab\">' + esc(u.name) + (u.banned?' <span class=\"badge off\">Blokir</span>':'') +\n      '<div class=\"sub\">' + (u.username?\"@\"+esc(u.username)+\" \u2022 \":\"\") + \"ID \" + u.id + \" \u2022 \" + esc(u.role) +\n      \" \u2022 generate \" + u.totalUsed + \" \u2022 hari ini \" + u.usedToday + \"</div></div>\" +\n      '<div class=\"val\"><button class=\"btn ghost small\" data-user=\"' + u.id + '\">Kelola</button></div></div>').join(\"\")\n      || row(\"Tidak ada pengguna cocok\",\"\");\n    return '<div class=\"searchwrap\"><input type=\"text\" id=\"userSearch\" placeholder=\"Cari nama, username, atau ID\" value=\"' + esc(userQuery) + '\"></div>' +\n      label(\"Pengguna (\" + list.length + \")\") + card(items) +\n      '<div id=\"userDetail\"></div>';\n  },\n  requests(){\n    const items = (data.requests||[]).map(r =>\n      '<div class=\"row\"><div class=\"lab\">' + esc(r.name) +\n      '<div class=\"sub\">' + esc(r.from) + \" menjadi \" + esc(r.to) + \" \u2022 \" + fmtTs(r.ts) + \"</div></div>\" +\n      '<div class=\"val\"><button class=\"btn green small\" data-req-ok=\"' + esc(r.id) + '\">Setujui</button> ' +\n      '<button class=\"btn danger small\" data-req-no=\"' + esc(r.id) + '\">Tolak</button></div></div>').join(\"\")\n      || row(\"Tidak ada yang menunggu\",\"\");\n    return label(\"Permintaan naik role\") + card(items);\n  },\n  providers(){\n    const items = data.providers.map(p =>\n      '<div class=\"row\"><div class=\"lab\">' + esc(p.name) + '</div>' +\n      '<label class=\"switch\"><input type=\"checkbox\" data-provider=\"' + esc(p.name) + '\"' + (p.on?\" checked\":\"\") + '><i></i></label></div>').join(\"\");\n    return label(\"Provider on / off\") + card(items) +\n      label(\"Catatan\") + card(row(\"Provider mati tidak dipakai generate\",\"\", \"Pilihan random juga melewati provider yang mati\"));\n  },\n  maintenance(){\n    const st = data.settings;\n    return label(\"Maintenance\") + card(\n      '<div class=\"row\"><div class=\"lab\">Maintenance manual<div class=\"sub\">User biasa diblokir total, admin tetap bisa masuk</div></div>' +\n      '<label class=\"switch\"><input type=\"checkbox\" id=\"maintSwitch\"' + (st.maintenance?\" checked\":\"\") + '><i></i></label></div>' +\n      '<div class=\"field\"><label>PESAN MAINTENANCE</label><textarea id=\"maintMsg\" rows=\"3\" placeholder=\"Layanan sedang dirawat. Coba lagi nanti.\">' + esc(st.maintenanceMsg||\"\") + '</textarea></div>' +\n      '<div class=\"btnrow\"><button class=\"btn\" id=\"maintMsgSave\">Simpan pesan</button></div>') +\n      label(\"Jadwal\") + card(row(\"Jadwal maintenance\", esc(data.maintenanceSchedule || \"Tidak ada\"),\n        \"Atur jadwal tetap dari Menu Admin di bot\"));\n  },\n  satpam(){\n    const items = (data.forceJoin||[]).map(x =>\n      '<div class=\"row\"><div class=\"lab\">' + esc(x.title) + '<div class=\"sub\">' + esc(String(x.id)) + \" \u2022 \" +\n      (x.source===\"config\"?\"config\":\"menu admin\") + '</div></div>' +\n      (x.source===\"admin\" ? '<div class=\"val\"><button class=\"btn danger small\" data-fj-del=\"' + esc(String(x.id)) + '\">Hapus</button></div>' : '') +\n      '</div>').join(\"\") || row(\"Belum ada satpam join\",\"\");\n    return label(\"Wajib join\") + card(items) +\n      label(\"Tambah satpam join\") + card(\n      '<div class=\"field\"><label>ID CHANNEL / GROUP</label><input type=\"text\" id=\"fjId\" placeholder=\"-1001234567890 atau @username\"></div>' +\n      '<div class=\"field\"><label>LINK JOIN</label><input type=\"text\" id=\"fjUrl\" placeholder=\"https://t.me/namachannel\"></div>' +\n      '<div class=\"field\"><label>NAMA</label><input type=\"text\" id=\"fjTitle\" placeholder=\"Nama Channel\"></div>' +\n      '<div class=\"btnrow\"><button class=\"btn\" id=\"fjAdd\">Tambah</button></div>' +\n      row(\"Bot harus jadi admin\",\"\",\"Supaya bot bisa mengecek member channel/group itu\"));\n  },\n  redeem(){\n    const items = (data.redeem||[]).map(c =>\n      '<div class=\"row\"><div class=\"lab\">' + esc(c.code) + '<div class=\"sub\">' + esc(c.reward) + \" \u2022 terpakai \" +\n      c.used + \"/\" + c.quota + \" \u2022 \" + esc(c.expires||\"tanpa batas\") + '</div></div>' +\n      '<div class=\"val\"><span class=\"badge ' + (c.status===\"Aktif\"?\"on\":\"off\") + '\">' + esc(c.status) + '</span> ' +\n      '<button class=\"btn danger small\" data-redeem-del=\"' + esc(c.code) + '\">Hapus</button></div></div>').join(\"\")\n      || row(\"Belum ada kode redeem\",\"\");\n    return label(\"Kode redeem\") + card(items) +\n      label(\"Buat kode baru\") + card(\n      '<div class=\"field\"><label>FORMAT</label><input type=\"text\" id=\"redeemInput\" placeholder=\"FIK10 | poin | 5 | 100 | 7\"></div>' +\n      '<div class=\"btnrow\"><button class=\"btn\" id=\"redeemAdd\">Buat kode</button></div>' +\n      row(\"Otomatis broadcast\",\"\",\"Kode baru diumumkan ke semua user dengan tombol Redeem Sekarang\"));\n  },\n  broadcast(){\n    return label(\"Broadcast teks\") + card(\n      '<div class=\"field\"><label>ISI PENGUMUMAN</label><textarea id=\"bcText\" rows=\"6\" placeholder=\"Tulis pengumuman untuk semua pengguna...\"></textarea></div>' +\n      '<div class=\"btnrow\"><button class=\"btn\" id=\"bcSend\">Kirim ke ' + data.stats.users + ' pengguna</button></div>' +\n      row(\"Broadcast media / forward\",\"\",\"Tetap dari Menu Admin di bot, preview dan entities premium terjaga di sana\"));\n  },\n  settings(){\n    const st = data.settings;\n    return label(\"Pengaturan bot\") + card(\n      '<div class=\"row\"><div class=\"lab\">Pendaftaran baru</div>' +\n      '<label class=\"switch\"><input type=\"checkbox\" id=\"regSwitch\"' + (st.registrationOpen?\" checked\":\"\") + '><i></i></label></div>' +\n      '<div class=\"field\"><label>JEDA GENERATE (DETIK)</label><input type=\"number\" id=\"cooldownInput\" min=\"0\" max=\"3600\" value=\"' + st.cooldownSec + '\"></div>' +\n      '<div class=\"field\"><label>PENGUMUMAN MENU</label><textarea id=\"announceInput\" rows=\"3\" placeholder=\"Kosongkan untuk menghapus\">' + esc(st.announcement||\"\") + '</textarea></div>' +\n      '<div class=\"btnrow\"><button class=\"btn\" id=\"settingsSave\">Simpan pengaturan</button>' +\n      '<button class=\"btn ghost\" id=\"resetAll\">Reset semua limit</button></div>');\n  },\n  logs(){\n    const items = (data.logs||[]).map(l =>\n      '<div class=\"logrow\"><div class=\"lt\">' + fmtTs(l.ts) + ' \u2022 ' + (l.ok?\"OK\":\"GAGAL\") + '</div>' +\n      '<b>' + esc(l.name) + '</b> \u2022 ' + esc(l.action) + (l.detail ? '<div class=\"sub\" style=\"color:var(--muted)\">' + esc(l.detail) + '</div>' : '') + '</div>').join(\"\")\n      || row(\"Belum ada log\",\"\");\n    return label(\"Log aktivitas terakhir\") + card(items);\n  },\n  system(){\n    const s = data.system || {};\n    const up = s.uptimeSec ? Math.floor(s.uptimeSec/3600) + \" jam \" + Math.floor(s.uptimeSec%3600/60) + \" menit\" : \"-\";\n    return label(\"Sistem bot\") + card(\n      row(\"Versi bot\", esc(data.version)) +\n      row(\"Commit\", esc(data.commit || \"-\")) +\n      row(\"Uptime\", up) +\n      row(\"Status layanan\", badge(s.serviceHealth!==\"gangguan\", \"Normal\", \"Gangguan\")) +\n      row(\"Paket Premium (MTProto)\", badge(!!s.premiumPackage,\"Terpasang\",\"Belum\")) +\n      row(\"Channel log\", badge(!!s.logChannel,\"Aktif\",\"Mati\")) +\n      row(\"Mode layanan\", esc(s.apiMode || \"direct\")) +\n      row(\"Backup tersimpan\", s.backupCount ?? \"-\")) +\n      label(\"Tetap di bot\") + card(\n      row(\"Pengaturan API & Token\",\"\",\"Nilai rahasia tidak pernah ditampilkan di Mini App\") +\n      row(\"Backup & Export\",\"\",\"Kirim file tetap lewat Menu Admin di bot\") +\n      row(\"Cek Update GitHub / Restart\",\"\",\"Tetap dari Menu Admin di bot supaya aman\"));\n  }\n};\n\nfunction userDetail(u){\n  const el = document.getElementById(\"userDetail\");\n  if (!el || !u) return;\n  el.innerHTML = label(\"Kelola: \" + esc(u.name)) + card(\n    row(\"ID Telegram\", u.id, u.username ? \"@\"+esc(u.username) : \"\") +\n    row(\"Role\", esc(u.role)) +\n    row(\"Generate total\", u.totalUsed, \"hari ini \" + u.usedToday + \" \u2022 riwayat \" + u.history + \" akun\") +\n    '<div class=\"field\"><label>UBAH ROLE</label><select id=\"roleSelect\">' +\n    [\"user\",\"reseller\",\"partner\"].map(r => '<option value=\"' + r + '\"' + (u.role===r?\" selected\":\"\") + '>' + r + '</option>').join(\"\") +\n    '</select></div>' +\n    '<div class=\"field\"><label>BONUS LIMIT HARIAN</label><input type=\"number\" id=\"bonusInput\" min=\"0\" value=\"' + (u.bonus||0) + '\"></div>' +\n    '<div class=\"btnrow\"><button class=\"btn\" id=\"userSave\">Simpan</button>' +\n    '<button class=\"btn ghost\" id=\"userReset\">Reset limit</button>' +\n    '<button class=\"btn ' + (u.banned?\"green\":\"danger\") + '\" id=\"userBan\">' + (u.banned?\"Buka blokir\":\"Blokir\") + '</button></div>');\n  el.scrollIntoView({behavior:\"smooth\"});\n  document.getElementById(\"userSave\").onclick = () => act(\"user-update\",\n    {id:u.id, role:document.getElementById(\"roleSelect\").value, bonus:Number(document.getElementById(\"bonusInput\").value)||0}, \"Pengguna disimpan\");\n  document.getElementById(\"userReset\").onclick = () => act(\"user-reset\", {id:u.id}, \"Limit direset\");\n  document.getElementById(\"userBan\").onclick = () => act(\"user-ban\", {id:u.id}, u.banned ? \"Blokir dibuka\" : \"Pengguna diblokir\");\n}\n\nfunction bind(){\n  const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };\n  document.querySelectorAll(\"[data-provider]\").forEach(el => el.onchange = () =>\n    act(\"provider-toggle\", {provider: el.dataset.provider}, el.dataset.provider + (el.checked ? \" ON\" : \" OFF\")));\n  document.querySelectorAll(\"[data-req-ok]\").forEach(el => el.onclick = () => act(\"request-decide\", {id:el.dataset.reqOk, verdict:\"ok\"}, \"Permintaan disetujui\"));\n  document.querySelectorAll(\"[data-req-no]\").forEach(el => el.onclick = () => act(\"request-decide\", {id:el.dataset.reqNo, verdict:\"no\"}, \"Permintaan ditolak\"));\n  document.querySelectorAll(\"[data-fj-del]\").forEach(el => el.onclick = () => act(\"satpam-del\", {id:el.dataset.fjDel}, \"Satpam join dihapus\"));\n  document.querySelectorAll(\"[data-redeem-del]\").forEach(el => el.onclick = () => act(\"redeem-del\", {code:el.dataset.redeemDel}, \"Kode redeem dihapus\"));\n  document.querySelectorAll(\"[data-user]\").forEach(el => el.onclick = () =>\n    userDetail((data.users||[]).find(u => String(u.id) === el.dataset.user)));\n  on(\"userSearch\",\"oninput\",(e)=>{ userQuery = e.target.value; const pos = e.target.selectionStart; render();\n    const s = document.getElementById(\"userSearch\"); s.focus(); s.setSelectionRange(pos,pos); });\n  on(\"maintSwitch\",\"onchange\",(e)=> act(\"maintenance\", {on:e.target.checked}, e.target.checked ? \"Maintenance aktif\" : \"Maintenance mati\"));\n  on(\"maintMsgSave\",\"onclick\",()=> act(\"maintenance-msg\", {msg:document.getElementById(\"maintMsg\").value}, \"Pesan disimpan\"));\n  on(\"fjAdd\",\"onclick\",()=> act(\"satpam-add\", {\n    id:document.getElementById(\"fjId\").value, url:document.getElementById(\"fjUrl\").value,\n    title:document.getElementById(\"fjTitle\").value }, \"Satpam join ditambah\"));\n  on(\"redeemAdd\",\"onclick\",()=> act(\"redeem-create\", {text:document.getElementById(\"redeemInput\").value}, \"Kode redeem dibuat\"));\n  on(\"bcSend\",\"onclick\",()=>{\n    const text = document.getElementById(\"bcText\").value.trim();\n    if (!text) return toast(\"Isi pengumumannya dulu\");\n    if (confirm(\"Kirim broadcast ke \" + data.stats.users + \" pengguna?\"))\n      act(\"broadcast-text\", {text}, \"Broadcast mulai dikirim\");\n  });\n  on(\"regSwitch\",\"onchange\",(e)=> act(\"registration\", {on:e.target.checked}, e.target.checked ? \"Pendaftaran dibuka\" : \"Pendaftaran ditutup\"));\n  on(\"settingsSave\",\"onclick\",()=> act(\"settings\", {\n    cooldownSec:Number(document.getElementById(\"cooldownInput\").value)||0,\n    announcement:document.getElementById(\"announceInput\").value }, \"Pengaturan disimpan\"));\n  on(\"resetAll\",\"onclick\",()=>{ if (confirm(\"Reset limit harian semua pengguna?\")) act(\"reset-all\", {}, \"Semua limit direset\"); });\n}\n\nfunction render(){\n  if (!data) return;\n  document.getElementById(\"userName\").textContent = (data.admin && data.admin.name) || \"admin\";\n  document.getElementById(\"pageTitle\").textContent = (NAV.find(n => n[0]===page) || NAV[0])[1];\n  navRender();\n  document.getElementById(\"main\").innerHTML =\n    (demo ? label(\"Preview tampilan\") + card(row(\"Mode preview\",\"\", \"Buka dari tombol Menu Admin di Telegram untuk data asli. User biasa tidak punya tombol ini.\")) : \"\") +\n    VIEWS[page]();\n  bind();\n  window.scrollTo(0,0);\n}\n\ndocument.getElementById(\"burger\").onclick = () => document.getElementById(\"drawer\").classList.add(\"open\");\ndocument.getElementById(\"scrim\").onclick = () => document.getElementById(\"drawer\").classList.remove(\"open\");\ndocument.getElementById(\"refreshBtn\").onclick = load;\nload();\n</script>\n</body>\n</html>\n";
+function validateInitData(initData, token = cfg.token, maxAgeSec = 86400) {
+  try {
+    if (!initData || !token) return null;
+    const params = new URLSearchParams(String(initData));
+    const hash = params.get("hash") || "";
+    if (!/^[a-f0-9]{64}$/i.test(hash)) return null;
+    params.delete("hash");
+    const check = [...params.entries()].sort(([a], [b]) => a < b ? -1 : 1)
+      .map(([k, v]) => `${k}=${v}`).join("\n");
+    const secret = crypto.createHmac("sha256", "WebAppData").update(token).digest();
+    const calc = crypto.createHmac("sha256", secret).update(check).digest("hex");
+    const a = Buffer.from(calc), b = Buffer.from(hash.toLowerCase());
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const authDate = Number(params.get("auth_date") || 0);
+    if (!authDate || Math.abs(Date.now() / 1000 - authDate) > maxAgeSec) return null;
+    const user = JSON.parse(params.get("user") || "null");
+    if (!user || !user.id) return null;
+    return user;
+  } catch { return null; }
+}
+const miniAppAdmin = (initData) => {
+  const user = validateInitData(initData);
+  return user && isAdmin(user.id) ? user : null;
+};
+function miniAppData(adminUser) {
+  const s = stats();
+  const sch = maintenanceSchedule();
+  return {
+    admin: { id: adminUser.id, name: adminUser.first_name || adminUser.username || "admin" },
+    version: BOT_VERSION,
+    commit: versionInfo.commit ? String(versionInfo.commit).slice(0, 7) : "",
+    stats: { users: s.users.length, banned: s.banned, accounts: s.accounts,
+      accountsToday: s.accountsToday, rate: s.rate, genOk: s.genOk.length,
+      genTotal: s.gen.length, pendingReq: s.pendingReq, todayLogs: s.today.length,
+      byProvider: s.byProvider,
+      top: s.top.map((x) => ({ name: x.name, username: x.username || "", role: x.role, totalUsed: x.totalUsed || 0 })),
+      recentFail: db.logs.filter((l) => !l.ok).slice(-5).reverse()
+        .map((l) => ({ name: l.name, detail: l.detail || l.action, ts: l.ts })) },
+    settings: { maintenance: !!db.settings.maintenance, maintenanceMsg: db.settings.maintenanceMsg || "",
+      registrationOpen: !!db.settings.registrationOpen, cooldownSec: db.settings.cooldownSec ?? 30,
+      announcement: db.settings.announcement || "" },
+    maintenanceSchedule: sch ? `${nowWIB(sch.startAt)} - ${nowWIB(sch.endAt)}` : "",
+    providers: PROVIDERS.map((name) => ({ name, on: db.settings.providers[name] !== false })),
+    users: Object.values(db.users).sort((x, y) => (y.totalUsed || 0) - (x.totalUsed || 0)).slice(0, 300)
+      .map((x) => ({ id: x.id, name: x.name, username: x.username || "", role: x.role,
+        banned: !!x.banned, totalUsed: x.totalUsed || 0,
+        usedToday: x.quotaDate === todayWIB() ? (x.usedToday || 0) : 0,
+        bonus: x.bonus || 0, history: (x.history || []).length })),
+    requests: db.requests.filter((r) => r.status === "pending")
+      .map((r) => ({ id: r.id, name: r.name, username: r.username || "", userId: r.userId, from: r.from, to: r.to, ts: r.ts })),
+    forceJoin: forceJoinList().map((x) => ({ id: String(x.id), url: x.url, title: x.title, source: x.source })),
+    redeem: (db.redeemCodes || []).map((c) => ({ code: c.code, reward: redeemRewardLabel(c),
+      used: c.used || 0, quota: c.quota, status: redeemStatus(c),
+      expires: c.expiresAt ? nowWIB(c.expiresAt) : "tanpa batas" })),
+    logs: db.logs.slice(-30).reverse()
+      .map((l) => ({ ts: l.ts, ok: !!l.ok, name: l.name, action: l.action, detail: l.detail || "" })),
+    system: { uptimeSec: Math.floor(process.uptime()), serviceHealth: serviceHealthState,
+      premiumPackage: telegramPackagePresent(), logChannel: !!cfg.logChannelId,
+      apiMode: apiModeLabel(apiSettings().mode),
+      backupCount: (() => { try { return listBackups().length; } catch { return 0; } })() },
+  };
+}
+async function miniAppAction(adminUser, action, p = {}) {
+  const u = db.users[String(adminUser.id)] || { id: adminUser.id, name: adminUser.first_name || "admin", role: "admin" };
+  const bad = (msg) => { throw new Error(msg); };
+  switch (action) {
+    case "dashboard": break;
+    case "provider-toggle": {
+      if (!PROVIDERS.includes(p.provider)) bad("Provider tidak dikenal");
+      db.settings.providers[p.provider] = db.settings.providers[p.provider] === false ? true : false;
+      save(); logAct(u, "admin:provider", `${p.provider} ${db.settings.providers[p.provider] ? "ON" : "OFF"} (mini app)`);
+      break;
+    }
+    case "maintenance":
+      db.settings.maintenance = !!p.on; save(); syncMaintenanceState();
+      logAct(u, "admin:maintenance", String(db.settings.maintenance) + " (mini app)"); break;
+    case "maintenance-msg":
+      db.settings.maintenanceMsg = String(p.msg || "").slice(0, 500); save();
+      logAct(u, "admin:maintenance-msg", "(mini app)"); break;
+    case "registration":
+      db.settings.registrationOpen = !!p.on; save();
+      logAct(u, "admin:registration", String(db.settings.registrationOpen) + " (mini app)"); break;
+    case "settings": {
+      const cd = Math.max(0, Math.min(3600, Number(p.cooldownSec) || 0));
+      db.settings.cooldownSec = cd;
+      db.settings.announcement = String(p.announcement || "").slice(0, 1000);
+      save(); logAct(u, "admin:settings", `cooldown ${cd} (mini app)`); break;
+    }
+    case "reset-all":
+      for (const x of Object.values(db.users)) { x.usedToday = 0; x.quotaDate = todayWIB(); }
+      save(); logAct(u, "admin:reset-all", "(mini app)"); break;
+    case "user-update": {
+      const t = db.users[String(p.id)];
+      if (!t || isAdmin(t.id)) bad("Pengguna tidak bisa diubah");
+      if (["user", "reseller", "partner"].includes(p.role) && t.role !== p.role) {
+        const dari = t.role; t.role = p.role;
+        logAct(u, "admin:role", `${t.id} menjadi ${p.role} (mini app)`);
+        logChannelBg(userEventLog("Role Diubah Admin", t, [["Role", `${ROLE_LABEL[dari]} menjadi ${ROLE_LABEL[p.role]}`], ["Oleh admin", u.name]]));
+        send(t.id, `Role kamu sekarang <b>${ROLE_LABEL[p.role]}</b>. Limit harian: <b>${ROLE_QUOTA[p.role] < 0 ? "tanpa batas" : ROLE_QUOTA[p.role]}</b>.`, [backRow()]).catch(() => {});
+      }
+      t.bonus = Math.max(0, Math.min(100000, Number(p.bonus) || 0));
+      save(); break;
+    }
+    case "user-reset": {
+      const t = db.users[String(p.id)]; if (!t) bad("Pengguna tidak ditemukan");
+      t.usedToday = 0; t.quotaDate = todayWIB(); save();
+      logAct(u, "admin:reset-limit", String(t.id) + " (mini app)"); break;
+    }
+    case "user-ban": {
+      const t = db.users[String(p.id)];
+      if (!t || isAdmin(t.id)) bad("Pengguna tidak bisa diblokir");
+      t.banned = !t.banned; save();
+      logAct(u, t.banned ? "admin:ban" : "admin:unban", String(t.id) + " (mini app)");
+      logChannelBg(userEventLog(t.banned ? "Pengguna Diblokir" : "Blokir Dibuka", t, [["Oleh admin", u.name]]));
+      break;
+    }
+    case "request-decide": {
+      const r = db.requests.find((x) => x.id === p.id);
+      if (!r || r.status !== "pending") bad("Permintaan sudah diproses");
+      const ok = p.verdict === "ok";
+      r.status = ok ? "approved" : "rejected"; save();
+      const t = db.users[String(r.userId)];
+      if (ok && t) { t.role = r.to; save(); }
+      logAct(u, "admin:role-request", `${r.userId} ${r.status} menjadi ${r.to} (mini app)`);
+      if (t) logChannelBg(userEventLog(ok ? "Naik Role Disetujui" : "Naik Role Ditolak", t,
+        [["Role", `${ROLE_LABEL[r.from]} menjadi ${ROLE_LABEL[r.to]}`], ["Oleh admin", u.name]]));
+      send(r.userId, ok
+        ? `Permintaan naik role disetujui. Role kamu sekarang <b>${ROLE_LABEL[r.to]}</b>, limit <b>${ROLE_QUOTA[r.to]}</b> per hari.`
+        : `Permintaan naik role kamu belum disetujui admin.`, [backRow()]).catch(() => {});
+      break;
+    }
+    case "satpam-add": {
+      const item = normalizeForceJoin([{ id: p.id, url: p.url, title: p.title }])[0];
+      if (!item) bad("Format satpam join tidak valid");
+      if (forceJoinList().some((x) => String(x.id) === String(item.id))) bad("Sudah ada di daftar");
+      db.settings.forceJoin = [...normalizeForceJoin(db.settings.forceJoin), item];
+      save(); logAct(u, "admin:force-join-add", String(item.id) + " (mini app)"); break;
+    }
+    case "satpam-del": {
+      const before = normalizeForceJoin(db.settings.forceJoin).length;
+      db.settings.forceJoin = normalizeForceJoin(db.settings.forceJoin).filter((x) => String(x.id) !== String(p.id));
+      if (db.settings.forceJoin.length === before) bad("Tidak ditemukan / dari config");
+      save(); logAct(u, "admin:force-join-del", String(p.id) + " (mini app)"); break;
+    }
+    case "redeem-create": {
+      const parsed = parseRedeemCreate(String(p.text || ""));
+      if (!parsed) bad("Format kode redeem tidak valid");
+      if ((db.redeemCodes || []).some((c) => c.code === parsed.code)) bad("Kode sudah ada");
+      db.redeemCodes = [...(db.redeemCodes || []), parsed]; save();
+      logAct(u, "admin:redeem-add", parsed.code + " (mini app)");
+      broadcastRedeemBg(parsed, u);
+      break;
+    }
+    case "redeem-del": {
+      const code = normalizeRedeemCode(String(p.code || ""));
+      const before = (db.redeemCodes || []).length;
+      db.redeemCodes = (db.redeemCodes || []).filter((c) => c.code !== code);
+      if (db.redeemCodes.length === before) bad("Kode tidak ditemukan");
+      save(); logAct(u, "admin:redeem-del", code + " (mini app)"); break;
+    }
+    case "broadcast-text": {
+      const text = String(p.text || "").trim().slice(0, 3500);
+      if (!text) bad("Isi pengumuman kosong");
+      logAct(u, "admin:broadcast", "teks mini app");
+      (async () => {
+        let ok = 0, fail = 0;
+        for (const x of Object.values(db.users)) {
+          if (x.banned) continue;
+          try { await send(x.id, `<b>Pengumuman FIKMOTION</b>\n\n${esc(text)}`, [backRow()]); ok++; }
+          catch { fail++; }
+          await new Promise((r) => setTimeout(r, 60));
+        }
+        send(u.id, `<b>Broadcast Mini App selesai</b>\nTerkirim ${ok}, gagal ${fail}.`, [backRow("adm")]).catch(() => {});
+      })().catch(() => {});
+      break;
+    }
+    default: bad("Aksi tidak dikenal");
+  }
+  return miniAppData(adminUser);
+}
+function startMiniAppServer(port = cfg.miniAppPort) {
+  if (!port && port !== 0) return null;
+  const server = http.createServer((req, res) => {
+    const sendJson = (code, obj) => {
+      res.writeHead(code, { "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      res.end(JSON.stringify(obj));
+    };
+    const url = new URL(req.url || "/", "http://localhost");
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      return res.end(MINIAPP_HTML);
+    }
+    if (req.method === "GET" && url.pathname === "/health")
+      return sendJson(200, { ok: true, version: BOT_VERSION });
+    if (req.method === "POST" && url.pathname === "/api/admin") {
+      let body = "";
+      req.on("data", (c) => { body += c; if (body.length > 65536) req.destroy(); });
+      req.on("end", async () => {
+        try {
+          const parsed = JSON.parse(body || "{}");
+          const adminUser = miniAppAdmin(parsed.initData);
+          if (!adminUser) return sendJson(403, { ok: false, error: "Hanya admin FIKMOTION yang bisa membuka panel ini." });
+          const data = await miniAppAction(adminUser, String(parsed.action || "dashboard"), parsed.payload || {});
+          sendJson(200, { ok: true, data });
+        } catch (e) { sendJson(400, { ok: false, error: String(e?.message || e) }); }
+      });
+      return;
+    }
+    sendJson(404, { ok: false, error: "Tidak ditemukan" });
+  });
+  server.on("error", (e) => console.error("[miniapp] server gagal: " + e.message));
+  server.listen(port, () => console.log(`[miniapp] panel admin HTTP di port ${port}`));
+  server.unref?.();
+  return server;
+}
+
 async function main() {
   // Proses baru hasil restart: tunggu proses lama exit sebelum lock
   // dan polling, supaya tidak pernah ada dua getUpdates bersamaan.
@@ -10801,6 +11041,7 @@ async function main() {
   setBotIdentity(me);
   console.log(`Bot jalan: @${me.username} | admin: ${cfg.adminIds.join(",") || "-"}`);
   startAutoBackupScheduler();
+  startMiniAppServer();
   checkMaintenanceTransition();
   setInterval(() => checkMaintenanceTransition(), 30000).unref?.();
   // Update manual dari admin: kirim pesan sukses/gagal sekali setelah
@@ -10850,4 +11091,5 @@ module.exports = { esc, cleanDisplay, quotaOf, isAdmin, parseAdminIds, PROVIDERS
   logBackupConsole, runAutoBackup, scheduleNextBackup, startAutoBackupScheduler, stopAutoBackupScheduler,
   showAdminBackup, sendDocument, _setBackupDirForTest,
   isTikTokUrl, extractTikTokUrl, isPublicHttpsUrl, resolveTikTok, ttNormalize, ttChoiceRows, ttChoiceView, ttResolutionRows, ttPreview, ttUpload, ttSessions, startTtDownload, showTtPrompt, ttDeliver, _setTtResolverForTest, inboxProviderOf, parseKittenList, parseJsonList, parseJsonDetail, parseGeneratorList, parseGeneratorDetail,
+  validateInitData, miniAppAdmin, miniAppData, miniAppAction, startMiniAppServer, MINIAPP_HTML, webAppBtn, miniAppConfigured,
   htmlToText, extractLinks, extractCodes, fetchInboxListUsing, fetchInboxDetailUsing, inboxState, lastResult, db };

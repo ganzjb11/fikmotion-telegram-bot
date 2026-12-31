@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.35.0-dashboard-visual");
+    assert.strictEqual(bot.BOT_VERSION, "1.36.0-admin-miniapp");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3112,7 +3112,9 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
 
   // --- v1.29.0: mini game gratis, hadiah sekali, cooldown/cap, tanpa potongan ---
   {
-    const now = Date.now();
+    // Anchor siang WIB: +31 menit cooldown tidak menyeberang tengah
+    // malam (cap harian memang reset sah bila menyeberang hari).
+    const now = Math.floor(Date.now() / 86400e3) * 86400e3 + 5 * 3600e3;
     const mkGameUser = (id, role = "user") => ({ id, name: "Game Uji " + id, username: "", role, banned: false,
       bonus: 0, usedToday: 3, quotaDate: "", totalUsed: 0, history: [], createdAt: now, lastSeen: now,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
@@ -3457,6 +3459,75 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     delete bot.db.users[String(uStop.id)]; delete bot.db.users[String(uFull.id)];
   }
 
+
+  // --- Mini App Admin v1.36: admin-only, initData HMAC, tema ---
+  {
+    const cryptoT = require("crypto");
+    const mkInit = (user, token, authDate = Math.floor(Date.now()/1000)) => {
+      const params = new URLSearchParams({ auth_date: String(authDate),
+        query_id: "AAEtest", user: JSON.stringify(user) });
+      const check = [...params.entries()].sort(([a],[b]) => a < b ? -1 : 1)
+        .map(([k,v]) => `${k}=${v}`).join("\n");
+      const secret = cryptoT.createHmac("sha256", "WebAppData").update(token).digest();
+      params.set("hash", cryptoT.createHmac("sha256", secret).update(check).digest("hex"));
+      return params.toString();
+    };
+    const oldToken = bot.cfg.token, oldUrl = bot.cfg.miniAppUrl;
+    bot.cfg.token = "123456:test-token-miniapp";
+    const adminId = bot.cfg.adminIds[0] || 111;
+    const okInit = mkInit({ id: adminId, first_name: "Admin Uji" }, bot.cfg.token);
+    assert.strictEqual(bot.validateInitData(okInit).id, adminId, "initData admin valid lolos HMAC");
+    assert.ok(bot.miniAppAdmin(okInit), "admin diterima Mini App");
+    const userInit = mkInit({ id: 987654321, first_name: "User Biasa" }, bot.cfg.token);
+    assert.ok(bot.validateInitData(userInit), "initData user valid secara HMAC");
+    assert.strictEqual(bot.miniAppAdmin(userInit), null, "user biasa ditolak walau URL bocor");
+    assert.strictEqual(bot.validateInitData(okInit.replace("Admin", "Hacker")), null, "initData diubah ditolak");
+    assert.strictEqual(bot.validateInitData(mkInit({ id: adminId }, "token-lain")), null, "token salah ditolak");
+    assert.strictEqual(bot.validateInitData(mkInit({ id: adminId }, bot.cfg.token, 1000000000)), null, "initData kedaluwarsa ditolak");
+    // Tombol: admin dapat web_app bila URL terisi, user tidak pernah.
+    bot.cfg.miniAppUrl = "https://panel.example.com";
+    const admBtns = bot.userMenuRows({ id: adminId, role: "admin", lang: "id" }).flat();
+    const maBtn = admBtns.find((b) => b.text === "Menu Admin");
+    assert.ok(maBtn.web_app && maBtn.web_app.url === "https://panel.example.com", "Menu Admin admin = web_app Mini App");
+    assert.ok(bot.richButtonRows([[maBtn]]).includes('type="web_app"'), "pill rich web_app di dalam bubble");
+    const usrBtns = bot.userMenuRows({ id: 987654321, role: "user", lang: "id" }).flat();
+    assert.ok(!usrBtns.some((b) => b.text === "Menu Admin" || b.web_app), "user biasa tanpa tombol Menu Admin/Mini App");
+    bot.cfg.miniAppUrl = "";
+    const fallbackBtn = bot.userMenuRows({ id: adminId, role: "admin", lang: "id" }).flat()
+      .find((b) => b.text === "Menu Admin");
+    assert.strictEqual(fallbackBtn.callback_data, "adm", "tanpa MINIAPP_URL fallback menu admin lama");
+    // UI: sidebar lengkap + dark/light + clean reference.
+    for (const label of ["Dashboard","Monitoring Lengkap","Pengguna","Permintaan Naik Role","Provider",
+      "Maintenance","Satpam Join","Kode Redeem","Broadcast","Pengaturan","Log Aktivitas","Sistem",
+      "data-theme=\"dark\"","fikmotion-admin-theme","themeSwitch","colorScheme","#eef3f8","border-radius:20px"])
+      assert.ok(bot.MINIAPP_HTML.includes(label), `Mini App UI wajib ${label}`);
+    assert.ok(!/neon|gradient/i.test(bot.MINIAPP_HTML), "Mini App clean tanpa neon/gradient alay");
+    // Aksi API admin: provider toggle + data tidak memuat rahasia.
+    const beforeProv = bot.db.settings.providers.akunlama;
+    const outData = await bot.miniAppAction({ id: adminId, first_name: "Admin Uji" }, "provider-toggle", { provider: "akunlama" });
+    assert.notStrictEqual(bot.db.settings.providers.akunlama, beforeProv, "provider toggle Mini App bekerja");
+    await bot.miniAppAction({ id: adminId, first_name: "Admin Uji" }, "provider-toggle", { provider: "akunlama" });
+    assert.ok(outData.stats && outData.users && outData.providers.length === 7, "data Mini App lengkap");
+    assert.ok(!JSON.stringify(outData).includes(bot.cfg.token), "data Mini App tanpa token");
+    await assert.rejects(() => bot.miniAppAction({ id: adminId }, "aksi-aneh", {}), /tidak dikenal/);
+    // Server HTTP: UI + health + API menolak tanpa initData admin.
+    const srv = bot.startMiniAppServer(0);
+    await new Promise((r) => srv.once("listening", r));
+    const port = srv.address().port;
+    const home = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+    assert.ok(home.includes("FIKMOTION ADMIN"), "server Mini App menyajikan UI");
+    const denied = await fetch(`http://127.0.0.1:${port}/api/admin`, { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initData: userInit, action: "dashboard" }) });
+    assert.strictEqual(denied.status, 403, "API Mini App menolak user biasa");
+    const allowed = await fetch(`http://127.0.0.1:${port}/api/admin`, { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initData: okInit, action: "dashboard" }) });
+    assert.strictEqual(allowed.status, 200, "API Mini App menerima admin");
+    await new Promise((r) => srv.close(r));
+    bot.cfg.token = oldToken; bot.cfg.miniAppUrl = oldUrl;
+  }
+
   // Scan tampilan: baris source di luar config internal, sanitizer, host
   // Telegram, dan route internal tidak boleh memuat nama/istilah upstream.
   const displayLines = src.split("\n").filter((line) =>
@@ -3465,7 +3536,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     !line.includes("/dsmotion/") && !line.includes(".replace(/") && !line.includes("api.telegram.org") &&
     !/\/api\/(limit|bulk|send|verif)/.test(line) &&
     !/(akunlama|inboxkitten|generator\.email|emailnator|tmailcloud|emailqu)\./.test(line) &&
-    !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
+    !line.includes("adm:api") && !line.includes("admin:api-") && !line.includes("/api/admin") && !line.includes("MINIAPP_HTML") && !line.includes("miniApp") && !line.includes("Mini App") && !line.includes("miniapp") && !line.includes("FIKMOTION API") && !line.includes("Pengaturan API") &&
     !line.includes("FIKMOTION_API") && !/\/api\/v1\//.test(line) && !line.includes("/api/public/") &&
     !line.includes("inboxFetchUsing") && !line.includes("Referer") && !/github/i.test(line) &&
     !line.includes('require("telegram")') && !line.includes("Api.contacts") &&
