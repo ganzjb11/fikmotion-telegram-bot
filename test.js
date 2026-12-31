@@ -576,7 +576,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   // --- Restart bersih single-instance: stop polling sebelum spawn ---
   {
     const { EventEmitter } = require("events");
-    assert.strictEqual(bot.BOT_VERSION, "1.37.0-miniapp-queue");
+    assert.strictEqual(bot.BOT_VERSION, "1.38.0-monitoring-aktivasi");
     assert.strictEqual(bot.RESTART_EXIT_CODE, 75);
     assert.strictEqual(supervisor.RESTART_EXIT_CODE, bot.RESTART_EXIT_CODE);
 
@@ -3114,7 +3114,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
   {
     // Anchor siang WIB: +31 menit cooldown tidak menyeberang tengah
     // malam (cap harian memang reset sah bila menyeberang hari).
-    const now = Math.floor(Date.now() / 86400e3) * 86400e3 + 5 * 3600e3;
+    const now = Math.floor((Date.now() + 7 * 3600e3) / 86400e3) * 86400e3 - 7 * 3600e3 + 12 * 3600e3; // 12.00 WIB hari ini
     const mkGameUser = (id, role = "user") => ({ id, name: "Game Uji " + id, username: "", role, banned: false,
       bonus: 0, usedToday: 3, quotaDate: "", totalUsed: 0, history: [], createdAt: now, lastSeen: now,
       refPoints: 0, refCount: 0, referredBy: null, refBonus: 0, refBonusDate: "",
@@ -3498,7 +3498,7 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     assert.strictEqual(fallbackBtn.callback_data, "adm", "tanpa MINIAPP_URL fallback menu admin lama");
     // UI: sidebar lengkap + dark/light + clean reference.
     for (const label of ["Dashboard","Monitoring Lengkap","Pengguna","Permintaan Naik Role","Provider",
-      "Maintenance","Satpam Join","Kode Redeem","Broadcast","Pengaturan","Log Aktivitas","Sistem",
+      "Maintenance","Satpam Join","Kode Redeem","Broadcast","Pengaturan","Log Aktivitas","Sistem","Aktivasi Email Sendiri","Top Generate","Top Aktivasi Email Sendiri","Generate per provider","Aktivitas terakhir",
       "data-theme=\"dark\"","fikmotion-admin-theme","themeSwitch","colorScheme","#eef3f8","border-radius:20px"])
       assert.ok(bot.MINIAPP_HTML.includes(label), `Mini App UI wajib ${label}`);
     assert.ok(!/neon|gradient/i.test(bot.MINIAPP_HTML), "Mini App clean tanpa neon/gradient alay");
@@ -3509,6 +3509,33 @@ assert.deepStrictEqual(bot.richMessage(rich), { html: rich, skip_entity_detectio
     await bot.miniAppAction({ id: adminId, first_name: "Admin Uji" }, "provider-toggle", { provider: "akunlama" });
     assert.ok(outData.stats && outData.users && outData.providers.length === 7, "data Mini App lengkap");
     assert.ok(!JSON.stringify(outData).includes(bot.cfg.token), "data Mini App tanpa token");
+    // Monitoring v1.38: generate DAN aktivasi email sendiri terpisah.
+    {
+      const oldLogs = bot.db.logs;
+      const now = Date.now();
+      bot.db.logs = [
+        { ts: now, userId: 1, name: "A", action: "generate", detail: "akunlama 3/3 berhasil", ok: true, provider: "akunlama", count: 3 },
+        { ts: now, userId: 2, name: "B", action: "generate", detail: "gagal", ok: false, provider: "generator" },
+        { ts: now, userId: 3, name: "C", action: "activate/send", detail: "coba@gmail.com", ok: true },
+        { ts: now, userId: 3, name: "C", action: "activate/verify", detail: "coba@gmail.com", ok: true, count: 1 },
+        { ts: now, userId: 4, name: "D", action: "activate/verify", detail: "lain@gmail.com", ok: false },
+      ];
+      const st = bot.stats();
+      assert.strictEqual(st.generate.accounts, 3, "monitoring generate akun");
+      assert.strictEqual(st.generate.requests, 2); assert.strictEqual(st.generate.failRequests, 1);
+      assert.strictEqual(st.aktivasi.accounts, 1, "monitoring aktivasi akun");
+      assert.strictEqual(st.aktivasi.sentOk, 1); assert.strictEqual(st.aktivasi.requests, 2);
+      assert.strictEqual(st.aktivasi.failRequests, 1);
+      assert.strictEqual(st.accounts, 4, "total Premium = generate + aktivasi");
+      assert.strictEqual(st.accountsToday, 4);
+      assert.ok(st.recentActivity.some((l) => l.label === "Aktivasi Email Sendiri"), "aktivitas terakhir memuat aktivasi");
+      assert.ok(st.recentFail.some((l) => l.label === "Aktivasi Email Sendiri"), "kegagalan memuat aktivasi");
+      const snap = bot.miniAppData({ id: adminId, first_name: "Admin Uji" });
+      assert.strictEqual(snap.stats.generate.accounts, 3, "snapshot generate terpisah");
+      assert.strictEqual(snap.stats.aktivasi.accounts, 1, "snapshot aktivasi terpisah");
+      assert.ok(!JSON.stringify(snap).includes("coba@gmail.com"), "snapshot email aktivasi tersamar");
+      bot.db.logs = oldLogs;
+    }
     await assert.rejects(() => bot.miniAppAction({ id: adminId }, "aksi-aneh", {}), /tidak dikenal/);
     // Siap VPS satu proses/satu data: config status + bind lokal saja.
     bot.cfg.miniAppUrl = "https://admin.example.com"; bot.cfg.miniAppPort = 3000; bot.cfg.miniAppHost = "127.0.0.1";

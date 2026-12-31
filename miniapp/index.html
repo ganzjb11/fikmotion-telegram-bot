@@ -136,20 +136,25 @@ function toast(msg){
 }
 
 const DEMO = {
-  admin:{name:"dika",id:1}, version:"1.36.0-admin-miniapp", commit:"preview",
+  admin:{name:"dika",id:1}, version:"1.38.0-monitoring-aktivasi", commit:"preview",
   stats:{users:128,banned:3,accounts:942,accountsToday:37,rate:96,genOk:310,genTotal:323,pendingReq:2,todayLogs:54,
+    generate:{requests:240,okRequests:228,failRequests:12,accounts:700,todayAccounts:25,todayOk:20,todayFail:2,rate:95},
+    aktivasi:{sent:95,sentOk:90,sentFail:5,todaySent:14,todaySentOk:13,requests:83,okRequests:82,failRequests:1,accounts:242,todayAccounts:12,todayOk:12,todayFail:0,rate:99},
     byProvider:{akunlama:420,generator:310,emailnator:212},
-    top:[{name:"Rofik",username:"rofikk",totalUsed:88,role:"partner"},{name:"Dika",username:"dika",totalUsed:64,role:"reseller"}],
-    recentFail:[{name:"User A",detail:"provider timeout",ts:Date.now()-3600e3}]},
+    top:[{name:"Rofik",username:"rofikk",totalUsed:88,generateCount:60,magicCount:28,role:"partner"},{name:"Dika",username:"dika",totalUsed:64,generateCount:40,magicCount:24,role:"reseller"}],
+    topGenerate:[{name:"Rofik",username:"rofikk",totalUsed:88,generateCount:60,magicCount:28,role:"partner"}],
+    topAktivasi:[{name:"Rofik",username:"rofikk",totalUsed:88,generateCount:60,magicCount:28,role:"partner"}],
+    recentActivity:[{name:"Rofik",label:"Generate",ok:true,detail:"akunlama 5/5 berhasil",ts:Date.now()-600e3},{name:"Dika",label:"Aktivasi Email Sendiri",ok:true,detail:"d***@gmail.com",ts:Date.now()-900e3}],
+    recentFail:[{name:"User A",label:"Generate",detail:"provider timeout",ts:Date.now()-3600e3}]},
   settings:{maintenance:false,maintenanceMsg:"",registrationOpen:true,cooldownSec:30,announcement:""},
   providers:["akunlama","generator","emailnator","inboxkitten","tmailcloud","emailqu","random"].map(n=>({name:n,on:true})),
-  users:[{id:111,name:"Rofik",username:"rofikk",role:"partner",banned:false,totalUsed:88,usedToday:12,bonus:0,history:40},
-         {id:222,name:"Dika",username:"dika",role:"reseller",banned:false,totalUsed:64,usedToday:5,bonus:10,history:31},
-         {id:333,name:"User Biasa",username:"",role:"user",banned:true,totalUsed:9,usedToday:9,bonus:0,history:9}],
+  users:[{id:111,name:"Rofik",username:"rofikk",role:"partner",banned:false,totalUsed:88,generateCount:60,magicCount:28,usedToday:12,bonus:0,history:40},
+         {id:222,name:"Dika",username:"dika",role:"reseller",banned:false,totalUsed:64,generateCount:40,magicCount:24,usedToday:5,bonus:10,history:31},
+         {id:333,name:"User Biasa",username:"",role:"user",banned:true,totalUsed:9,generateCount:9,magicCount:0,usedToday:9,bonus:0,history:9}],
   requests:[{id:"r1",name:"Dika",username:"dika",userId:222,from:"reseller",to:"partner",ts:Date.now()-7200e3}],
   forceJoin:[{id:"-100123",url:"https://t.me/contoh",title:"Channel Contoh",source:"admin"}],
   redeem:[{code:"FIK10",reward:"5 poin",used:12,quota:100,status:"Aktif",expires:"7 hari lagi"}],
-  logs:[{ts:Date.now()-600e3,ok:true,name:"Rofik",action:"generate",detail:"5 akun"},{ts:Date.now()-1800e3,ok:false,name:"User A",action:"generate",detail:"timeout"}],
+  logs:[{ts:Date.now()-600e3,ok:true,name:"Rofik",action:"generate",label:"Generate",detail:"5 akun"},{ts:Date.now()-900e3,ok:true,name:"Dika",action:"activate/verify",label:"Aktivasi Email Sendiri",detail:"d***@gmail.com"},{ts:Date.now()-1800e3,ok:false,name:"User A",action:"generate",label:"Generate",detail:"timeout"}],
   system:{uptimeSec:86400,node:"v20",premiumPackage:true,logChannel:true,apiMode:"direct",backupCount:12,serviceHealth:"normal"}
 };
 
@@ -202,8 +207,9 @@ const VIEWS = {
     const s = data.stats, st = data.settings;
     return label("Ringkasan hari ini") + card(
       row("Pengguna", s.users, s.banned + " diblokir") +
-      row("Akun ter-generate", s.accounts, "hari ini " + s.accountsToday) +
-      row("Keberhasilan", s.rate + "%", s.genOk + " dari " + s.genTotal + " permintaan") +
+      row("Total Premium aktif", s.accounts, "hari ini " + s.accountsToday) +
+      row("Generate", (s.generate?s.generate.accounts:0) + " akun", "hari ini " + (s.generate?s.generate.todayAccounts:0) + " • sukses " + (s.generate?s.generate.okRequests:0) + "/" + (s.generate?s.generate.requests:0) + " (" + (s.generate?s.generate.rate:100) + "%)") +
+      row("Aktivasi Email Sendiri", (s.aktivasi?s.aktivasi.accounts:0) + " akun", "hari ini " + (s.aktivasi?s.aktivasi.todayAccounts:0) + " • sukses " + (s.aktivasi?s.aktivasi.okRequests:0) + "/" + (s.aktivasi?s.aktivasi.requests:0) + " (" + (s.aktivasi?s.aktivasi.rate:100) + "%)") +
       row("Permintaan naik role", s.pendingReq, "menunggu keputusan") +
       row("Aktivitas hari ini", s.todayLogs + " catatan")) +
       label("Status layanan") + card(
@@ -212,17 +218,26 @@ const VIEWS = {
       row("Versi bot", esc(data.version), data.commit ? "commit " + esc(data.commit) : ""));
   },
   monitoring(){
-    const s = data.stats;
-    const prov = Object.entries(s.byProvider||{}).sort((a,b)=>b[1]-a[1])
+    const s = data.stats, g = s.generate || {}, a = s.aktivasi || {};
+    const prov = Object.entries(s.byProvider||{}).sort((x,y)=>y[1]-x[1])
       .map(([k,v]) => row(esc(k), v + " akun")).join("") || row("Belum ada data","");
-    const top = (s.top||[]).map((u,i) => row((i+1)+". "+esc(u.name), u.totalUsed, u.username?"@"+esc(u.username):esc(u.role))).join("");
-    const fail = (s.recentFail||[]).map(f => row(esc(f.name), '<span class="badge off">Gagal</span>', esc(f.detail)+" • "+fmtTs(f.ts))).join("") || row("Tidak ada kegagalan","");
+    const topList = (list,key) => (list||[]).map((u,i) => row((i+1)+". "+esc(u.name), u[key]||0, (u.username?"@"+esc(u.username)+" • ":"") + "generate " + (u.generateCount||0) + " • aktivasi " + (u.magicCount||0))).join("") || row("Belum ada data","");
+    const recent = (s.recentActivity||[]).map(f => row(esc(f.name), '<span class="badge ' + (f.ok?"on":"off") + '">' + (f.ok?"Sukses":"Gagal") + '</span>', esc(f.label||f.action||"") + " • " + esc(f.detail||"") + " • " + fmtTs(f.ts))).join("") || row("Belum ada aktivitas","");
+    const fail = (s.recentFail||[]).map(f => row(esc(f.name), '<span class="badge off">Gagal</span>', esc(f.label||f.action||"") + " • " + esc(f.detail||"") + " • " + fmtTs(f.ts))).join("") || row("Tidak ada kegagalan","");
     return label("Monitoring lengkap") + card(
       row("Pengguna bot", s.users, s.banned + " diblokir") +
-      row("Akun ter-generate", s.accounts, "hari ini " + s.accountsToday) +
-      row("Permintaan", s.genTotal, "sukses " + s.genOk + " • gagal " + (s.genTotal - s.genOk) + " • " + s.rate + "%")) +
-      label("Per provider") + card(prov) +
-      label("Pengguna teratas") + card(top) +
+      row("Total Premium aktif", s.accounts, "hari ini " + s.accountsToday)) +
+      label("Generate") + card(
+      row("Akun ter-generate", g.accounts||0, "hari ini " + (g.todayAccounts||0)) +
+      row("Permintaan generate", g.requests||0, "sukses " + (g.okRequests||0) + " • gagal " + (g.failRequests||0) + " • " + (g.rate??100) + "%")) +
+      label("Aktivasi Email Sendiri") + card(
+      row("Email teraktivasi", a.accounts||0, "hari ini " + (a.todayAccounts||0)) +
+      row("Link aktivasi terkirim", (a.sentOk||0) + "/" + (a.sent||0), "hari ini " + (a.todaySentOk||0) + "/" + (a.todaySent||0)) +
+      row("Verifikasi aktivasi", a.requests||0, "sukses " + (a.okRequests||0) + " • gagal " + (a.failRequests||0) + " • " + (a.rate??100) + "%")) +
+      label("Generate per provider") + card(prov) +
+      label("Top Generate") + card(topList(s.topGenerate,"generateCount")) +
+      label("Top Aktivasi Email Sendiri") + card(topList(s.topAktivasi,"magicCount")) +
+      label("Aktivitas terakhir") + card(recent) +
       label("Kegagalan terakhir") + card(fail);
   },
   users(){
@@ -231,7 +246,7 @@ const VIEWS = {
     const items = list.map(u =>
       '<div class="row"><div class="lab">' + esc(u.name) + (u.banned?' <span class="badge off">Blokir</span>':'') +
       '<div class="sub">' + (u.username?"@"+esc(u.username)+" • ":"") + "ID " + u.id + " • " + esc(u.role) +
-      " • generate " + u.totalUsed + " • hari ini " + u.usedToday + "</div></div>" +
+      " • generate " + (u.generateCount||0) + " • aktivasi " + (u.magicCount||0) + " • hari ini " + u.usedToday + "</div></div>" +
       '<div class="val"><button class="btn ghost small" data-user="' + u.id + '">Kelola</button></div></div>').join("")
       || row("Tidak ada pengguna cocok","");
     return '<div class="searchwrap"><input type="text" id="userSearch" placeholder="Cari nama, username, atau ID" value="' + esc(userQuery) + '"></div>' +
@@ -310,7 +325,7 @@ const VIEWS = {
   logs(){
     const items = (data.logs||[]).map(l =>
       '<div class="logrow"><div class="lt">' + fmtTs(l.ts) + ' • ' + (l.ok?"OK":"GAGAL") + '</div>' +
-      '<b>' + esc(l.name) + '</b> • ' + esc(l.action) + (l.detail ? '<div class="sub" style="color:var(--muted)">' + esc(l.detail) + '</div>' : '') + '</div>').join("")
+      '<b>' + esc(l.name) + '</b> • ' + esc(l.label || l.action) + (l.detail ? '<div class="sub" style="color:var(--muted)">' + esc(l.detail) + '</div>' : '') + '</div>').join("")
       || row("Belum ada log","");
     return label("Log aktivitas terakhir") + card(items);
   },
@@ -339,7 +354,7 @@ function userDetail(u){
   el.innerHTML = label("Kelola: " + esc(u.name)) + card(
     row("ID Telegram", u.id, u.username ? "@"+esc(u.username) : "") +
     row("Role", esc(u.role)) +
-    row("Generate total", u.totalUsed, "hari ini " + u.usedToday + " • riwayat " + u.history + " akun") +
+    row("Generate", u.generateCount||0) + row("Aktivasi Email Sendiri", u.magicCount||0) + row("Total Premium", u.totalUsed, "hari ini " + u.usedToday + " • riwayat " + u.history + " akun") +
     '<div class="field"><label>UBAH ROLE</label><select id="roleSelect">' +
     ["user","reseller","partner"].map(r => '<option value="' + r + '"' + (u.role===r?" selected":"") + '>' + r + '</option>').join("") +
     '</select></div>' +
